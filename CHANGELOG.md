@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (cross-browser)
 
+- V3 (Safari/WebKit): saving a schedule, an offer or a statement import could silently do nothing.
+  Optional date fields were prefilled with today and then cleared, and current WebKit treats a date
+  field emptied that way as invalid, so the browser blocked the submit. Optional dates now start blank.
+
 - V3: the page declares `icon.svg` as its icon, so browsers no longer request a missing
   `/favicon.ico` (a 404 in the console on first load).
 
