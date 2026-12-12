@@ -1,0 +1,103 @@
+import { account, assert, dateISO, add, uid, validate } from './domain.js';
+import { parseCSV, previewCSV, commitPreview, rollbackImport } from './import.js';
+const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint'];
+const normalized = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+export function validateStatements(w) { if (w.statements === undefined)
+    return; assert(Array.isArray(w.statements) && w.statements.length <= 10000, 'Invalid statement registry'); const ids = new Set(); for (const b of w.statements) {
+    assert(b && typeof b.id === 'string' && /^[\w-]{1,128}$/.test(b.id) && !ids.has(b.id), 'Invalid statement batch ID');
+    ids.add(b.id);
+    account(w, b.accountId);
+    assert(/^[a-f0-9]{64}$/.test(b.sha256) && typeof b.fileName === 'string' && b.fileName.length <= 255 && profiles.includes(b.profile), 'Invalid source metadata');
+    assert(typeof b.importedAt === 'string' && Number.isFinite(Date.parse(b.importedAt)), 'Invalid import timestamp');
+    for (const n of [b.rows, b.selected, b.errors])
+        assert(Number.isSafeInteger(n) && n >= 0 && n <= 50000, 'Invalid statement counts');
+    assert(b.selected > 0 && b.selected + b.errors <= b.rows && typeof b.coverageConfirmed === 'boolean' && (b.rolledBack === undefined || typeof b.rolledBack === 'boolean'), 'Invalid statement status');
+    assert((b.from === undefined) === (b.to === undefined), 'Incomplete statement period');
+    if (b.from !== undefined) {
+        dateISO(b.from);
+        dateISO(b.to);
+        assert(b.from <= b.to, 'Invalid statement period');
+    }
+    assert(!b.coverageConfirmed || !!b.from, 'Coverage requires statement dates');
+} }
+export function detectMapping(headers, profile) { assert(profiles.includes(profile), 'Unknown bank profile'); const h = new Map(headers.map(v => [normalized(v), v])); assert(h.size === headers.length, 'Ambiguous headers'); const pick = (names, required = true) => { for (const n of names) {
+    const x = h.get(n);
+    if (x !== undefined)
+        return x;
+} assert(!required, 'No matching column: ' + names.join(' / ')); return ''; }; const date = pick(profile === 'chase-checking' ? ['posting date'] : profile === 'chase-card' ? ['transaction date'] : ['date', 'transaction date', 'posting date', 'posted date']); const description = pick(['description', 'merchant', 'payee', 'name', 'original description']); const amount = pick(['amount', 'transaction amount', 'value'], false); const debit = pick(['debit', 'withdrawal', 'withdrawals', 'money out'], false), credit = pick(['credit', 'deposit', 'deposits', 'money in'], false); assert(amount || debit || credit, 'No matching amount or debit/credit column'); const direction = profile === 'mint' ? pick(['transaction type', 'type']) : ''; return { date, description, amount, ...(!amount ? { debit: debit || undefined, credit: credit || undefined } : {}), direction: direction || undefined, category: pick(['category'], false) || undefined, sourceId: pick(['transaction id', 'reference number', 'fitid'], false) || undefined, dateFormat: profile === 'generic' ? 'iso' : 'mdy', positive: 'income' }; }
+/** Bank presets are suggestions, never a silent sign or date inference. Chase and BofA card fixtures use negative purchases. */
+export function readStatement(text, delimiter = ',') { return parseCSV(text, delimiter); }
+export async function prepareStatement(w, bytes, fileName, profile, accountId, mapping, period, confirmed = false, delimiter = ',') {
+    assert(bytes.byteLength <= 5_000_000, 'Statement exceeds 5 MB');
+    assert(fileName.length > 0 && fileName.length <= 255, 'Invalid file name');
+    if (period) {
+        dateISO(period.from);
+        dateISO(period.to);
+        assert(period.from <= period.to, 'Invalid statement period');
+    }
+    assert(!confirmed || period, 'Choose a statement period before confirming coverage');
+    const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))), x => x.toString(16).padStart(2, '0')).join('');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const preview = previewCSV(w, text, accountId, mapping, delimiter);
+    if (period)
+        for (const row of preview.rows) {
+            if (row.entry && (row.entry.date < period.from || row.entry.date > period.to)) {
+                row.error = 'Transaction outside declared statement period';
+                delete row.entry;
+            }
+        }
+    const prior = (w.statements ?? []).filter(b => b.accountId === accountId && !b.rolledBack);
+    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...period }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
+}
+export function commitStatement(w, p, selected, batchId = uid()) { assert(!(w.statements ?? []).some(b => b.id === batchId), 'Statement batch already exists'); const clone = structuredClone(w); commitPreview(clone, p.preview, selected, batchId); const selectedSet = new Set(selected); const complete = p.preview.rows.every(r => selectedSet.has(r.line)); const batch = { ...p.meta, id: batchId, selected: selected.length, coverageConfirmed: p.meta.coverageConfirmed && complete }; clone.statements = [...(clone.statements ?? []), batch]; validate(clone); w.entries = clone.entries; w.statements = clone.statements; return batch; }
+export function undoStatement(w, id) { const clone = structuredClone(w); const removed = rollbackImport(clone, id); const batch = clone.statements?.find(b => b.id === id); if (batch) {
+    batch.rolledBack = true;
+    batch.coverageConfirmed = false;
+} validate(clone); w.entries = clone.entries; w.statements = clone.statements; return removed; }
+/** Coverage is user-attested, never inferred. Deleting a selected record invalidates coverage. */
+export function coverage(w, accountId, from, to) { account(w, accountId); dateISO(from); dateISO(to); assert(from <= to, 'Invalid coverage range'); const counts = new Map(); for (const e of w.entries)
+    if (e.batchId)
+        counts.set(e.batchId, (counts.get(e.batchId) ?? 0) + 1); const spans = (w.statements ?? []).filter(b => b.accountId === accountId && !b.rolledBack && b.coverageConfirmed && b.from && b.to && counts.get(b.id) === b.selected).map(b => [b.from, b.to]).sort((a, b) => a[0].localeCompare(b[0])); const days = (s) => Date.parse(s + 'T00:00:00Z') / 86400000; const start = days(from), end = days(to); const merged = []; for (const [a, b] of spans) {
+    const x = Math.max(start, days(a)), y = Math.min(end, days(b));
+    if (x > y)
+        continue;
+    const last = merged.at(-1);
+    if (last && x <= last[1] + 1)
+        last[1] = Math.max(last[1], y);
+    else
+        merged.push([x, y]);
+} const covered = merged.reduce((n, [a, b]) => n + b - a + 1, 0); return { coveredDays: covered, totalDays: end - start + 1, complete: covered === end - start + 1 }; }
+/** Review-only candidates: do not assume equal and opposite transactions are transfers. */
+export function transferCandidates(w, days = 3, limit = 100) { assert(Number.isInteger(days) && days >= 0 && days <= 7 && Number.isInteger(limit) && limit > 0 && limit <= 500, 'Invalid transfer review limit'); const positives = new Map(); for (const e of w.entries)
+    if (e.kind === 'income') {
+        const key = `${e.currency}:${e.deltaMinor}:${e.date}`;
+        const list = positives.get(key) ?? [];
+        list.push(e);
+        positives.set(key, list);
+    } const rows = []; for (const e of w.entries) {
+    if (e.kind !== 'expense' || e.splits)
+        continue;
+    for (let d = -days; d <= days; d++) {
+        const dt = new Date(Date.parse(e.date + 'T00:00:00Z') + d * 86400000).toISOString().slice(0, 10);
+        for (const x of positives.get(`${e.currency}:${-e.deltaMinor}:${dt}`) ?? []) {
+            if (x.accountId === e.accountId)
+                continue;
+            rows.push({ out: e, in: x, daysApart: Math.abs(d) });
+            if (rows.length >= limit)
+                return rows;
+        }
+    }
+} return rows; }
+/** Convert reviewed same-day, same-currency opposite entries into an internal transfer without changing balances or source references. */
+export function matchTransfer(w, outId, inId, pairId = uid()) { const clone = structuredClone(w); const out = clone.entries.find(e => e.id === outId), inn = clone.entries.find(e => e.id === inId); assert(out && inn && out.kind === 'expense' && inn.kind === 'income' && out.accountId !== inn.accountId && out.currency === inn.currency && out.date === inn.date && add(out.deltaMinor, inn.deltaMinor) === 0 && !out.splits && !inn.splits, 'Only same-day equal and opposite unsplit entries can be linked'); assert(!clone.entries.some(e => e.refundOf === outId || e.refundOf === inId || e.pairId === pairId), 'Entry has a dependent refund or reused pair ID'); for (const e of [out, inn]) {
+    e.matchedCategory = e.category;
+    e.kind = 'transfer';
+    e.category = 'Transfer';
+    e.pairId = pairId;
+} validate(clone); w.entries = clone.entries; return pairId; }
+export function unmatchTransfer(w, pairId) { const clone = structuredClone(w); const rows = clone.entries.filter(e => e.pairId === pairId); assert(rows.length === 2 && rows.every(e => e.kind === 'transfer' && e.matchedCategory !== undefined), 'Not a reviewed transfer match'); for (const e of rows) {
+    e.kind = e.deltaMinor < 0 ? 'expense' : 'income';
+    e.category = e.matchedCategory;
+    delete e.matchedCategory;
+    delete e.pairId;
+} validate(clone); w.entries = clone.entries; }
