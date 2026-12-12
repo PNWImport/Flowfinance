@@ -25,7 +25,12 @@ export async function createSuite() {
       if (m.type() === 'error') errors.push(m.text());
     });
     page.on('request', (r) => {
-      if (!r.url().startsWith(base) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) external.push(r.url());
+      if (!r.url().startsWith(base) && !r.url().startsWith('data:') && !r.url().startsWith('blob:'))
+        external.push(r.url());
+    });
+    // Name the URL behind any failed load; the console message alone ("status of 404") does not.
+    page.on('response', (r) => {
+      if (r.status() >= 400) errors.push(`HTTP ${r.status()} ${r.url()}`);
     });
     page.on('dialog', (d) => d.accept());
   }
@@ -36,7 +41,7 @@ export async function createSuite() {
     const ctx = await browser.newContext({
       viewport: opts.viewport ?? { width: 1280, height: 860 },
       acceptDownloads: true,
-      serviceWorkers: opts.serviceWorkers ?? 'block'
+      serviceWorkers: opts.serviceWorkers ?? 'block',
     });
     const page = await ctx.newPage();
     const errors = [],
@@ -52,7 +57,9 @@ export async function createSuite() {
       results.push([name, true]);
     } catch (e) {
       results.push([name, false, e.message.split('\n').slice(0, 6).join(' / ')]);
-      await page.screenshot({ path: join(scratch, name.replace(/\W+/g, '_') + '.png'), fullPage: true }).catch(() => {});
+      await page
+        .screenshot({ path: join(scratch, name.replace(/\W+/g, '_') + '.png'), fullPage: true })
+        .catch(() => {});
     }
     await ctx.close();
   }
@@ -65,7 +72,9 @@ export async function createSuite() {
       console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '\n      ' + msg}`);
       if (!ok) failed++;
     }
-    console.log(`\n[${browserName}] ${results.length - failed}/${results.length} scenarios passed${failed ? `; screenshots in ${scratch}` : ''}`);
+    console.log(
+      `\n[${browserName}] ${results.length - failed}/${results.length} scenarios passed${failed ? `; screenshots in ${scratch}` : ''}`
+    );
     process.exit(failed ? 1 : 0);
   }
 
@@ -86,14 +95,32 @@ export async function expectStatus(page, re, { error = false } = {}) {
     )
     .catch(async () => {
       const s = page.locator('#status');
-      throw new Error(`status never matched ${re}${error ? ' (as error)' : ''}; was "${await s.textContent()}" [${await s.getAttribute('class')}]`);
+      // A submit blocked by native constraint validation never reaches the app: name the culprits.
+      const invalid = await page
+        .evaluate(() =>
+          [...document.querySelectorAll('form :invalid')]
+            .filter((c) => c.closest('details')?.open !== false && c.offsetParent !== null)
+            .map(
+              (c) =>
+                `${c.form?.id}[${c.name}]="${c.type === 'file' ? c.files.length + ' file(s)' : c.value}": ${c.validationMessage}`
+            )
+        )
+        .catch(() => []);
+      throw new Error(
+        `status never matched ${re}${error ? ' (as error)' : ''}; was "${await s.textContent()}" [${await s.getAttribute('class')}]` +
+          (invalid.length ? `; invalid visible fields: ${invalid.join('; ')}` : '')
+      );
     });
 }
 
 /** Run an action and wait for a fresh status message (clears the previous one first, so a repeat
  * of the same message cannot satisfy the wait early). */
 export async function act(page, fn, re, opts) {
-  await page.evaluate(() => { const s = document.getElementById('status'); s.textContent = ''; s.className = ''; });
+  await page.evaluate(() => {
+    const s = document.getElementById('status');
+    s.textContent = '';
+    s.className = '';
+  });
   await fn();
   await expectStatus(page, re, opts);
 }
@@ -111,7 +138,10 @@ export async function loadDemo(page) {
 }
 
 /** Open a <details> editor if present and closed. */
-export const open = (page, id) => page.evaluate((i) => { document.getElementById(i).open = true; }, id);
+export const open = (page, id) =>
+  page.evaluate((i) => {
+    document.getElementById(i).open = true;
+  }, id);
 
 export async function download(page, trigger, path) {
   const [dl] = await Promise.all([page.waitForEvent('download'), trigger()]);
@@ -127,7 +157,10 @@ export const storedWorkspace = (page) =>
         const r = indexedDB.open('FlowFinanceV3Development', 1);
         r.onsuccess = () => {
           const g = r.result.transaction('workspace').objectStore('workspace').get('current');
-          g.onsuccess = () => { r.result.close(); res(g.result); };
+          g.onsuccess = () => {
+            r.result.close();
+            res(g.result);
+          };
           g.onerror = () => rej(g.error);
         };
         r.onerror = () => rej(r.error);

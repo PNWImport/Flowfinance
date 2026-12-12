@@ -41,8 +41,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (header check, SHA-256 fingerprint, encrypted at rest, byte-identical recovery) and SEC/Treasury
   snapshot import (offering forms only, path traversal in document names refused). 25 browser
   scenarios in total, run on Chromium, Firefox and WebKit.
+- Failure messages now name the URL behind any failed load and any visible form field whose native
+  validation blocked a submit. `FF_EXECUTABLE` launches a browser binary outside Playwright's cache.
+
+### Maintenance
+
+- Dev tooling updated to the latest releases: eslint 10.17.0, playwright 1.66.0, prettier 3.10.2
+  (exact pins, lockfile committed, `npm audit` clean). GitHub Actions bumped to current majors.
+- V2: lint is now warning-free. Removed the unused `ZeroBasedBudget` class, an unused `CryptoEngine`
+  instance and nine dead locals/parameters; no behaviour change.
+- `npm run test:browser` runs every browser suite (V2 and V3); it previously pointed at a script
+  that was never committed.
 
 ### Fixed (cross-browser)
+
+- V3 (Safari/WebKit): saving a schedule, an offer or a statement import could silently do nothing.
+  Optional date fields were prefilled with today and then cleared, and current WebKit treats a date
+  field emptied that way as invalid, so the browser blocked the submit. Optional dates now start blank.
+
+- V3: the page declares `icon.svg` as its icon, so browsers no longer request a missing
+  `/favicon.ico` (a 404 in the console on first load).
 
 - V3: on Firefox and WebKit a wrong passphrase showed "The operation failed for an operation-specific
   reason". All engines now show the same plain message.

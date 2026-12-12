@@ -4703,7 +4703,7 @@
       }
 
       classifyFrequency(avgDays) {
-        for (const [name, { min, max, label }] of Object.entries(this.intervalThresholds)) {
+        for (const [, { min, max, label }] of Object.entries(this.intervalThresholds)) {
           if (avgDays >= min && avgDays <= max) return label;
         }
         return avgDays < 7 ? 'Frequent' : 'Irregular';
@@ -4741,74 +4741,6 @@
         });
 
         return forecasted.sort((a, b) => new Date(a.date) - new Date(b.date));
-      }
-    }
-
-    // Zero-Based Budgeting Engine
-    class ZeroBasedBudget {
-      constructor() {
-        this.categories = {};
-        this.income = 0;
-      }
-
-      setIncome(amount) {
-        this.income = amount;
-        return this;
-      }
-
-      assignCategory(category, amount) {
-        this.categories[category] = amount;
-        return this;
-      }
-
-      getStatus() {
-        const totalAssigned = Object.values(this.categories).reduce((a, b) => a + b, 0);
-        const remaining = this.income - totalAssigned;
-
-        return {
-          income: this.income,
-          totalAssigned,
-          remaining,
-          isBalanced: Math.abs(remaining) < 0.01,
-          categories: { ...this.categories },
-          percentAssigned: this.income > 0 ? (totalAssigned / this.income * 100) : 0
-        };
-      }
-
-      suggestAllocation(remaining, priorities = ['Savings', 'Emergency Fund', 'Investments']) {
-        if (remaining <= 0) return [];
-
-        const suggestions = [];
-        let left = remaining;
-
-        priorities.forEach((cat, i) => {
-          const portion = left * (1 / (priorities.length - i));
-          suggestions.push({ category: cat, suggestedAmount: Math.round(portion * 100) / 100 });
-          left -= portion;
-        });
-
-        return suggestions;
-      }
-
-      compareActual(actualSpending) {
-        const comparison = [];
-
-        Object.entries(this.categories).forEach(([cat, budgeted]) => {
-          const actual = actualSpending[cat] || 0;
-          const diff = budgeted - actual;
-          const status = diff >= 0 ? 'under' : 'over';
-
-          comparison.push({
-            category: cat,
-            budgeted,
-            actual,
-            difference: Math.abs(diff),
-            status,
-            percentUsed: budgeted > 0 ? (actual / budgeted * 100) : 0
-          });
-        });
-
-        return comparison.sort((a, b) => b.percentUsed - a.percentUsed);
       }
     }
 
@@ -5247,7 +5179,7 @@
       }
       generateHTML(data) {
         const { period, generated, totalIncome, totalExpenses, netSavings, categories, transactionCount, transactions } = data;
-        const totalExpenseAmount = categories.reduce((sum, [cat, amt]) => sum + amt, 0);
+        const totalExpenseAmount = categories.reduce((sum, [, amt]) => sum + amt, 0);
         const esc = (s) => this.escapeHtml(s);
 
         return `
@@ -5335,7 +5267,7 @@
             throw new Error('Popup blocked');
           }
           setTimeout(() => {
-            try { printWindow.print(); } catch (e) {}
+            try { printWindow.print(); } catch { /* print can be blocked by the browser */ }
             URL.revokeObjectURL(url);
           }, 500);
         } catch (e) {
@@ -5415,7 +5347,6 @@
     }
 
     // Global instances
-    const cryptoEngine = new CryptoEngine();
     const dataIntegrity = new DataIntegrityEngine();
     const backupEngine = new BackupEngine();
     const recurringDetector = new RecurringDetector();
@@ -5449,7 +5380,7 @@
               db.createObjectStore('settings', { keyPath: 'key' });
             }
             if (!db.objectStoreNames.contains('history')) {
-              const histStore = db.createObjectStore('history', { keyPath: 'month' });
+              db.createObjectStore('history', { keyPath: 'month' });
             }
             if (!db.objectStoreNames.contains('accounts')) {
               db.createObjectStore('accounts', { keyPath: 'id' });
@@ -5750,7 +5681,8 @@
               // Parse MM/DD/YYYY or M/D/YY format with smart century detection
               const parts = value.split('/');
               if (parts.length === 3) {
-                let [m, d, y] = parts;
+                const [m, d] = parts;
+                let y = parts[2];
                 if (y.length === 2) {
                   // Use current year as pivot: 00-currentYear+10 = 2000s, else 1900s
                   const currentYearShort = new Date().getFullYear() % 100;
@@ -6321,7 +6253,7 @@
           clearTimeout(this.undoTimeout);
           toast.remove();
           // Restore transaction
-          const { id, ...restoreTx } = tx;
+          const { id: _id, ...restoreTx } = tx;
           await this.db.addTransaction(restoreTx);
           await this.loadData();
           this.renderAll();
@@ -7794,7 +7726,6 @@
 
       renderRules() {
         const listEl = document.getElementById('rules-list');
-        const allRules = [...rulesEngine.rules, ...rulesEngine.customRules];
 
         const builtInRules = rulesEngine.rules.slice(0, 10); // Show first 10 built-in
         const customRules = rulesEngine.customRules;
@@ -7955,7 +7886,6 @@
         // Determine type (income vs expense)
         let type = 'expense'; // Default to expense
         const incomeKeywords = ['earned', 'received', 'got paid', 'income', 'salary', 'paycheck', 'deposit'];
-        const expenseKeywords = ['spent', 'paid', 'bought', 'expense', 'cost', 'for'];
 
         if (incomeKeywords.some(k => text.includes(k))) {
           type = 'income';
@@ -8391,7 +8321,7 @@
 
       _bindTxCheckboxes(container) {
         container.querySelectorAll('.tx-checkbox').forEach(cb => {
-          cb.addEventListener('change', (e) => {
+          cb.addEventListener('change', () => {
             const id = Number(cb.dataset.id);
             if (cb.checked) this.selectedTxIds.add(id); else this.selectedTxIds.delete(id);
             this._updateBulkBar();
@@ -8492,7 +8422,6 @@
       // ===== Safe to spend =====
       computeSafeToSpend() {
         const today = new Date();
-        const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
         const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
         const daysLeft = Math.max(1, Math.ceil((monthEnd - today) / 86400000) + 1);
         const totalIncome = this.analytics?.totalIncome || 0;

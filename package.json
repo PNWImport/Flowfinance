@@ -16,7 +16,7 @@
     "test:worker": "node --test 'test/worker/*.test.mjs'",
     "test:v3:browser": "node test/v3/run-browser.mjs",
     "bench:v3": "node test/v3/bench.mjs",
-    "test:browser": "node scripts/walkthrough.mjs",
+    "test:browser": "npm run test:v2:browser && npm run test:v3:browser",
     "v3:release": "node scripts/v3-release.mjs",
     "v3:version": "node scripts/v3-version.mjs",
     "v3:package": "node scripts/v3-package.mjs",
@@ -27,8 +27,8 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "eslint": "10.1.0",
-    "playwright": "1.63.0",
-    "prettier": "3.8.1"
+    "eslint": "10.17.0",
+    "playwright": "1.66.0",
+    "prettier": "3.10.2"
   }
 }
