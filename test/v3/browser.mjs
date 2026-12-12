@@ -1,47 +1,10 @@
 // Real-browser end-to-end checks for V3. Run: node v3/test/browser.mjs
 // Serves v3/ on a local port, drives Chromium via Playwright, exits non-zero on any failure.
-import { readFile, writeFile, mkdtemp } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
-import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
-import { serve, loadChromium } from './serve.mjs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createSuite, assert, go, expectStatus } from './harness.mjs';
 
-const chromium = loadChromium();
-const { base, close } = await serve(join(dirname(fileURLToPath(import.meta.url)), '../../v3'));
-const scratch = await mkdtemp(join(tmpdir(), 'ff-v3-'));
-
-const results = [];
-const browser = await chromium.launch();
-
-async function scenario(name, fn, viewport = { width: 1280, height: 860 }, serviceWorkers = 'block') {
-  const ctx = await browser.newContext({ viewport, acceptDownloads: true, serviceWorkers });
-  const page = await ctx.newPage();
-  const errors = [], external = [];
-  page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  page.on('request', r => { if (!r.url().startsWith(base) && !r.url().startsWith('data:')) external.push(r.url()); });
-  page.on('dialog', d => d.accept());
-  try {
-    await page.goto(base);
-    await page.waitForSelector('nav button[data-page]');
-    await fn(page);
-    if (errors.length) throw new Error('console/page errors: ' + errors.join(' | '));
-    if (external.length) throw new Error('external requests: ' + external.join(', '));
-    results.push([name, true]);
-  } catch (e) {
-    results.push([name, false, e.message.split('\n')[0]]);
-    await page.screenshot({ path: join(scratch, name.replace(/\W+/g, '_') + '.png'), fullPage: true }).catch(() => {});
-  }
-  await ctx.close();
-}
-
-const go = (page, name) => page.click(`nav button[data-page="${name}"]`);
-const status = page => page.locator('#status');
-async function expectStatus(page, re) {
-  await page.waitForFunction(r => new RegExp(r, 'i').test(document.getElementById('status').textContent), re.source, { timeout: 15000 })
-    .catch(async () => { throw new Error(`status never matched ${re}; was "${await status(page).textContent()}"`); });
-}
-const assert = (c, m) => { if (!c) throw new Error(m); };
+const { scenario, finish, scratch } = await createSuite();
 
 await scenario('every page renders', async page => {
   const pages = await page.$$eval('nav button[data-page]', els => els.map(e => e.dataset.page));
@@ -113,7 +76,7 @@ await scenario('encrypted backup, wipe, restore', async page => {
   await page.setInputFiles('#restore-form [name=file]', file);
   await page.fill('#restore-form [name=pass]', 'wrong-passphrase-xx');
   await page.click('#restore-form button[type=submit]');
-  await page.waitForFunction(() => document.getElementById('status').className === 'error', null, { timeout: 15000 });
+  await expectStatus(page, /incorrect passphrase/, { error: true });
   await page.fill('#restore-form [name=pass]', pass);
   await page.click('#restore-form button[type=submit]');
   await expectStatus(page, /restor/);
@@ -157,7 +120,7 @@ await scenario('mobile layout has no horizontal overflow', async page => {
     if (over > 1) wide.push(`${p}(+${over}px)`);
   }
   assert(!wide.length, 'overflowing pages: ' + wide.join(', '));
-}, { width: 375, height: 740 });
+}, { viewport: { width: 375, height: 740 } });
 
 await scenario('service worker verifies release and serves offline', async page => {
   // Fails if v3/sw.js digests are stale: install rejects on any hash mismatch.
@@ -174,7 +137,7 @@ await scenario('service worker verifies release and serves offline', async page 
   await page.waitForSelector('nav button[data-page]');
   assert(await page.evaluate(() => getComputedStyle(document.querySelector('.shell')).display !== 'block' || innerWidth <= 760), 'stylesheet missing offline');
   await page.context().setOffline(false);
-}, undefined, 'allow');
+}, { serviceWorkers: 'allow' });
 
 await scenario('edits made on one page appear on every other page', async page => {
   // Only the visible page renders; the rest must refresh when opened.
@@ -224,13 +187,4 @@ await scenario('search, filters and paging on the transaction list', async page 
   assert(cleared + await count() === all, 'status filters do not partition the list');
 });
 
-await browser.close();
-close();
-
-let failed = 0;
-for (const [name, ok, msg] of results) {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '\n      ' + msg}`);
-  if (!ok) failed++;
-}
-console.log(`\n${results.length - failed}/${results.length} scenarios passed${failed ? `; screenshots in ${scratch}` : ''}`);
-process.exit(failed ? 1 : 0);
+await finish();

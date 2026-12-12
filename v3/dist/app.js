@@ -24,6 +24,11 @@ let store, w = emptyWorkspace(), masked = false, preview, chosen = new Set(), mi
 const value = (f, name) => String(f.get(name) ?? '');
 const money = (n, c) => masked ? '••••' : `${c} ${decimal(n, c)}`;
 const status = (s, error = false) => { el('status').textContent = s; el('status').className = error ? 'error' : ''; };
+/** WebCrypto reports a failed decryption as an OperationError with an empty message; never show a blank error. */
+function describeError(e) { const text = e instanceof Error ? e.message : String(e ?? ''); if (text.trim())
+    return text; if (e?.name === 'OperationError')
+    return 'Incorrect passphrase, or the data is damaged. Nothing was changed.'; if (e?.name === 'QuotaExceededError')
+    return 'This browser is out of storage space for FlowFinance. Free up space, then retry. Nothing was changed.'; return `Unexpected error${e?.name ? ` (${e.name})` : ''}. Nothing was changed.`; }
 function empty(root, text) { root.replaceChildren(make('p', text, 'empty')); }
 function table(root, headers, rows) { if (!rows.length) {
     empty(root, 'Nothing to display yet.');
@@ -51,7 +56,7 @@ async function run(fn, control) { if (control)
     await fn();
 }
 catch (e) {
-    status(e instanceof Error ? e.message : String(e), true);
+    status(describeError(e), true);
     try {
         const latest = await store.read();
         if (latest.revision > w.revision)
@@ -538,7 +543,7 @@ function renderPlanning() {
 }
 function reconcilePreview() { const form = el('reconcile-form'), f = new FormData(form), a = w.accounts.find(a => a.id === value(f, 'accountId')), d = value(f, 'date'); el('reconcile-preview').textContent = a && d ? `Cleared ledger balance: ${money(balanceAt(w, a.id, d, true), a.currency)}` : ''; }
 function bindPlanning() { el('reconcile-form').addEventListener('input', reconcilePreview); bindForm('reconcile-form', async (f) => { const a = account(w, value(f, 'accountId')); await mutate(x => reconcile(x, a.id, value(f, 'date'), minor(value(f, 'amount'), a.currency)), 'Statement reconciled.'); }); bindForm('schedule-form', async (f) => { const a = account(w, value(f, 'accountId')); await mutate(x => addSchedule(x, { accountId: a.id, description: value(f, 'description').trim(), category: value(f, 'category').trim(), kind: value(f, 'kind'), amountMinor: minor(value(f, 'amount'), a.currency), start: value(f, 'start'), end: value(f, 'end') || undefined, frequency: value(f, 'frequency') }), 'Schedule created.'); el('schedule-editor').open = false; }); bindForm('goal-form', async (f) => { const c = value(f, 'currency'); await mutate(x => addGoal(x, { name: value(f, 'name').trim(), currency: c, targetMinor: minor(value(f, 'amount'), c), targetDate: value(f, 'date') }), 'Goal created.'); el('goal-editor').open = false; }); bindForm('contribution-form', async (f) => { const g = w.planning?.goals.find(g => g.id === value(f, 'goalId')); assert(g, 'Select a goal'); await mutate(x => contribute(x, g.id, value(f, 'date'), minor(value(f, 'amount'), g.currency)), 'Allocation recorded.'); }); el('export-report').addEventListener('click', () => void run(() => { assert(!masked, 'Turn off privacy mode before exporting amounts'); const month = el('report-month').value || localDay().slice(0, 7); const csv = ['Month,Currency,Income,Net spending,Cash flow', ...monthlyHistory(w, month, 12).flatMap(r => [...r.totals].map(([c, v]) => [r.month, c, decimal(v.income, c), decimal(v.expense, c), decimal(v.net, c)].join(',')))].join('\n'); const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); const a = make('a'); a.href = url; a.download = 'flowfinance-monthly-report.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); })); }
-void init().catch(e => status(`Startup failed: ${e.message}`, true));
+void init().catch(e => status(`Startup failed: ${describeError(e)}`, true));
 function bindIntelligence() { for (const id of ['future-days', 'future-income', 'future-expense', 'future-shock', 'future-account', 'future-shock-day', 'future-currency'])
     el(id).addEventListener('input', () => { if (id === 'future-days') {
         const d = el('future-shock-day');

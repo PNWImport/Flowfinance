@@ -37,7 +37,7 @@ install the new release:
 ```bash
 npm run v3:release        # rewrites v3/sw.js digests + cache name and v3/SHA256SUMS
 npm run test:v3           # manifest check + Node unit tests (test/v3/*.test.mjs)
-npm run test:v3:browser   # Chromium end-to-end tests (test/v3/browser.mjs)
+npm run test:v3:browser   # Chromium end-to-end tests (22 scenarios in test/v3/browser*.mjs)
 npm run bench:v3 -- 50000 4   # interaction benchmark: 50k entries, 4x CPU slowdown
 ```
 

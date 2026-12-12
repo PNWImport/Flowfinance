@@ -34,8 +34,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - V3 requests persistent storage after the first save so browsers do not evict the ledger.
 - `Cross-Origin-Opener-Policy` / `Cross-Origin-Resource-Policy` headers.
 
+### Tests
+
+- `test/v3/browser-features.mjs`: 13 Chromium scenarios for the pages that had none (Budget, Recurring,
+  Goals, transfers and undo, Decision Studio, FlowTax, credit vault, Opportunities, V2 migration) and
+  for cross-cutting guarantees: multi-tab write conflicts, tampered receipt chains, encryption at rest,
+  XSS on every page, privacy mode on every page, and an accessibility audit.
+- Shared harness (`test/v3/harness.mjs`): every scenario fails on console errors, page errors and
+  off-origin requests. CI uploads failure screenshots.
+
 ### Fixed
 
+- V3: a wrong passphrase (credit vault unlock, backup restore) showed an empty red error box. It now
+  says the passphrase is incorrect or the data is damaged; storage-full and unnamed errors get a
+  readable message too.
+- V3 accessibility: the two what-if sliders on Flow Intelligence had no accessible name.
 - V3 filter controls rendered twice per change (duplicate listeners).
 - V3 mobile layout: on narrow screens, wide tables stretched seven pages (Transactions, Budget,
   Flow Intelligence, Reports, Year in Review, FlowTax, Imports) up to 500px past the viewport.

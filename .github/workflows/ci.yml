@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -40,3 +44,14 @@ jobs:
 
       - name: V3 browser tests
         run: npm run test:v3:browser
+        env:
+          FF_ARTIFACTS: ${{ runner.temp }}/ff-v3
+
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v3-browser-failures
+          path: ${{ runner.temp }}/ff-v3
+          if-no-files-found: ignore
+          retention-days: 7
