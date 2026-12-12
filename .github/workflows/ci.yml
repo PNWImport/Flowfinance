@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install tooling
+        run: |
+          npm install --no-save --no-package-lock eslint@10 prettier@3 playwright@1.63
+          npx playwright install --with-deps chromium
+          pip install beautifulsoup4 html5lib
+
+      - name: Lint
+        run: PATH="$PWD/node_modules/.bin:$PATH" npm run lint
+
+      - name: V2 tests
+        run: npm run test:v2
+
+      - name: V3 release manifests + unit tests
+        run: npm run test:v3
+
+      - name: V3 browser tests
+        run: npm run test:v3:browser

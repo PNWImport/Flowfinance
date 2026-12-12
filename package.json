@@ -1,15 +1,21 @@
 {
   "name": "flowfinance",
   "version": "2.0.0",
-  "description": "Privacy-first single-file budget & expense tracker",
+  "description": "Privacy-first local budget & expense tracker (V2 single file + V3 modular preview)",
   "private": true,
+  "type": "module",
   "scripts": {
-    "lint": "node scripts/lint-html.mjs && eslint worker/src/**/*.js",
-    "lint:fix": "node scripts/lint-html.mjs --fix && eslint --fix worker/src/**/*.js",
+    "lint": "node scripts/lint-html.mjs && eslint 'worker/src/**/*.js' 'v3/dist/**/*.js' v3/sw.js 'scripts/**/*.mjs' 'test/**/*.mjs'",
+    "lint:fix": "node scripts/lint-html.mjs --fix && eslint --fix 'worker/src/**/*.js' 'scripts/**/*.mjs' 'test/**/*.mjs'",
     "fmt": "prettier --write worker/src/**/*.js scripts/*.mjs *.json *.md",
     "fmt:check": "prettier --check worker/src/**/*.js scripts/*.mjs *.json *.md",
-    "test": "python3 test_suite.py flowfinance-beast.html && python3 stress_test.py && python3 redteam_test.py",
+    "test": "npm run test:v2 && npm run test:v3",
+    "test:v2": "python3 test_suite.py flowfinance-beast.html && python3 stress_test.py && python3 redteam_test.py",
+    "test:v3": "node scripts/v3-release.mjs --check && node --test 'test/v3/*.test.mjs'",
+    "test:v3:browser": "node test/v3/browser.mjs",
     "test:browser": "node scripts/walkthrough.mjs",
-    "serve": "python3 -m http.server 8767 --bind 127.0.0.1"
+    "v3:release": "node scripts/v3-release.mjs",
+    "serve": "python3 -m http.server 8767 --bind 127.0.0.1",
+    "serve:v3": "python3 -m http.server 8768 --bind 127.0.0.1 --directory v3"
   }
 }
