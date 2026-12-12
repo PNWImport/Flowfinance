@@ -329,6 +329,90 @@ await scenario('opportunities: sample offers, scenario inputs, shortlist, offer 
   if (await link.count()) assert((await link.getAttribute('rel'))?.includes('noopener'), 'external links need rel=noopener');
 });
 
+await scenario('reconciliation: only a matching cleared balance reconciles', async (page) => {
+  await go(page, 'accounts');
+  await open(page, 'account-editor');
+  await page.fill('#account-form [name=name]', 'Recon checking');
+  await page.fill('#account-form [name=opening]', '1000.00');
+  await page.click('#account-form button[type=submit]');
+  await expectStatus(page, /account created/);
+  await go(page, 'transactions');
+  await open(page, 'entry-editor');
+  for (const [d, amt] of [['Cleared rent', '400.00'], ['Pending fuel', '60.00']]) {
+    await open(page, 'entry-editor');
+    await page.fill('#entry-form [name=date]', await today(page, -2));
+    await page.fill('#entry-form [name=description]', d);
+    await page.fill('#entry-form [name=amount]', amt);
+    await act(page, () => page.click('#entry-form button[type=submit]'), /transaction saved/);
+  }
+  await page.locator('#entry-list tr', { hasText: 'Cleared rent' }).getByRole('button', { name: 'Pending' }).click();
+  await expectStatus(page, /status updated/);
+  await go(page, 'accounts');
+  await page.fill('#reconcile-form [name=date]', await today(page));
+  await page.fill('#reconcile-form [name=amount]', '540.00'); // includes the pending row: must not match
+  await act(page, () => page.click('#reconcile-form button[type=submit]'), /differs/, { error: true });
+  await page.fill('#reconcile-form [name=amount]', '600.00'); // opening 1000 - cleared 400
+  await act(page, () => page.click('#reconcile-form button[type=submit]'), /statement reconciled/);
+  assert(/Recon checking[\s\S]*600\.00/.test(await text(page, '#reconcile-history')), 'reconciliation not recorded');
+});
+
+await scenario('credit vault: PDF evidence is fingerprinted, encrypted and recoverable byte-for-byte', async (page, { scratch }) => {
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\n% FF-E2E-MARKER-7731\ntrailer<<>>\n%%EOF\n');
+  const pdfPath = join(scratch, 'report.pdf'), fake = join(scratch, 'fake.pdf');
+  await writeFile(pdfPath, pdf);
+  await writeFile(fake, 'not really a pdf');
+  await go(page, 'credit');
+  await page.fill('#credit-unlock [name=pass]', 'vault-passphrase-xyz');
+  await page.click('#credit-open');
+  await expectStatus(page, /credit vault ready/);
+  await page.fill('#credit-report-form [name=date]', await today(page, -5));
+  await page.setInputFiles('#credit-report-form [name=pdf]', fake);
+  await act(page, () => page.click('#credit-report-form button[type=submit]'), /valid PDF header/, { error: true });
+  await page.setInputFiles('#credit-report-form [name=pdf]', pdfPath);
+  await act(page, () => page.click('#credit-report-form button[type=submit]'), /report archived/);
+  assert(/PDF archived/.test(await text(page, '#credit-reports')), 'report not marked as PDF archived');
+  const digest = (await text(page, '#credit-details')).match(/SHA-256: ([0-9a-f]{64})/)?.[1];
+  const { createHash } = await import('node:crypto');
+  assert(digest === createHash('sha256').update(pdf).digest('hex'), 'displayed fingerprint is not the PDF SHA-256');
+  const raw = JSON.stringify(await storedWorkspace(page));
+  assert(!raw.includes('FF-E2E-MARKER-7731') && !raw.includes(pdf.toString('base64').slice(0, 40)), 'PDF readable at rest');
+  const out = await download(page, () => page.getByRole('button', { name: 'Download original PDF' }).click(), join(scratch, 'recovered.pdf'));
+  assert(Buffer.compare(await readFile(out), pdf) === 0, 'recovered PDF differs from the original');
+});
+
+await scenario('opportunities: SEC and Treasury snapshots import; bad files are refused', async (page, { scratch }) => {
+  const sec = {
+    cik: '1234567',
+    name: 'Example Holdings Inc',
+    filings: { recent: { form: ['S-1', '10-K', 'S-1/A'], filingDate: ['2026-03-01', '2026-02-01', '2026-04-01'], accessionNumber: ['0001234567-26-000001', '0001234567-26-000002', '0001234567-26-000003'], primaryDocument: ['s1.htm', 'k.htm', 's1a.htm'] } }
+  };
+  const treasury = { data: [{ security_type: 'Bill', security_term: '13-Week', auction_date: '2026-05-04', cusip: '912797AB1', high_investment_rate: '4.215' }] };
+  const files = { sec: join(scratch, 'sec.json'), tre: join(scratch, 'tre.json'), bad: join(scratch, 'bad.json'), evil: join(scratch, 'evil.json') };
+  await writeFile(files.sec, JSON.stringify(sec));
+  await writeFile(files.tre, JSON.stringify(treasury));
+  await writeFile(files.bad, '{"data": "nope"}');
+  const evil = structuredClone(sec);
+  evil.filings.recent.primaryDocument[0] = '../../x';
+  await writeFile(files.evil, JSON.stringify(evil));
+  await go(page, 'opportunities');
+  const importFile = async (type, file, re, opts) => {
+    await page.selectOption('#market-data [name=type]', type);
+    await page.setInputFiles('#market-data [name=file]', file);
+    await page.fill('#market-data [name=observed]', await today(page));
+    await act(page, () => page.click('#market-data button[type=submit]'), re, opts);
+  };
+  await importFile('sec', files.sec, /2 relevant SEC filings imported/); // 10-K is not an offering form
+  const filings = await text(page, '#market-filings');
+  assert(/S-1\/A/.test(filings) && /S-1/.test(filings) && !/10-K/.test(filings), `unexpected filings: ${filings}`);
+  const link = page.locator('#market-filings a').first();
+  assert(/^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/1234567\/000123456726000003\/s1a\.htm$/.test(await link.getAttribute('href')), 'SEC link not built from validated parts');
+  assert((await link.getAttribute('rel'))?.includes('noopener'), 'external link without rel=noopener');
+  await importFile('sec', files.evil, /invalid SEC document reference/, { error: true }); // path traversal in a document name
+  await importFile('treasury', files.tre, /1 Treasury auction rows imported/);
+  assert(/2026-05-04\s+Bill\s+13-Week\s+4\.215%/.test(await text(page, '#market-auctions')), 'auction row missing');
+  await importFile('treasury', files.bad, /invalid Treasury rows/, { error: true });
+});
+
 // ---------------------------------------------------------------- V2 migration
 
 await scenario('v2 migration: preview then import into an empty workspace', async (page, { scratch }) => {

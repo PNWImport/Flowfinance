@@ -35,6 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dependabot for npm and GitHub Actions; pull request template; issue template links to private
   vulnerability reporting.
 
+### Tests
+
+- Three more browser scenarios: reconciliation (pending rows excluded), credit-report PDF evidence
+  (header check, SHA-256 fingerprint, encrypted at rest, byte-identical recovery) and SEC/Treasury
+  snapshot import (offering forms only, path traversal in document names refused). 25 browser
+  scenarios in total, run on Chromium, Firefox and WebKit.
+
 ### Fixed (cross-browser)
 
 - V3: on Firefox and WebKit a wrong passphrase showed "The operation failed for an operation-specific
