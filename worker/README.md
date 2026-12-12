@@ -7,7 +7,7 @@ Cloudflare Worker that provides AI-powered financial insights using Workers AI (
 ```
 ┌─────────────────┐      ┌──────────────────┐      ┌─────────────────┐
 │  FlowFinance    │ ───► │  CF Worker       │ ───► │  Workers AI     │
-│  (HTML Client)  │      │  (Secure Edge)   │      │  (Llama 3.1 8B) │
+│  (HTML Client)  │      │  (Secure Edge)   │      │  (Llama 3.3 70B)│
 │                 │      │                  │      │                 │
 │  No secrets!    │      │  ✓ CORS          │      │  No API key     │
 │  Public code    │      │  ✓ Rate limit    │      │  needed - it's  │
@@ -15,12 +15,37 @@ Cloudflare Worker that provides AI-powered financial insights using Workers AI (
 └─────────────────┘      └──────────────────┘      └─────────────────┘
 ```
 
-**Why this is secure:**
-1. **No API keys in client** - The HTML app has zero secrets
-2. **CORS protection** - Worker only accepts requests from your domain
-3. **Rate limiting** - 10 requests/minute per IP prevents abuse
-4. **Input validation** - All data is sanitized before processing
-5. **Workers AI binding** - No API key needed, access is automatic
+**Security properties** (each is covered by `test/worker/worker.test.mjs`; run `npm run test:worker`):
+
+1. **No API keys in the client.** The Workers AI binding is server-side.
+2. **Origin allowlist that fails closed.** `ALLOWED_ORIGIN` must be set; unset refuses everything.
+   Subdomain wildcards (`https://*.example.com`) match on a dot boundary, so `evilexample.com` does not.
+3. **Optional bearer token** (`AUTH_TOKEN` secret), compared in constant time.
+4. **Distributed rate limiting** through the `RATE_LIMITER` binding (10/min per IP across all edge
+   locations). Without the binding, a bounded per-isolate fallback applies (best effort).
+5. **Strict input schema**: finite numbers only, at most 20 categories and 200 subscriptions,
+   16 KB body cap, `application/json` required. Free text is reduced to letters, numbers and light
+   punctuation (60 characters) and passed to the model as quoted data, not instructions.
+6. **Plain-text output**: markup is stripped and stray angle brackets replaced, so even clients that
+   render with `innerHTML` are not handed HTML. Clients should still render it as text.
+7. **No internal details in errors.** Every response has a `requestId` (also in `X-Request-Id`) that
+   matches the structured log line for that request. The AI call times out after 20 s (HTTP 504).
+
+| Status          | Meaning                                                      |
+| --------------- | ------------------------------------------------------------ |
+| 200             | Insights returned                                            |
+| 400 / 413 / 415 | Invalid body, body over 16 KB, wrong content type            |
+| 401             | `AUTH_TOKEN` is set and the bearer token is missing or wrong |
+| 403             | Origin not in `ALLOWED_ORIGIN`                               |
+| 405             | Only `POST` (and `OPTIONS` preflight)                        |
+| 429             | Rate limited                                                 |
+| 502 / 504       | Model failed / timed out                                     |
+
+`GET /health` returns `{"ok":true}` without an origin, for uptime monitoring.
+
+**Same-origin requirement for V2:** the V2 app's CSP is `connect-src 'self'`, so the browser only lets
+it call a worker on the app's own origin (for example a Cloudflare route such as
+`flowfinance.app/api/insights*`). A `*.workers.dev` URL on another origin is blocked by the app's CSP.
 
 ## Setup
 
@@ -38,8 +63,10 @@ Edit `wrangler.toml`:
 ```toml
 [vars]
 ALLOWED_ORIGIN = "https://your-domain.com"
-# For local testing: ALLOWED_ORIGIN = "*"
 ```
+
+Keep the `[[ratelimits]]` block: it is what makes the rate limit hold across edge locations.
+To require a token as well: `wrangler secret put AUTH_TOKEN`.
 
 ### 3. Deploy
 
@@ -93,9 +120,10 @@ Content-Type: application/json
   "success": true,
   "insights": "Based on your December finances:\n\n1. **Strong savings rate** - You're saving 30% of income ($1,500). This exceeds the recommended 20%.\n\n2. **Food spending is high** - At $800 (23% of expenses), consider meal prepping to reduce by $200/month.\n\n3. **Subscription audit** - Your $26/month in subscriptions is reasonable, but review if you use both streaming services equally.",
   "usage": {
-    "model": "llama-3.1-8b-instruct",
+    "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "timestamp": "2024-12-31T10:30:00.000Z"
-  }
+  },
+  "requestId": "6f1c2a7e-0d4b-4e8a-9b51-2c7f3e9a1d40"
 }
 ```
 
@@ -114,13 +142,14 @@ async function getAIInsights() {
       budget: this.budget,
       monthLabel: this.currentMonth,
       categories: this.analytics.getTopCategories(5),
-      subscriptions: this.analytics.getSubscriptions()
-    })
+      subscriptions: this.analytics.getSubscriptions(),
+    }),
   });
 
   const data = await response.json();
   if (data.success) {
-    this.showAIInsights(data.insights);
+    // Render as text: model output is shaped by user-supplied names.
+    document.getElementById('ai-insights').textContent = data.insights;
   }
 }
 ```
@@ -139,6 +168,7 @@ For local testing, set `ALLOWED_ORIGIN = "*"` in wrangler.toml.
 **$0** - Workers AI free tier is sufficient for personal use.
 
 If you exceed free tier:
+
 - Workers AI: $0.011 per 1,000 neurons
 - Typical request: ~30-50 neurons
 - 1,000 requests ≈ $0.50

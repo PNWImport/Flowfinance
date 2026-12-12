@@ -2,21 +2,25 @@ name = "flowfinance-ai"
 main = "src/index.js"
 compatibility_date = "2024-01-01"
 
-# Workers AI binding - no API key needed!
+# Workers AI binding - no API key needed.
 [ai]
 binding = "AI"
 
-# Environment variables (set via `wrangler secret put`)
-# ALLOWED_ORIGIN - your app's domain for CORS
-# AUTH_TOKEN - optional simple auth token
-
 [vars]
+# Required. Comma-separated exact origins and/or subdomain wildcards, e.g.
+#   "https://flowfinance.app, https://*.flowfinance.app"
+# Unset or empty refuses every request. "*" allows any site and is for local development only.
 ALLOWED_ORIGIN = "https://flowfinance.app"
-# For local dev, use: ALLOWED_ORIGIN = "*"
 
-# Rate limiting (free tier: 10 req/min per IP)
-# [[unsafe.bindings]]
-# name = "RATE_LIMITER"
-# type = "ratelimit"
-# namespace_id = "1001"
-# simple = { limit = 10, period = 60 }
+# Optional secret (never put it here): wrangler secret put AUTH_TOKEN
+# When set, clients must send "Authorization: Bearer <token>".
+
+# Distributed rate limit shared across all edge locations: 10 requests per minute per client IP.
+# Without this binding the worker falls back to a per-isolate limiter, which is best effort only.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 10
+  period = 60

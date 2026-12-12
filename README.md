@@ -43,7 +43,25 @@ npm run bench:v3 -- 50000 4   # interaction benchmark: 50k entries, 4x CPU slowd
 
 Performance notes, complexity changes and the scaling plan are in [`docs/v3-performance.md`](docs/v3-performance.md).
 
-CI (`.github/workflows/ci.yml`) runs lint, the V2 suite and all V3 checks on every push and pull request.
+CI (`.github/workflows/ci.yml`) runs lint, format, the V2 suites, worker tests, V3 unit tests and
+the V3 browser suites on Chromium, Firefox and WebKit for every pull request and push to `main`.
+Run a suite on another engine locally with `FF_BROWSER=firefox npm run test:v3:browser` (after
+`npx playwright install firefox`).
+
+### Releasing V3
+
+```bash
+npm run v3:version -- set 3.0.0-rc.1   # updates the footer version and the release manifests
+# add a "## [3.0.0-rc.1]" section to CHANGELOG.md, commit, merge
+git tag v3.0.0-rc.1 && git push origin v3.0.0-rc.1
+```
+
+The release workflow refuses tags that don't match the version or lack a changelog section, reruns
+all of CI, then publishes `flowfinance-v3-<version>.zip` with its SHA-256 and a signed provenance
+attestation (`gh attestation verify <zip> -R PNWImport/Flowfinance`). Tags with a pre-release suffix
+are published as pre-releases.
+
+Security reports: see [`SECURITY.md`](SECURITY.md).
 
 ## Features (V2)
 

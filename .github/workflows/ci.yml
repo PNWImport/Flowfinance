@@ -48,6 +48,12 @@ jobs:
       - name: V3 release manifests + unit tests
         run: npm run test:v3
 
+      - name: Worker tests
+        run: npm run test:worker
+
+      - name: V2 browser regression
+        run: npm run test:v2:browser
+
       - name: V3 browser tests (Chromium)
         run: npm run test:v3:browser
         env:

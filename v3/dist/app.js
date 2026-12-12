@@ -25,10 +25,11 @@ const value = (f, name) => String(f.get(name) ?? '');
 const money = (n, c) => masked ? '••••' : `${c} ${decimal(n, c)}`;
 const status = (s, error = false) => { el('status').textContent = s; el('status').className = error ? 'error' : ''; };
 /** WebCrypto reports a failed decryption as an OperationError with an empty message; never show a blank error. */
-function describeError(e) { const text = e instanceof Error ? e.message : String(e ?? ''); if (text.trim())
-    return text; if (e?.name === 'OperationError')
-    return 'Incorrect passphrase, or the data is damaged. Nothing was changed.'; if (e?.name === 'QuotaExceededError')
-    return 'This browser is out of storage space for FlowFinance. Free up space, then retry. Nothing was changed.'; return `Unexpected error${e?.name ? ` (${e.name})` : ''}. Nothing was changed.`; }
+function describeError(e) { // Engines word these differently (empty in Chromium, generic in Firefox/WebKit); key on the type.
+    if (e?.name === 'OperationError')
+        return 'Incorrect passphrase, or the data is damaged. Nothing was changed.'; if (e?.name === 'QuotaExceededError')
+        return 'This browser is out of storage space for FlowFinance. Free up space, then retry. Nothing was changed.'; const text = e instanceof Error ? e.message : String(e ?? ''); if (text.trim())
+        return text; return `Unexpected error${e?.name ? ` (${e.name})` : ''}. Nothing was changed.`; }
 function empty(root, text) { root.replaceChildren(make('p', text, 'empty')); }
 function table(root, headers, rows) { if (!rows.length) {
     empty(root, 'Nothing to display yet.');

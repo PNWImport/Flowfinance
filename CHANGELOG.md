@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **V2: AI insights could execute script (XSS).** The reply was inserted as HTML, and it is shaped by
+  user-supplied category names (for example from an imported bank CSV). It is now escaped before the
+  bold/italic formatting is applied. Regression test: `test/v2/ai-insights.mjs` (the old code fails it).
+- **AI worker hardened** (`worker/src/index.js`, 15 tests in `test/worker/`):
+  - origin allowlist now fails closed (it allowed every origin when `ALLOWED_ORIGIN` was unset);
+  - wildcard origins match on a dot boundary (`evilflowfinance.app` matched `*.flowfinance.app`);
+  - `AUTH_TOKEN` is enforced (it was documented but never checked);
+  - `NaN`, non-numeric amounts and oversized bodies are rejected (they crashed or passed through);
+  - internal error messages are no longer returned to clients; responses carry a request ID;
+  - distributed rate limiting via the `RATE_LIMITER` binding, bounded fallback otherwise;
+  - user text is passed to the model as quoted data; markup is stripped from model output;
+  - 20 s model timeout (HTTP 504) and a `GET /health` endpoint.
+- `SECURITY.md`: private reporting channel, supported versions, security model, known limitations.
+
+### Release engineering
+
+- Toolchain pinned in `devDependencies` with a committed lockfile; CI uses `npm ci`.
+- CI runs the V3 browser suites on **Chromium, Firefox and WebKit**, plus worker tests, a format check
+  and the V2 browser regression.
+- Release pipeline (`.github/workflows/release.yml`): pushing a `v3.*` tag verifies the tag matches the
+  app version and has a CHANGELOG section, reruns the full CI suite, builds a deterministic zip with a
+  SHA-256 file and a signed build-provenance attestation, and publishes a GitHub release.
+- `npm run v3:version` (read/set the version), `npm run v3:package` (build the release zip).
+- Dependabot for npm and GitHub Actions; pull request template; issue template links to private
+  vulnerability reporting.
+
+### Fixed (cross-browser)
+
+- V3: on Firefox and WebKit a wrong passphrase showed "The operation failed for an operation-specific
+  reason". All engines now show the same plain message.
+
 ### Added
 
 - **FlowFinance V3 preview** (`v3/`), imported from the 3.0.0-dev10 staging build. Runs alongside V2 with

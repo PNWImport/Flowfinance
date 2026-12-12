@@ -1,0 +1,54 @@
+# Security Policy
+
+## Reporting a vulnerability
+
+Please report vulnerabilities **privately** through GitHub:
+[Security → Report a vulnerability](https://github.com/PNWImport/Flowfinance/security/advisories/new).
+Do not open a public issue for security problems.
+
+Include the affected component (V2, V3, or the AI worker), the version (V3 shows it in the page
+footer), steps to reproduce, and the impact you observed. We aim to acknowledge reports within
+3 business days and to share a remediation plan within 14 days.
+
+## Supported versions
+
+| Component                     | Supported                                   |
+| ----------------------------- | ------------------------------------------- |
+| V3 (`v3/`), latest release    | Yes                                         |
+| V2 (`flowfinance-beast.html`) | Security fixes only, until V3 reaches 3.0.0 |
+| AI worker (`worker/`)         | Yes                                         |
+
+## Security model
+
+FlowFinance is local-first. The V2 and V3 apps run entirely in the browser; there is no FlowFinance
+account or server holding user data.
+
+**V3 properties (enforced by tests in `test/v3/`):**
+
+- Strict Content-Security-Policy: `script-src 'self'`, no inline script, no third-party requests.
+  Every browser test fails on any off-origin request.
+- All user text is rendered with `textContent`; no `innerHTML`, `eval` or `new Function` in the app.
+  An XSS scenario injects markup through account names and CSV imports and checks all 14 pages.
+- Backups and the credit vault use AES-256-GCM with PBKDF2-SHA256 (600,000 iterations). Credit vault
+  contents are encrypted at rest in IndexedDB; a test checks the stored record for plaintext.
+- Decision Studio receipts form a SHA-256 hash chain; a tampered chain fails verification and blocks
+  backup export.
+- The offline service worker refuses any asset whose SHA-256 does not match the release manifest.
+- Multi-tab writes use revision checks; a stale tab's write is refused rather than merged.
+
+**AI worker properties (enforced by `test/worker/`):** origin allowlist that fails closed, optional
+bearer token, distributed rate limiting via Cloudflare's rate-limit binding, strict input schema with
+size caps, user text passed to the model as quoted data, markup stripped from model output, no
+internal error details in responses.
+
+## Known limitations
+
+- **The live V3 ledger in IndexedDB is not encrypted.** Anyone with access to the browser profile can
+  read it. Only backups and the credit vault are encrypted. Use device encryption and an OS account
+  password.
+- **Deletion is logical, not secure erasure.** Browsers may retain deleted data on disk.
+- **A forgotten passphrase cannot be recovered.** There is no key escrow.
+- **V2 has a weaker CSP** (`'unsafe-inline'`, a CDN for spreadsheet import). V3 does not.
+- **The AI worker's fallback rate limiter is per isolate.** Bind `RATE_LIMITER` in production; see
+  `worker/README.md`.
+- **Browser extensions** with page access can read anything the app displays.
