@@ -1,0 +1,971 @@
+import { isPristine } from './lifecycle.js';
+import { emptyOpportunities, compareOffer, saveOffer, removeOffer, toggleSaved, loadSampleOffers, readSEC, readTreasury } from './opportunities.js';
+import { emptyCredit, newCreditSession, sealCredit, openCredit, archivePDF, recoverPDF, addReport, addObservation, addInquiry, removeReport, removeObservation, removeInquiry, utilization, compareReports, refreshStatus, addCase, updateCase, disputeDraft } from './credit.js';
+import { taxReport, taxBasis, reviewTax, taxCSV, taxSummaryCSV, taxCoverageCSV, acceptTaxSuggestions } from './tax.js';
+import { detectMapping, readStatement, prepareStatement, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
+import { annualComparison, annualCSV, annualTimeline, suggestCategory, addAnnualSample } from './annual.js';
+import { EvidenceIndex } from './evidence.js';
+import { propose, prepareApproval, verifyReceipts, dueCandidates, decisionsAsOf } from './decisions.js';
+import { simulate, insights, recurringCandidates } from './intelligence.js';
+import { loadDemo } from './demo.js';
+import { addSchedule, upcoming, addGoal, contribute, goalProgress, balanceAt, markCleared, reconcile, forecast, monthlyHistory, planning } from './planning.js';
+import { CURRENCIES, account, assert, balances, budgetRows, createAccount, decimal, liability, minor, netWorth, record, removeEntries, report, restoreEntries, setBudget, transfer, emptyWorkspace } from './domain.js';
+import { WorkspaceStore } from './store.js';
+import { encryptBackup, decryptBackup } from './backup.js';
+import { migrateLegacy } from './migration.js';
+const el = (id) => document.getElementById(id);
+const make = (tag, text = '', cls = '') => { const e = document.createElement(tag); e.textContent = text; if (cls)
+    e.className = cls; return e; };
+const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+let intake, previewPage = 0, entryPage = 0;
+let pendingDecision;
+let evidenceIndex, evidenceWorkspace;
+let store, w = emptyWorkspace(), masked = false, preview, chosen = new Set(), migration, undo = [];
+const value = (f, name) => String(f.get(name) ?? '');
+const money = (n, c) => masked ? '••••' : `${c} ${decimal(n, c)}`;
+const status = (s, error = false) => { el('status').textContent = s; el('status').className = error ? 'error' : ''; };
+function empty(root, text) { root.replaceChildren(make('p', text, 'empty')); }
+function table(root, headers, rows) { if (!rows.length) {
+    empty(root, 'Nothing to display yet.');
+    return;
+} const t = make('table'), head = make('thead'), hr = make('tr'); for (const h of headers) {
+    const th = make('th', h);
+    th.scope = 'col';
+    hr.append(th);
+} head.append(hr); t.append(head); const body = make('tbody'); for (const row of rows) {
+    const tr = make('tr');
+    for (const cell of row) {
+        const td = make('td');
+        if (typeof cell === 'string')
+            td.textContent = cell;
+        else
+            td.append(cell);
+        tr.append(td);
+    }
+    body.append(tr);
+} t.append(body); root.replaceChildren(t); }
+function btn(text, fn) { const b = make('button', text); b.type = 'button'; b.addEventListener('click', () => void run(fn, b)); return b; }
+function discardStaleDrafts(latest) { lockCredit(); w = latest; preview = undefined; intake = undefined; migration = undefined; pendingDecision = undefined; undo = []; chosen.clear(); evidenceIndex = undefined; evidenceWorkspace = undefined; el('undo').disabled = true; }
+async function run(fn, control) { if (control)
+    control.disabled = true; try {
+    await fn();
+}
+catch (e) {
+    status(e instanceof Error ? e.message : String(e), true);
+    try {
+        const latest = await store.read();
+        if (latest.revision > w.revision)
+            discardStaleDrafts(latest);
+        render();
+    }
+    catch { /* preserve primary error */ }
+}
+finally {
+    if (control)
+        control.disabled = false;
+} }
+async function mutate(fn, message) { const r = await store.mutate(fn, w.revision); w = r.workspace; preview = undefined; intake = undefined; migration = undefined; render(); status(message); return r.result; }
+function render() {
+    const b = balances(w);
+    for (const select of document.querySelectorAll('select.accounts')) {
+        const old = select.value;
+        select.replaceChildren();
+        for (const a of w.accounts.filter(a => !a.archived)) {
+            const o = make('option', `${a.name} · ${a.currency}`);
+            o.value = a.id;
+            select.append(o);
+        }
+        if ([...select.options].some(o => o.value === old))
+            select.value = old;
+    }
+    const month = el('report-month').value || localDay().slice(0, 7);
+    const end = new Date(0);
+    end.setUTCFullYear(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0);
+    const r = report(w, el('all-time').checked ? undefined : { from: month + '-01', to: end.toISOString().slice(0, 10) }), nw = netWorth(w);
+    const currencies = new Set([...nw.keys(), ...r.keys()]);
+    const totals = el('totals');
+    totals.replaceChildren();
+    for (const c of currencies) {
+        const v = r.get(c);
+        for (const [label, n] of [['Net worth', nw.get(c)?.net ?? 0], ['Income', v?.income ?? 0], ['Net spending', v?.expense ?? 0], ['Cash flow', v?.net ?? 0]]) {
+            const card = make('div', '', 'metric');
+            card.append(make('small', `${label} · ${c}`), make('strong', money(n, c), 'amount'));
+            totals.append(card);
+        }
+    }
+    if (!currencies.size)
+        empty(totals, 'Create an account or load the sample workspace to get started.');
+    const cats = el('categories');
+    cats.replaceChildren();
+    for (const [c, v] of r)
+        for (const [cat, n] of [...v.categories].sort((a, b) => b[1] - a[1])) {
+            const line = make('div', '', 'item');
+            const d = make('div', '', 'category-label');
+            d.append(make('strong', cat), make('small', c));
+            line.append(d, make('strong', money(n, c), 'amount'));
+            cats.append(line);
+            const max = Math.max(1, ...[...v.categories.values()].map(Math.abs));
+            if (!masked) {
+                const bar = make('progress');
+                bar.className = 'category-progress';
+                bar.max = max;
+                bar.value = Math.max(0, n);
+                bar.setAttribute('aria-label', `${cat} net spending relative to largest category`);
+                cats.append(bar);
+            }
+        }
+    if (!cats.children.length)
+        empty(cats, 'No spending for this period.');
+    for (const target of ['overview-balances', 'account-list']) {
+        const root = el(target);
+        root.replaceChildren();
+        for (const a of w.accounts) {
+            const item = make('div', '', 'item'), details = make('div');
+            details.append(make('strong', a.name), make('small', `${a.kind} · ${a.currency}`));
+            item.append(details, make('strong', money(b.get(a.id), a.currency), 'amount'));
+            root.append(item);
+        }
+        if (!w.accounts.length)
+            empty(root, 'No accounts yet.');
+    }
+    const fs = el('filter-account'), oldFilter = fs.value;
+    fs.replaceChildren(new Option('All accounts', ''), ...w.accounts.map(a => new Option(a.name, a.id)));
+    fs.value = oldFilter;
+    const state = el('filter-status').value;
+    const search = el('search').value.toLowerCase().trim();
+    const tx = w.entries.filter(e => (!fs.value || e.accountId === fs.value) && (!state || (state === 'cleared') === (e.cleared === true))).filter(e => `${e.description} ${e.category} ${account(w, e.accountId).name}`.toLowerCase().includes(search)).sort((a, b) => b.date.localeCompare(a.date));
+    const pages = Math.max(1, Math.ceil(tx.length / 100));
+    entryPage = Math.min(entryPage, pages - 1);
+    const txNav = el('entry-pagination');
+    const prior = btn('Previous', () => { entryPage--; render(); }), next = btn('Next', () => { entryPage++; render(); });
+    prior.disabled = entryPage === 0;
+    next.disabled = entryPage === pages - 1;
+    txNav.replaceChildren(prior, make('span', `${tx.length} transactions · Page ${entryPage + 1} / ${pages}`), next);
+    table(el('entry-list'), ['Date', 'Description', 'Account', 'Type', 'Category', 'Amount', 'Status', 'Action'], tx.slice(entryPage * 100, (entryPage + 1) * 100).map(e => [e.date, e.description, account(w, e.accountId).name, e.kind, e.category, money(e.deltaMinor, e.currency), btn(e.cleared ? 'Cleared' : 'Pending', async () => { await mutate(x => markCleared(x, e.id, !e.cleared), 'Transaction status updated.'); }), btn('Delete', async () => { if (!confirm(e.kind === 'transfer' ? 'Delete both sides of this transfer?' : 'Delete this transaction?'))
+            return; undo = await mutate(x => removeEntries(x, [e.id]), 'Deleted. Undo is available until the next deletion or reload.'); el('undo').disabled = false; })]));
+    el('undo').disabled = !undo.length;
+    table(el('budget-list'), ['Category', 'Currency', 'Planned', 'Actual', 'Remaining'], budgetRows(w, el('budget-month').value || localDay().slice(0, 7)).map(b => [b.category, b.currency, money(b.limitMinor, b.currency), money(b.spentMinor, b.currency), money(b.remainingMinor, b.currency)]));
+    const batches = el('batches');
+    batches.replaceChildren();
+    for (const batch of new Set(w.entries.flatMap(e => e.batchId ? [e.batchId] : []))) {
+        const row = make('div', '', 'item');
+        row.append(make('span', `${batch.slice(0, 8)} · ${w.entries.filter(e => e.batchId === batch).length} entries`), btn('Roll back', async () => { if (confirm('Remove all transactions in this import batch?'))
+            await mutate(x => undoStatement(x, batch), 'Import rolled back.'); }));
+        batches.append(row);
+    }
+    if (!batches.children.length)
+        empty(batches, 'No imported batches.');
+    renderStatementRegistry();
+    renderPlanning(month);
+    renderIntelligence();
+    renderDecisions();
+    renderEvidence();
+    renderAnnual();
+    if (!el('tax').hidden)
+        renderTax();
+    renderPreview();
+    renderMigration();
+    renderCredit();
+    if (!el('opportunities').hidden)
+        renderOpportunities();
+    el('demo').disabled = !!(w.accounts.length || w.entries.length || w.budgets.length);
+}
+function renderPreview() { const root = el('preview'); const summary = el('import-summary'); const nav = el('import-pagination'); el('commit-import').disabled = !preview || !chosen.size; summary.replaceChildren(); nav.replaceChildren(); if (!preview) {
+    root.replaceChildren();
+    return;
+} const rows = preview.rows; const errors = rows.filter(r => r.error).length, dups = rows.filter(r => r.duplicate).length; summary.append(make('p', `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`)); if (intake) {
+    if (intake.priorFiles.length)
+        summary.append(make('p', 'This exact file was imported before for this account. Review carefully.', 'negative'));
+    if (intake.overlaps.length)
+        summary.append(make('p', `${intake.overlaps.length} previous statement period(s) overlap. Review duplicate candidates.`));
+    summary.append(make('small', `File fingerprint: ${intake.meta.sha256.slice(0, 16)}… · Coverage is recorded only if every row is accepted.`));
+} const totalPages = Math.max(1, Math.ceil(rows.length / 100)); previewPage = Math.min(previewPage, totalPages - 1); const refresh = () => { el('commit-import').disabled = !chosen.size; summary.querySelector('p').textContent = `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`; }; table(root, ['Select', 'Row', 'Date', 'Description', 'Amount', 'Review'], rows.slice(previewPage * 100, (previewPage + 1) * 100).map(row => { const check = make('input'); check.type = 'checkbox'; check.dataset.line = String(row.line); check.checked = !!row.entry && chosen.has(row.line); check.addEventListener('change', () => { if (check.checked)
+    chosen.add(row.line);
+else
+    chosen.delete(row.line); refresh(); }); check.disabled = !row.entry || row.duplicateReason === 'source-conflict' || row.duplicateReason === 'source-match'; check.setAttribute('aria-label', `Import row ${row.line}`); return [check, String(row.line), row.entry?.date ?? '', row.entry?.description ?? '', row.entry ? money(row.entry.deltaMinor, row.entry.currency) : '', row.error ?? (row.duplicateReason === 'source-conflict' ? 'Source ID conflict' : row.duplicateReason === 'source-match' ? 'Source ID already imported' : row.duplicate ? 'Possible duplicate' : 'Ready')]; })); const prev = btn('Previous', () => { previewPage--; renderPreview(); }), next = btn('Next', () => { previewPage++; renderPreview(); }); prev.disabled = previewPage === 0; next.disabled = previewPage === totalPages - 1; nav.append(prev, make('span', `Page ${previewPage + 1} / ${totalPages}`), next, btn('Select ready rows', () => { chosen = new Set(rows.filter(r => r.entry && !r.duplicate).map(r => r.line)); renderPreview(); }), btn('Clear selection', () => { chosen.clear(); renderPreview(); })); }
+function renderStatementRegistry() { const root = el('statement-registry'); const year = Number(el('coverage-year').value) || new Date().getFullYear(); root.replaceChildren(); if (!Number.isInteger(year) || year < 2 || year > 9999) {
+    empty(root, 'Enter a valid year.');
+    return;
+} const y = String(year).padStart(4, '0'); table(root, ['Account', 'Confirmed days', 'Status'], w.accounts.map(a => { const c = statementCoverage(w, a.id, y + '-01-01', y + '-12-31'); return [a.name, `${c.coveredDays} / ${c.totalDays}`, c.complete ? 'Confirmed full year' : c.coveredDays ? 'Partial coverage' : 'Not confirmed']; })); const history = el('statement-sources'); table(history, ['File', 'Account', 'Period', 'Records', 'Status'], (w.statements ?? []).slice().reverse().map(b => [b.fileName, account(w, b.accountId).name, b.from ? `${b.from} – ${b.to}` : 'Not declared', `${b.selected} / ${b.rows}`, b.rolledBack ? 'Rolled back' : b.coverageConfirmed ? 'User-confirmed' : 'Needs review'])); const candidates = el('transfer-review'); if (masked) {
+    empty(candidates, 'Hidden by privacy mode.');
+    empty(el('matched-transfers'), 'Hidden by privacy mode.');
+    return;
+} table(candidates, ['From', 'To', 'Amount', 'Dates', 'Review'], transferCandidates(w).map(p => [`${account(w, p.out.accountId).name} · ${p.out.description}`, `${account(w, p.in.accountId).name} · ${p.in.description}`, money(-p.out.deltaMinor, p.out.currency), `${p.out.date} / ${p.in.date}`, p.daysApart ? 'Different posting dates · manual review' : btn('Confirm transfer', async () => { if (confirm('Confirm these are two sides of the same internal transfer? Income and spending totals will change, but account balances stay the same.'))
+        await mutate(x => matchTransfer(x, p.out.id, p.in.id), 'Matched transfer. Both original source rows preserved.'); })])); const matched = el('matched-transfers'); table(matched, ['From', 'To', 'Amount', 'Date', 'Action'], w.entries.filter(e => e.matchedCategory !== undefined && e.deltaMinor < 0).map(e => { const other = w.entries.find(x => x.pairId === e.pairId && x.id !== e.id); return [account(w, e.accountId).name, account(w, other.accountId).name, money(-e.deltaMinor, e.currency), e.date, btn('Unlink', async () => { if (confirm('Restore both original classifications?'))
+        await mutate(x => unmatchTransfer(x, e.pairId), 'Transfer match removed.'); })]; })); }
+function renderMigration() { const root = el('migration-preview'); root.replaceChildren(); el('commit-migration').disabled = !migration || !isPristine(w); if (!migration)
+    return; const data = migration.data; root.append(make('p', `${data.accountCount} accounts · ${data.entryCount} entries`)); for (const warning of data.warnings)
+    root.append(make('p', warning)); const b = balances(data.snapshot); for (const a of data.snapshot.accounts) {
+    const row = make('div', '', 'item');
+    row.append(make('span', a.name), make('strong', money(b.get(a.id), a.currency)));
+    root.append(row);
+} }
+function bindForm(id, fn) { const form = el(id); form.addEventListener('submit', e => { e.preventDefault(); void run(() => fn(new FormData(form), form), form.querySelector('button[type=submit]')); }); }
+async function init() {
+    store = await WorkspaceStore.open();
+    w = await store.read();
+    for (const s of document.querySelectorAll('.currency'))
+        for (const c of Object.keys(CURRENCIES)) {
+            const o = make('option', c);
+            o.value = c;
+            s.append(o);
+        }
+    for (const d of document.querySelectorAll('input[type=date]'))
+        d.value = localDay();
+    el('decision-asof').value = '';
+    el('forecast-to').value = shiftDay(localDay(), 30);
+    el('forecast-to').min = localDay();
+    el('forecast-to').max = shiftDay(localDay(), 3660);
+    el('schedule-form').querySelector('[name=end]').value = '';
+    for (const m of document.querySelectorAll('input[type=month]'))
+        m.value = localDay().slice(0, 7);
+    for (const n of document.querySelectorAll('nav button')) {
+        addNavIcon(n);
+        n.addEventListener('click', () => navigate(n.dataset.page));
+    }
+    for (const b of document.querySelectorAll('[data-go]'))
+        b.addEventListener('click', () => { navigate(b.dataset.go); if (b.dataset.open) {
+            if (b.dataset.open === 'entry-editor' && !w.accounts.some(a => !a.archived)) {
+                navigate('accounts');
+                openEditor('account-editor');
+                status('Add an account before recording a transaction.');
+            }
+            else
+                openEditor(b.dataset.open);
+        } });
+    for (const b of document.querySelectorAll('[data-toggle]'))
+        b.addEventListener('click', () => openEditor(b.dataset.toggle));
+    bindPlanning();
+    bindIntelligence();
+    bindDecisions();
+    bindAnnual();
+    bindTax();
+    bindCredit();
+    bindCreditArchive();
+    bindOpportunities();
+    el('theme').addEventListener('click', () => { const root = document.documentElement; root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('ff-v3-theme', root.dataset.theme); });
+    document.documentElement.dataset.theme = localStorage.getItem('ff-v3-theme') ?? 'light';
+    el('privacy').addEventListener('click', () => { masked = !masked; if (masked)
+        lockCredit(); el('privacy').setAttribute('aria-pressed', String(masked)); el('privacy').textContent = masked ? 'Show amounts' : 'Hide amounts'; render(); });
+    for (const id of ['report-month', 'all-time', 'budget-month', 'filter-account', 'filter-status', 'chart-currency', 'forecast-to'])
+        el(id).addEventListener('change', render);
+    el('search').addEventListener('input', () => { entryPage = 0; render(); });
+    for (const id of ['filter-account', 'filter-status'])
+        el(id).addEventListener('change', () => { entryPage = 0; render(); });
+    bindForm('account-form', async (f, form) => { const kind = value(f, 'kind'), c = value(f, 'currency'); let openingMinor = minor(value(f, 'opening'), c); if (liability(kind))
+        openingMinor = -Math.abs(openingMinor); await mutate(x => createAccount(x, { name: value(f, 'name').trim(), kind, currency: c, openingMinor }), 'Account created.'); form.reset(); el('account-editor').open = false; });
+    bindForm('entry-form', async (f, form) => { const a = account(w, value(f, 'accountId')), kind = value(f, 'kind'); const lines = value(f, 'splits').trim(); const splits = lines ? lines.split('\n').map(l => { const i = l.lastIndexOf(','); assert(i > 0, 'Use category, amount for each split'); return { category: l.slice(0, i).trim(), amountMinor: minor(l.slice(i + 1), a.currency) }; }) : undefined; await mutate(x => record(x, { accountId: a.id, kind, date: value(f, 'date'), description: value(f, 'description').trim(), amountMinor: minor(value(f, 'amount'), a.currency), category: value(f, 'category').trim(), note: value(f, 'note'), ...(splits ? { splits } : {}) }), 'Transaction saved.'); for (const name of ['description', 'amount', 'splits', 'note']) {
+        const input = form.elements.namedItem(name);
+        input.value = '';
+    } el('entry-editor').open = false; });
+    bindForm('transfer-form', async (f, form) => { const from = value(f, 'from'); await mutate(x => transfer(x, { from, to: value(f, 'to'), date: value(f, 'date'), description: value(f, 'description').trim(), amountMinor: minor(value(f, 'amount'), account(w, from).currency) }), 'Transfer saved atomically.'); form.elements.namedItem('amount').value = ''; el('transfer-editor').open = false; });
+    el('undo').addEventListener('click', () => void run(async () => { const rows = undo; await mutate(x => restoreEntries(x, rows), 'Deletion undone.'); undo = []; render(); }));
+    bindForm('budget-form', async (f) => { const c = value(f, 'currency'); await mutate(x => setBudget(x, { month: value(f, 'month'), currency: c, category: value(f, 'category').trim(), limitMinor: minor(value(f, 'limit'), c) }), 'Budget saved.'); el('budget-month').value = value(f, 'month'); render(); });
+    const intakeForm = el('import-form');
+    for (const name of ['coverageFrom', 'coverageTo'])
+        intakeForm.elements.namedItem(name).value = '';
+    el('coverage-year').value = String(new Date().getFullYear());
+    el('coverage-year').addEventListener('change', renderStatementRegistry);
+    const fileAndFormat = (f) => { const file = f.get('file'); assert(file instanceof File && file.size > 0 && file.size <= 5_000_000, 'Choose a CSV or TSV under 5 MB'); return { file, delimiter: (file.name.toLowerCase().endsWith('.tsv') ? '\t' : ',') }; };
+    el('detect-columns').addEventListener('click', () => void run(async () => { const f = new FormData(intakeForm), { file, delimiter } = fileAndFormat(f); const rows = readStatement(await file.text(), delimiter); assert(rows[0], 'File has no header'); const mapping = detectMapping(rows[0], value(f, 'profile')); preview = undefined; intake = undefined; chosen.clear(); renderPreview(); for (const name of ['date', 'description', 'amount', 'debit', 'credit', 'direction', 'category', 'sourceId', 'dateFormat', 'positive']) {
+        const field = intakeForm.elements.namedItem(name);
+        field.value = mapping[name] ?? '';
+    } status('Columns suggested. Verify mapping, sign convention and date format before preview.'); }));
+    intakeForm.addEventListener('change', () => { preview = undefined; intake = undefined; chosen.clear(); renderPreview(); });
+    bindForm('import-form', async (f) => { const { file, delimiter } = fileAndFormat(f); const mapping = { date: value(f, 'date'), description: value(f, 'description'), amount: value(f, 'amount'), debit: value(f, 'debit') || undefined, credit: value(f, 'credit') || undefined, direction: value(f, 'direction') || undefined, category: value(f, 'category') || undefined, sourceId: value(f, 'sourceId') || undefined, dateFormat: value(f, 'dateFormat'), positive: value(f, 'positive') }; const from = value(f, 'coverageFrom'), to = value(f, 'coverageTo'); assert(!!from === !!to, 'Enter both statement dates or neither'); intake = await prepareStatement(w, new Uint8Array(await file.arrayBuffer()), file.name, value(f, 'profile'), value(f, 'accountId'), mapping, from ? { from, to } : undefined, f.has('coverageConfirmed'), delimiter); preview = intake.preview; previewPage = 0; chosen = new Set(preview.rows.filter(r => r.entry && !r.duplicate).map(r => r.line)); renderPreview(); status(`${preview.rows.length} rows reviewed. Select the rows you want to import.`); });
+    el('commit-import').addEventListener('click', () => void run(async () => { assert(intake, 'Preview missing'); const p = intake, selected = [...chosen]; await mutate(x => commitStatement(x, p, selected), `${selected.length} rows imported.`); }, el('commit-import')).finally(() => renderPreview()));
+    bindForm('migration-form', async (f) => { assert(isPristine(w), 'Migration requires an empty V3 workspace including no ancillary records'); const file = f.get('file'); assert(file instanceof File && file.size <= 20_000_000, 'Choose a legacy JSON export under 20 MB'); const revision = w.revision; const data = migrateLegacy(await file.text(), { currency: value(f, 'currency'), balanceMode: value(f, 'balanceMode') }); migration = { data, revision }; renderMigration(); status('Review the migrated balances and limitations before importing.'); });
+    el('commit-migration').addEventListener('click', () => void run(async () => { assert(migration, 'Migration preview missing'); assert(isPristine(w), 'Migration requires an empty V3 workspace including no ancillary records'); if (!confirm('Import these core records into the separate V3 database? Keep the original export.'))
+        return; w = (await store.replace(migration.data.snapshot, migration.revision)).workspace; migration = undefined; preview = undefined; intake = undefined; undo = []; render(); status('Legacy core records imported. Verify balances before use.'); }));
+    bindForm('backup-form', async (f) => { const text = await encryptBackup(await store.read(), value(f, 'pass')); const url = URL.createObjectURL(new Blob([text], { type: 'application/json' })), link = make('a'); link.href = url; link.download = 'flowfinance-v3-backup.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); status('Encrypted backup created.'); });
+    bindForm('restore-form', async (f) => { const file = f.get('file'); assert(file instanceof File && file.size <= 28_000_000, 'Select a supported backup'); const revision = w.revision; const data = await decryptBackup(await file.text(), value(f, 'pass')); if (!confirm(`Replace this V3 workspace with ${data.accounts.length} accounts and ${data.entries.length} entries, including replacing the credit vault?`))
+        return; lockCredit(); w = (await store.replace(data, revision)).workspace; preview = undefined; intake = undefined; migration = undefined; pendingDecision = undefined; undo = []; el('undo').disabled = true; render(); status('Backup authenticated and restored.'); });
+    const resetForm = el('reset-workspace');
+    resetForm.hidden = document.body.dataset.preview === 'true';
+    bindForm('reset-workspace', async (f) => {
+        assert(document.body.dataset.preview !== 'true', 'Reset is available only in the persistent application');
+        assert(value(f, 'confirm') === 'DELETE ALL', 'Type DELETE ALL to confirm');
+        const revision = w.revision;
+        if (!confirm('Permanently remove all active V3 financial records, credit vault, tax history and decision receipts from this browser? Keep an encrypted backup first.'))
+            return;
+        lockCredit();
+        await store.reset(value(f, 'confirm'), revision);
+        // Discard in-memory drafts and caches; no V2 database or downloaded file is touched.
+        location.reload();
+    });
+    if (document.body.dataset.preview !== 'true') {
+        let refreshing = false;
+        const refresh = async () => { if (document.hidden || refreshing)
+            return; refreshing = true; try {
+            const latest = await store.read();
+            if (latest.revision > w.revision) {
+                discardStaleDrafts(latest);
+                render();
+                status('Workspace changed in another tab. Unsaved previews and undo were cleared.');
+            }
+        }
+        catch (e) {
+            status('Workspace refresh failed: ' + String(e), true);
+        }
+        finally {
+            refreshing = false;
+        } };
+        window.addEventListener('focus', () => void refresh());
+        document.addEventListener('visibilitychange', () => void refresh());
+    }
+    el('demo').addEventListener('click', () => void run(async () => { assert(isPristine(w), 'Sample requires empty workspace including no ancillary records'); await mutate(x => { assert(isPristine(x), 'Workspace is not empty'); loadDemo(x, localDay()); }, 'Synthetic sample workspace loaded.'); }));
+    render();
+    if ('serviceWorker' in navigator)
+        navigator.serviceWorker.register('./sw.js').catch(() => { });
+}
+const shiftDay = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+function navigate(page) { if (page !== 'credit')
+    lockCredit(); for (const b of document.querySelectorAll('nav button')) {
+    if (b.dataset.page === page) {
+        b.setAttribute('aria-current', 'page');
+        el('heading').textContent = b.textContent?.trim() ?? page;
+    }
+    else
+        b.removeAttribute('aria-current');
+} for (const p of document.querySelectorAll('.page'))
+    p.hidden = p.id !== page; if (page === 'tax')
+    renderTax(); if (page === 'credit')
+    renderCredit(); if (page === 'opportunities')
+    renderOpportunities(); window.scrollTo(0, 0); }
+function openEditor(id) { const d = el(id); d.open = true; d.querySelector('input,select')?.focus(); }
+const svgNS = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs = {}) { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs))
+    e.setAttribute(k, String(v)); return e; }
+function addNavIcon(b) { const paths = { overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z', transactions: 'M4 7h16 M4 12h16 M4 17h10', accounts: 'M3 6h18v14H3z M3 10h18 M15 16h3', budget: 'M4 20V9 M10 20V4 M16 20v-7 M22 20H2', recurring: 'M20 7a9 9 0 0 0-15-2L3 7 M3 3v4h4 M4 17a9 9 0 0 0 15 2l2-2 M21 21v-4h-4', goals: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10 M12 12h.01', intelligence: 'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6 6l3 3 M15 15l3 3 M6 18l3-3 M15 9l3-3 M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6', decisions: 'M4 5h6v6H4z M14 13h6v6h-6z M10 8h7v5 M7 11v5h7', credit: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z M8 12l3 3 5-6', tax: 'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5', reports: 'M4 20V4 M4 20h16 M7 15l4-5 4 2 5-7', imports: 'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5' }; const e = svg('svg', { viewBox: '0 0 24 24', width: 19, height: 19, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'aria-hidden': 'true' }); e.append(svg('path', { d: paths[b.dataset.icon ?? ''] ?? '' })); b.prepend(e); }
+function progress(root, percent) { const p = make('progress'); p.max = 100; p.value = Math.max(0, Math.min(100, percent)); p.setAttribute('aria-label', 'Goal progress'); root.append(p); }
+function cashChart(month) { const root = el('cash-chart'); root.replaceChildren(); if (masked) {
+    empty(root, 'Chart hidden by privacy mode.');
+    return;
+} const c = el('chart-currency').value; const rows = monthlyHistory(w, month); const vals = rows.flatMap(r => [r.totals.get(c)?.income ?? 0, r.totals.get(c)?.expense ?? 0]); if (!vals.some(Boolean)) {
+    empty(root, 'No cash flow for this currency in the last six months.');
+    return;
+} const hi = Math.max(1, ...vals), lo = Math.min(0, ...vals), span = hi - lo, base = 18 + 170 * hi / span; const chart = svg('svg', { viewBox: '0 0 540 224', role: 'img', 'aria-label': 'Six month income and net spending chart' }); for (let i = 0; i <= 3; i++) {
+    const y = 18 + 170 * i / 3;
+    chart.append(svg('line', { x1: 76, x2: 530, y1: y, y2: y, class: 'chart-grid' }));
+    const t = svg('text', { x: 70, y: y + 4, 'text-anchor': 'end', class: 'chart-text' });
+    t.textContent = decimal(Math.round(hi - span * i / 3), c);
+    chart.append(t);
+} for (const [i, r] of rows.entries()) {
+    const x = 82 + i * 74;
+    const v = r.totals.get(c);
+    for (const [j, n] of [v?.income ?? 0, v?.expense ?? 0].entries()) {
+        const y = 18 + 170 * (hi - n) / span;
+        const bar = svg('rect', { x: x + j * 22, y: Math.min(base, y), width: 18, height: Math.max(n ? 1 : 0, Math.abs(y - base)), rx: 3, class: j ? 'bar-expense' : 'bar-income' });
+        const title = svg('title');
+        title.textContent = `${r.month} ${j ? 'net spending' : 'income'}: ${money(n, c)}`;
+        bar.append(title);
+        chart.append(bar);
+    }
+    const t = svg('text', { x: x + 20, y: 211, 'text-anchor': 'middle', class: 'chart-text' });
+    t.textContent = new Date(r.month + '-15T00:00:00Z').toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
+    chart.append(t);
+} root.append(chart); }
+function renderPlanning(month) {
+    el('welcome').hidden = !!w.accounts.length;
+    el('demo').disabled = !isPristine(w);
+    cashChart(month);
+    const today = localDay(), due = upcoming(w, shiftDay(today, -30), shiftDay(today, 30));
+    for (const target of ['overview-upcoming', 'recurring-list']) {
+        const root = el(target);
+        root.replaceChildren();
+        for (const u of due.slice(0, target === 'overview-upcoming' ? 5 : 100)) {
+            const row = make('div', '', 'item'), desc = make('div');
+            desc.append(make('strong', u.schedule.description), make('small', u.date + (u.date <= today ? ' · Due' : ' · Scheduled')));
+            row.append(desc, make('strong', money(u.deltaMinor, u.currency)));
+            if (target === 'recurring-list' && u.date <= today)
+                row.append(btn('Review & post', async () => { await draftDecision({ kind: 'recurring.record', scheduleId: u.schedule.id, date: u.date }); navigate('decisions'); }));
+            root.append(row);
+        }
+        if (!root.children.length)
+            empty(root, 'No unposted activity within 30 days before or after today.');
+    }
+    const schedules = el('schedule-list');
+    schedules.replaceChildren();
+    for (const s of w.planning?.schedules ?? []) {
+        const row = make('div', '', 'item'), d = make('div');
+        d.append(make('strong', s.description), make('small', `${s.frequency} · ${s.active ? 'Active' : 'Paused'} · ${money(s.amountMinor, account(w, s.accountId).currency)}`));
+        row.append(d, btn(s.active ? 'Pause' : 'Resume', async () => { await mutate(x => { const item = planning(x).schedules.find(i => i.id === s.id); item.active = !item.active; }, 'Schedule updated.'); }));
+        schedules.append(row);
+    }
+    if (!schedules.children.length)
+        empty(schedules, 'Create a schedule to track regular income and bills.');
+    const gs = w.planning?.goals ?? [], select = el('goal-select'), selected = select.value;
+    select.replaceChildren(...gs.map(g => new Option(g.name, g.id)));
+    if (gs.some(g => g.id === selected))
+        select.value = selected;
+    for (const target of ['overview-goals', 'goal-list']) {
+        const root = el(target);
+        root.replaceChildren();
+        for (const g of gs.slice(0, target === 'overview-goals' ? 3 : gs.length)) {
+            const v = goalProgress(g, today), card = make(target === 'goal-list' ? 'article' : 'div', '', 'goal-card');
+            card.append(make('strong', g.name), make('p', `${money(v.saved, g.currency)} of ${money(g.targetMinor, g.currency)}`));
+            if (!masked)
+                progress(card, v.percent);
+            card.append(make('small', `${g.targetDate} · ${money(v.monthlyMinor, g.currency)}/month estimated`));
+            root.append(card);
+        }
+        if (!root.children.length)
+            empty(root, 'Create a goal and track your savings allocations.');
+    }
+    const recent = el('recent');
+    recent.replaceChildren();
+    for (const e of [...w.entries].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5)) {
+        const row = make('div', '', 'item'), d = make('div');
+        d.append(make('strong', e.description), make('small', `${e.date} · ${account(w, e.accountId).name}`));
+        row.append(d, make('strong', money(e.deltaMinor, e.currency), e.deltaMinor < 0 ? 'negative' : 'positive'));
+        recent.append(row);
+    }
+    if (!recent.children.length)
+        empty(recent, 'Your recent transactions will appear here.');
+    const rec = el('reconcile-history');
+    table(rec, ['Date', 'Account', 'Statement balance'], (w.planning?.reconciliations ?? []).map(r => [r.date, account(w, r.accountId).name, money(r.statementMinor, account(w, r.accountId).currency)]));
+    reconcilePreview();
+    const to = el('forecast-to').value || shiftDay(today, 30);
+    const ft = el('forecast-totals');
+    ft.replaceChildren();
+    if (to < today || to > shiftDay(today, 3660)) {
+        empty(ft, 'Choose a date within the next 10 years.');
+        el('forecast-events').replaceChildren();
+    }
+    else {
+        const f = forecast(w, today, to);
+        for (const [c, v] of f.ending) {
+            const card = make('div', '', 'metric');
+            card.append(make('small', `Projected net balance · ${c}`), make('strong', money(v, c)), make('small', `Today: ${money(f.opening.get(c) ?? 0, c)}`));
+            ft.append(card);
+        }
+        if (!ft.children.length)
+            empty(ft, 'Add an account to forecast balances.');
+        table(el('forecast-events'), ['Date', 'Description', 'Source', 'Change'], f.events.map(e => [e.date, e.description, e.source, money(e.deltaMinor, e.currency)]));
+    }
+    table(el('report-history'), ['Month', 'Currency', 'Income', 'Net spending', 'Cash flow'], monthlyHistory(w, month, 12).flatMap(r => [...r.totals].map(([c, v]) => [r.month, c, money(v.income, c), money(v.expense, c), money(v.net, c)])));
+}
+function reconcilePreview() { const form = el('reconcile-form'), f = new FormData(form), a = w.accounts.find(a => a.id === value(f, 'accountId')), d = value(f, 'date'); el('reconcile-preview').textContent = a && d ? `Cleared ledger balance: ${money(balanceAt(w, a.id, d, true), a.currency)}` : ''; }
+function bindPlanning() { el('reconcile-form').addEventListener('input', reconcilePreview); bindForm('reconcile-form', async (f) => { const a = account(w, value(f, 'accountId')); await mutate(x => reconcile(x, a.id, value(f, 'date'), minor(value(f, 'amount'), a.currency)), 'Statement reconciled.'); }); bindForm('schedule-form', async (f) => { const a = account(w, value(f, 'accountId')); await mutate(x => addSchedule(x, { accountId: a.id, description: value(f, 'description').trim(), category: value(f, 'category').trim(), kind: value(f, 'kind'), amountMinor: minor(value(f, 'amount'), a.currency), start: value(f, 'start'), end: value(f, 'end') || undefined, frequency: value(f, 'frequency') }), 'Schedule created.'); el('schedule-editor').open = false; }); bindForm('goal-form', async (f) => { const c = value(f, 'currency'); await mutate(x => addGoal(x, { name: value(f, 'name').trim(), currency: c, targetMinor: minor(value(f, 'amount'), c), targetDate: value(f, 'date') }), 'Goal created.'); el('goal-editor').open = false; }); bindForm('contribution-form', async (f) => { const g = w.planning?.goals.find(g => g.id === value(f, 'goalId')); assert(g, 'Select a goal'); await mutate(x => contribute(x, g.id, value(f, 'date'), minor(value(f, 'amount'), g.currency)), 'Allocation recorded.'); }); el('export-report').addEventListener('click', () => void run(() => { assert(!masked, 'Turn off privacy mode before exporting amounts'); const month = el('report-month').value || localDay().slice(0, 7); const csv = ['Month,Currency,Income,Net spending,Cash flow', ...monthlyHistory(w, month, 12).flatMap(r => [...r.totals].map(([c, v]) => [r.month, c, decimal(v.income, c), decimal(v.expense, c), decimal(v.net, c)].join(',')))].join('\n'); const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); const a = make('a'); a.href = url; a.download = 'flowfinance-monthly-report.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); })); }
+void init().catch(e => status(`Startup failed: ${e.message}`, true));
+function bindIntelligence() { for (const id of ['future-days', 'future-income', 'future-expense', 'future-shock', 'future-account', 'future-shock-day', 'future-currency'])
+    el(id).addEventListener('input', () => { if (id === 'future-days') {
+        const d = el('future-shock-day');
+        d.max = el('future-days').value;
+        d.value = String(Math.min(Number(d.value) || 1, Number(d.max)));
+    } renderScenario(); }); for (const [id, inc, exp] of [['future-reset', 0, 0], ['future-stress', 100, 0], ['future-inflation', 0, 20]])
+    el(id).addEventListener('click', () => { el('future-income').value = String(inc); el('future-expense').value = String(exp); el('future-shock').value = '0'; renderScenario(); }); }
+function renderIntelligence() { const signals = insights(w, localDay()); const root = el('future-insights'); root.replaceChildren(); const attention = signals.filter(i => i.kind === 'attention').length; el('signal-summary').textContent = masked ? 'Financial signals hidden by privacy mode.' : signals.length ? `${attention} attention · ${signals.length - attention} review or progress signals. Explore the evidence.` : 'No signals from current records. Explore your cash outlook.'; if (masked)
+    empty(root, 'Signals hidden by privacy mode.');
+else if (!signals.length)
+    empty(root, 'No signals from the available data. This does not establish financial health.');
+else
+    for (const i of signals) {
+        const item = make('div', '', 'insight');
+        item.append(make('small', i.kind.toUpperCase(), 'signal-' + i.kind), make('h3', i.title), make('p', i.explanation));
+        if (i.amount !== undefined && i.currency)
+            item.append(make('strong', money(i.amount, i.currency)));
+        item.append(btn('Review', () => navigate(i.page)));
+        root.append(item);
+    } renderCandidates(); renderScenario(); }
+function renderScenario() { const c = el('future-currency').value; const sel = el('future-account'), previous = sel.value; sel.replaceChildren(...w.accounts.filter(a => a.currency === c && !a.archived && ['checking', 'savings', 'cash'].includes(a.kind)).map(a => new Option(a.name, a.id))); if ([...sel.options].some(o => o.value === previous))
+    sel.value = previous; const income = Number(el('future-income').value), expense = Number(el('future-expense').value); el('future-income-out').textContent = income + '%'; el('future-expense-out').textContent = expense + '%'; const root = el('future-metrics'); root.replaceChildren(); el('future-chart').replaceChildren(); el('future-accounts').replaceChildren(); el('future-error').textContent = ''; el('future-overdue').textContent = ''; if (masked) {
+    empty(root, 'Scenario amounts hidden by privacy mode.');
+    return;
+} try {
+    const s = simulate(w, localDay(), { currency: c, days: Number(el('future-days').value), incomeCutPct: income, expenseRisePct: expense, shockMinor: minor(el('future-shock').value, c), shockDay: Number(el('future-shock-day').value), shockAccountId: sel.value });
+    if (!s.paths.length) {
+        empty(root, 'Create a cash, checking or savings account in this currency.');
+        return;
+    }
+    for (const [label, n] of [['Scheduled ending', s.ending.baseline], ['Scenario ending', s.ending.stress], ['Lowest cash point', s.minimum]]) {
+        const card = make('div', '', 'metric');
+        card.append(make('small', label), make('strong', money(n, c), n < 0 ? 'negative' : ''));
+        root.append(card);
+    }
+    futureChart(s.points, c);
+    el('future-overdue').textContent = s.overdue ? `${s.overdue} unposted cash-account occurrences in the past 30 days are excluded. Review them separately.` : 'No unposted cash-account occurrences found in the past 30 days.';
+    table(el('future-accounts'), ['Cash account', 'Scenario minimum', 'Scenario ending', 'First negative day'], s.paths.map(p => [p.name, money(p.minimum, c), money(p.ending, c), p.firstBelowZero ?? 'None in model']));
+}
+catch (e) {
+    el('future-error').textContent = e instanceof Error ? e.message : String(e);
+} }
+function futureChart(points, c) { const hi = Math.max(1, ...points.flatMap(p => [p.baseline, p.stress])), lo = Math.min(0, ...points.flatMap(p => [p.baseline, p.stress])), span = hi - lo; const chart = svg('svg', { viewBox: '0 0 640 260', role: 'img', 'aria-label': 'Scheduled baseline and stress scenario cash projection' }); const x = (i) => 100 + i * 525 / (points.length - 1), y = (n) => 20 + (hi - n) * 200 / span; for (let i = 0; i <= 4; i++) {
+    const v = hi - span * i / 4, yy = y(v), t = svg('text', { x: 94, y: yy + 4, 'text-anchor': 'end', class: 'chart-text' });
+    t.textContent = decimal(Math.round(v), c);
+    chart.append(svg('line', { x1: 100, x2: 625, y1: yy, y2: yy, class: 'chart-grid' }), t);
+} chart.append(svg('line', { x1: 100, x2: 625, y1: y(0), y2: y(0), class: 'zero-line' })); for (const key of ['baseline', 'stress']) {
+    chart.append(svg('polyline', { points: points.map((p, i) => `${x(i)},${y(p[key])}`).join(' '), fill: 'none', class: 'future-' + key, 'stroke-width': 2.5, 'stroke-linejoin': 'round' }));
+} for (const i of [0, Math.floor((points.length - 1) / 2), points.length - 1]) {
+    const t = svg('text', { x: x(i), y: 247, 'text-anchor': i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle', class: 'chart-text' });
+    t.textContent = points[i].date;
+    chart.append(t);
+} el('future-chart').append(chart); }
+function renderCandidates() { const root = el('future-candidates'); root.replaceChildren(); if (masked) {
+    empty(root, 'Candidates hidden by privacy mode.');
+    return;
+} const rows = recurringCandidates(w, localDay()); if (!rows.length) {
+    empty(root, 'No consistent recurring patterns found yet. Three or more matching dated expenses are required.');
+    return;
+} for (const r of rows) {
+    const item = make('div', '', 'insight');
+    item.append(make('small', `${r.cadence.toUpperCase()} · ${r.count} OBSERVATIONS`), make('h3', r.merchant), make('p', `${account(w, r.accountId).name} · estimated next ${r.nextDate} · ${money(r.lastAmountMinor, r.currency)}`));
+    if (r.priceChangeMinor > 0)
+        item.append(make('p', `Latest charge is ${money(r.priceChangeMinor, r.currency)} above the earlier lower median. Review before assuming a price change.`));
+    const evidence = make('details');
+    evidence.append(make('summary', 'View transaction evidence'));
+    for (let i = 0; i < r.dates.length; i++)
+        evidence.append(make('p', `${r.dates[i]} · ${money(r.amounts[i], r.currency)}`));
+    item.append(evidence, btn('Draft schedule', () => { navigate('recurring'); const form = el('schedule-form'); for (const [key, v] of Object.entries({ description: r.merchant, accountId: r.accountId, kind: 'expense', category: r.category, amount: decimal(r.lastAmountMinor, r.currency), start: r.nextDate > localDay() ? r.nextDate : localDay(), frequency: r.cadence, end: '' })) {
+        const field = form.elements.namedItem(key);
+        field.value = v;
+    } openEditor('schedule-editor'); status('Draft only. Verify the date, amount and frequency before saving.'); }));
+    root.append(item);
+} }
+async function draftDecision(command) { assert(!masked, 'Turn off privacy mode before preparing a decision'); const current = await store.read(); const p = await propose(current, command, localDay()); assert(w.revision === current.revision, 'Workspace changed; refresh before reviewing'); pendingDecision = p; renderDecisions(); status('Isolated branch evaluated. No financial records changed.'); }
+function renderDecisions() {
+    const options = w.budgets.map(b => new Option(masked ? 'Hidden budget' : `${b.month} · ${b.category} · ${b.currency}`, b.id));
+    for (const id of ['decision-from', 'decision-to']) {
+        const select = el(id), old = select.value;
+        select.replaceChildren(new Option('Select budget', ''), ...options.map(o => o.cloneNode(true)));
+        select.value = old;
+    }
+    const root = el('decision-due');
+    root.replaceChildren();
+    if (masked)
+        empty(root, 'Hidden by privacy mode.');
+    else
+        for (const u of dueCandidates(w, localDay()).slice(0, 30)) {
+            const item = make('div', '', 'item'), d = make('div');
+            d.append(make('strong', u.schedule.description), make('small', `${u.date} · ${account(w, u.schedule.accountId).name}`));
+            item.append(d, make('strong', money(u.deltaMinor, u.currency)), btn('Review', () => draftDecision({ kind: 'recurring.record', scheduleId: u.schedule.id, date: u.date })));
+            root.append(item);
+        }
+    if (!root.children.length)
+        empty(root, 'No unposted due occurrences in the last 30 days.');
+    const box = el('decision-proposal');
+    box.replaceChildren();
+    if (pendingDecision && pendingDecision.revision !== w.revision)
+        pendingDecision = undefined;
+    const p = pendingDecision;
+    if (masked)
+        empty(box, 'Hidden by privacy mode.');
+    else if (!p)
+        empty(box, 'Choose an action to compare before and after.');
+    else {
+        box.append(make('h3', p.command.kind === 'budget.reallocate' ? 'Budget allocation change' : 'Record verified recurring activity'), make('p', p.command.kind === 'budget.reallocate' ? 'Changes planned allocations only.' : 'Records a confirmed occurrence dated ' + p.command.date + '. Does not initiate a payment.'), make('small', `Revision ${p.revision} · Review until ${new Date(p.expires).toLocaleTimeString()}`));
+        for (const i of p.impact) {
+            const item = make('div', '', 'decision-impact');
+            item.append(make('strong', i.label), make('div', `${money(i.before, i.currency)} → ${money(i.after, i.currency)}`));
+            box.append(item);
+        }
+        const actions = make('div', '', 'preset-row');
+        actions.append(btn('Reject', () => { pendingDecision = undefined; renderDecisions(); status('Proposal discarded.'); }), btn(p.command.kind === 'budget.reallocate' ? 'Authorize allocation' : 'Confirm verified & record', async () => { assert(!masked && pendingDecision?.digest === p.digest, 'Proposal no longer selected'); if (p.command.kind === 'recurring.record' && !confirm('Confirm this occurrence actually happened and is not already recorded in your ledger. No bank payment will be initiated.'))
+            return; const base = await store.read(), prepared = await prepareApproval(base, p, p.digest); const result = await store.mutate(x => prepared.applyTo(x), p.revision); w = result.workspace; pendingDecision = undefined; preview = undefined; intake = undefined; migration = undefined; render(); status('Authorized action committed with receipt #' + prepared.receipt.seq + '.'); }));
+        box.append(actions);
+    }
+    const log = el('decision-log');
+    if (masked)
+        empty(log, 'Hidden by privacy mode.');
+    else
+        table(log, ['Receipt', 'Approved at', 'Action', 'Impact', 'Digest'], (el('decision-asof').value ? decisionsAsOf(w, new Date(el('decision-asof').value + 'T23:59:59.999').getTime()) : [...(w.receipts ?? [])]).reverse().map(r => [String(r.seq), new Date(r.acceptedAt).toLocaleString(), r.proposal.command.kind, r.proposal.impact.map(i => i.label + ': ' + money(i.before, i.currency) + ' → ' + money(i.after, i.currency)).join(' | '), r.hash.slice(0, 16) + '…']));
+    el('decision-chain').textContent = masked ? 'Hidden by privacy mode.' : `${w.receipts?.length ?? 0} committed receipts. Select Verify chain to check hashes.`;
+}
+function renderEvidence() { const root = el('evidence-results'); root.replaceChildren(); if (masked) {
+    empty(root, 'Evidence hidden by privacy mode.');
+    return;
+} const q = el('evidence-text').value.trim(); if (!q) {
+    empty(root, 'Search exact words in descriptions, categories, notes or account names.');
+    return;
+} try {
+    if (evidenceWorkspace !== w) {
+        evidenceIndex = new EvidenceIndex(w);
+        evidenceWorkspace = w;
+    }
+    const r = evidenceIndex.search({ text: q, limit: 50 });
+    root.append(make('p', `${r.total} matching records · ${r.examined} candidates inspected of ${r.population} records · newest first`));
+    const details = make('div', '', 'table-wrap');
+    table(details, ['Date', 'Description', 'Account', 'Amount'], r.results.map(e => [e.date, e.description, account(w, e.accountId).name, money(e.deltaMinor, e.currency)]));
+    root.append(details);
+}
+catch (e) {
+    empty(root, e instanceof Error ? e.message : String(e));
+} }
+function bindDecisions() { el('decision-asof').addEventListener('change', renderDecisions); el('evidence-text').addEventListener('input', renderEvidence); bindForm('decision-budget', async (f) => { const from = w.budgets.find(b => b.id === value(f, 'from')); assert(from, 'Select source budget'); await draftDecision({ kind: 'budget.reallocate', from: from.id, to: value(f, 'to'), amountMinor: minor(value(f, 'amount'), from.currency) }); }); el('decision-verify').addEventListener('click', () => void run(async () => { assert(!masked, 'Turn off privacy mode to verify and show the anchor'); const current = await store.read(), expected = el('decision-anchor').value.trim(); const r = await verifyReceipts(current, expected || undefined); el('decision-chain').textContent = `Verified ${r.count} receipts. Head: ${r.head}`; })); }
+let annualEvidenceIds = [], annualKey;
+function annualOptions() { return { year: Number(el('annual-year').value), code: el('annual-currency').value, group: el('annual-group').value, accountId: el('annual-account').value }; }
+function renderAnnual() {
+    const select = el('annual-account'), old = select.value;
+    select.replaceChildren(new Option('All accounts', ''), ...w.accounts.map(a => new Option(a.name, a.id)));
+    if ([...select.options].some(o => o.value === old))
+        select.value = old;
+    const opts = annualOptions();
+    const root = el('annual-rows'), coverage = el('annual-coverage'), evidence = el('annual-evidence'), suggestions = el('annual-suggestions'), history = el('annual-history');
+    coverage.replaceChildren();
+    if (masked) {
+        for (const e of [root, evidence, suggestions, history])
+            empty(e, 'Hidden by privacy mode.');
+        return;
+    }
+    let r;
+    try {
+        r = annualComparison(w, opts.year, localDay(), opts.code, opts.group, opts.accountId);
+    }
+    catch {
+        empty(root, 'Select a valid year and currency.');
+        empty(evidence, 'No selection.');
+        empty(suggestions, 'No selection.');
+        empty(history, 'No selection.');
+        return;
+    }
+    for (const [label, c, p] of [['Selected year', r.current, r.periods.current], ['Prior year', r.previous, r.periods.previous]]) {
+        const card = make('div', '', 'metric');
+        card.append(make('small', label + ' · ' + p.from + ' to ' + p.to), make('strong', c.count ? `${c.count} records` : 'No records'), make('small', c.count ? `${c.observedMonths} months observed · ${c.first} to ${c.last}` : 'Import statements to compare'));
+        const scope = w.accounts.filter(a => a.currency === opts.code && (!opts.accountId || a.id === opts.accountId));
+        const confirmed = scope.filter(a => statementCoverage(w, a.id, p.from, p.to).complete).length;
+        card.append(make('small', `${confirmed} / ${scope.length} accounts have user-confirmed full-period statement coverage`));
+        coverage.append(card);
+    }
+    const show = (n, observed) => n === undefined ? (observed ? money(0, opts.code) + ' recorded' : 'No data') : money(n, opts.code);
+    table(root, [opts.group === 'merchant' ? 'Merchant' : 'Category', 'Selected year', 'Prior year', 'Recorded change', 'Evidence'], r.rows.map(row => [row.key, show(row.current?.net, r.current.count), show(row.previous?.net, r.previous.count), row.delta === null ? 'Insufficient data' : (row.delta > 0 ? '+' : '') + money(row.delta, opts.code), btn('View records', () => { annualKey = row.key; annualEvidenceIds = [...(row.current?.ids ?? []), ...(row.previous?.ids ?? [])]; renderAnnual(); })]));
+    if (annualKey !== undefined) {
+        const key = annualKey;
+        table(history, ['Year · ' + key, 'Recorded net spending', 'Observed months', 'Records in scope'], annualTimeline(w, opts.year, localDay(), opts.code, opts.group, key, opts.accountId).map(r => [String(r.year), r.net === null ? 'No data' : money(r.net, opts.code), String(r.observedMonths), String(r.records)]));
+    }
+    else
+        empty(history, 'Select a merchant or category to view ten years of comparable history.');
+    const byId = new Map(w.entries.map(e => [e.id, e]));
+    table(evidence, ['Date', 'Original description', 'Category', 'Amount', 'Account'], annualEvidenceIds.flatMap(id => { const e = byId.get(id); return e ? [[e.date, e.description, e.category, money(e.deltaMinor, e.currency), account(w, e.accountId).name]] : []; }));
+    const pending = w.entries.filter(e => e.category === 'Uncategorized' && e.kind === 'expense' && e.currency === opts.code && (!opts.accountId || e.accountId === opts.accountId) && e.date >= r.periods.current.from && e.date <= r.periods.current.to).slice(0, 100);
+    table(suggestions, ['Date', 'Description', 'Suggested category', 'Evidence', 'Review'], pending.flatMap(e => { const suggestion = suggestCategory(w, e); return suggestion ? [[e.date, e.description, suggestion.category, btn(`${suggestion.evidenceIds.length} matching records`, () => { annualKey = undefined; annualEvidenceIds = suggestion.evidenceIds; renderAnnual(); }), btn('Apply category', async () => { await mutate(x => { const target = x.entries.find(t => t.id === e.id); assert(target, 'Record missing'); const fresh = suggestCategory(x, target); assert(fresh?.category === suggestion.category, 'Suggestion changed; review again'); target.category = suggestion.category; }, 'Category updated by your approval.'); })]] : []; }));
+}
+function bindAnnual() { const sample = el('annual-sample'); if (document.body.dataset.preview === 'true') {
+    sample.hidden = false;
+    sample.addEventListener('click', () => void run(async () => { const a = w.accounts.find(a => a.name === 'Sample checking'); assert(a, 'Requires synthetic sample workspace'); await mutate(x => addAnnualSample(x, localDay(), a.id), 'Ten years of synthetic merchant history loaded.'); sample.disabled = true; }, sample));
+} const year = el('annual-year'); year.value = localDay().slice(0, 4); year.max = year.value; for (const id of ['annual-year', 'annual-currency', 'annual-account', 'annual-group'])
+    el(id).addEventListener('change', () => { annualEvidenceIds = []; annualKey = undefined; renderAnnual(); }); el('annual-export').addEventListener('click', () => void run(() => { assert(!masked, 'Turn off privacy mode before exporting'); const o = annualOptions(); const csv = annualCSV(w, o.year, localDay(), o.code, o.group, o.accountId); const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); const a = make('a'); a.href = url; a.download = `flowfinance-${o.year}-${o.group}-comparison.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); })); }
+let taxPage = 0, taxAll = false, taxEntryId = '', taxDraftKey = '';
+function taxOptions() { return { year: Number(el('tax-year').value), code: el('tax-currency').value, accountId: el('tax-account').value }; }
+function renderTax() {
+    const select = el('tax-account'), old = select.value, code = el('tax-currency').value;
+    select.replaceChildren(new Option('All accounts', ''), ...w.accounts.filter(a => a.currency === code).map(a => new Option(a.name, a.id)));
+    if ([...select.options].some(o => o.value === old))
+        select.value = old;
+    const roots = ['tax-metrics', 'tax-progress', 'tax-coverage', 'tax-queue', 'tax-pages', 'tax-evidence', 'tax-history', 'tax-categories'];
+    const form = el('tax-form');
+    for (const id of ['tax-export', 'tax-summary-export', 'tax-coverage-export'])
+        el(id).disabled = masked;
+    if (masked) {
+        for (const id of roots)
+            empty(el(id), 'Hidden by privacy mode.');
+        el('tax-period').textContent = '';
+        el('tax-queue-summary').textContent = '';
+        el('tax-search').value = '';
+        form.reset();
+        form.hidden = true;
+        taxDraftKey = '';
+        return;
+    }
+    let r;
+    try {
+        const o = taxOptions();
+        r = taxReport(w, o.year, localDay(), o.code, o.accountId);
+    }
+    catch (e) {
+        for (const id of roots)
+            el(id).replaceChildren();
+        el('tax-period').textContent = e instanceof Error ? e.message : String(e);
+        form.hidden = true;
+        taxDraftKey = '';
+        return;
+    }
+    const s = r.summary;
+    el('tax-period').textContent = `${r.period.from} to ${r.period.to} · Recorded expenses and refunds only · ${s.count} eligible records`;
+    const metrics = el('tax-metrics');
+    metrics.replaceChildren();
+    for (const [label, n] of [['Net recorded spending', s.net], ['Reviewed business allocation', s.business], ['Reviewed personal allocation', s.personal], ['Unreviewed net', s.unreviewed], ['Gross expenses', s.gross], ['Refunds received', s.refunds]]) {
+        const card = make('div', '', 'metric');
+        card.append(make('small', label), make('strong', money(n, code)));
+        metrics.append(card);
+    }
+    const progress = make('progress');
+    progress.max = Math.max(1, s.count);
+    progress.value = s.reviewed;
+    progress.setAttribute('aria-label', 'Reviewed transaction count');
+    el('tax-progress').replaceChildren(make('p', `${s.reviewed} of ${s.count} records reviewed · ${s.count - s.reviewed} remaining`, 'tax-progress-label'), progress);
+    table(el('tax-coverage'), ['Account', 'Statement coverage', 'Status'], r.accounts.map(a => [a.name, `${a.coveredDays} / ${a.totalDays} days`, a.complete ? 'User-confirmed' : 'Incomplete or unconfirmed']));
+    const selected = new Map();
+    const apply = btn('Accept selected suggestions', async () => { assert(!masked, 'Disable privacy mode before reviewing'); const rows = [...selected.values()]; assert(rows.length, 'Select suggestions first'); if (confirm(`Save ${rows.length} displayed business/personal allocation suggestion(s)? This does not change the ledger or claim deductions.`))
+        await mutate(x => acceptTaxSuggestions(x, rows), `${rows.length} allocations reviewed. Ledger unchanged.`); });
+    apply.disabled = true;
+    const q = el('tax-search').value.trim().toLowerCase(), queue = r.rows.filter(x => (taxAll || !x.review) && (!q || `${x.entry.description} ${x.entry.category}`.toLowerCase().includes(q)));
+    const pages = Math.max(1, Math.ceil(queue.length / 25));
+    taxPage = Math.min(taxPage, pages - 1);
+    el('tax-queue-summary').textContent = `${queue.length} matching ${taxAll ? 'records' : 'unreviewed records'} · Transfers and income excluded`;
+    el('tax-show-all').textContent = taxAll ? 'Show unreviewed' : 'Show all';
+    table(el('tax-queue'), ['Select suggestion', 'Date / merchant', 'Net expense', 'Review'], queue.slice(taxPage * 25, (taxPage + 1) * 25).map(x => { const label = make('div'); label.append(make('strong', x.entry.description), make('small', `${x.entry.date} · ${x.entry.category}${x.entry.kind === 'refund' ? ' · Refund' : ''}`)); const suggestion = make('div'); if (x.suggestion) {
+        const s = x.suggestion;
+        const check = make('input');
+        check.type = 'checkbox';
+        check.setAttribute('aria-label', `Select suggestion for ${x.entry.description}`);
+        check.addEventListener('change', () => { if (check.checked)
+            selected.set(x.entry.id, { entryId: x.entry.id, basis: taxBasis(x.entry), businessMinor: s.businessMinor, purpose: s.purpose });
+        else
+            selected.delete(x.entry.id); apply.disabled = !selected.size; apply.textContent = selected.size ? `Accept ${selected.size} selected suggestions` : 'Accept selected suggestions'; });
+        const lab = make('label');
+        lab.append(check, make('small', `${money(s.businessMinor, code)} business · ${s.purpose || 'Personal'}`));
+        suggestion.append(lab);
+    } return [suggestion, label, money(x.net, code), btn(x.review ? 'Edit review' : x.stale ? 'Review changed record' : x.suggestion ? 'Review suggestion' : 'Review', () => { taxEntryId = x.entry.id; taxDraftKey = ''; renderTax(); el('tax-review-panel').scrollIntoView({ block: 'nearest' }); })]; }));
+    const prev = btn('Previous', () => { taxPage--; renderTax(); }), next = btn('Next', () => { taxPage++; renderTax(); });
+    prev.disabled = taxPage === 0;
+    next.disabled = taxPage === pages - 1;
+    el('tax-pages').replaceChildren(prev, make('span', `Page ${taxPage + 1} of ${pages}`), next, apply);
+    const current = r.rows.find(x => x.entry.id === taxEntryId);
+    const evidence = el('tax-evidence'), history = el('tax-history');
+    history.replaceChildren();
+    if (!current) {
+        empty(evidence, 'Select an expense or refund to review.');
+        form.hidden = true;
+        taxDraftKey = '';
+    }
+    else {
+        const e = current.entry, key = taxBasis(e) + '|' + (current.review?.id ?? '');
+        evidence.replaceChildren(make('h3', e.description), make('p', `${e.date} · ${account(w, e.accountId).name} · ${money(Math.abs(e.deltaMinor), e.currency)} ${e.kind}`), make('small', e.batchId ? `Source batch ${e.batchId} · row ${e.sourceRow ?? 'unknown'}` : 'Manual or legacy record'));
+        if (e.splits)
+            evidence.append(make('p', 'Split transaction: this review allocates the whole record, not each category.'));
+        if (e.kind === 'refund')
+            evidence.append(make('p', e.refundOf ? `Linked expense: ${e.refundOf}. Review refund allocation separately.` : 'Unlinked refund. Confirm business or personal treatment separately.'));
+        if (current.stale)
+            evidence.append(make('p', 'Financial details changed. Previous allocation is no longer counted.', 'negative'));
+        if (current.suggestion) {
+            evidence.append(make('p', `Prior reviewed expenses suggest ${money(current.suggestion.businessMinor, code)} business allocation (${current.suggestion.evidenceIds.length} earlier record(s)). Review before applying.`));
+            const detail = make('details'), summary = make('summary', 'Show earlier evidence');
+            detail.append(summary);
+            const evidenceIds = new Set(current.suggestion.evidenceIds);
+            for (const x of w.entries.filter(x => evidenceIds.has(x.id)).slice(0, 25))
+                detail.append(make('p', `${x.date} · ${x.description} · ${money(-x.deltaMinor, x.currency)} · ID ${x.id}`, 'model-note'));
+            evidence.append(detail);
+        }
+        form.hidden = false;
+        el('tax-suggestion').hidden = !current.suggestion;
+        const remember = form.elements.namedItem('remember');
+        remember.disabled = e.kind === 'refund' || !!e.splits;
+        if (key !== taxDraftKey) {
+            form.reset();
+            form.elements.namedItem('amount').value = current.review ? decimal(current.review.businessMinor, code) : '';
+            form.elements.namedItem('purpose').value = current.review?.purpose ?? '';
+            form.elements.namedItem('reference').value = current.review?.reference ?? '';
+            remember.checked = !!current.review?.remember && !remember.disabled;
+            taxDraftKey = key;
+        }
+        taxRemainder();
+        const reviews = (w.tax?.reviews ?? []).filter(t => t.entryId === e.id).slice(-5).reverse();
+        if (reviews.length) {
+            history.append(make('h3', 'Review history'), ...reviews.map(t => make('p', `${t.reviewedAt.slice(0, 10)} · ${money(t.businessMinor, JSON.parse(t.basis)[2])} business · ${t.basis === taxBasis(e) ? 'Matching record' : 'Earlier version'}`, 'model-note')));
+        }
+    }
+    table(el('tax-categories'), ['Category', 'Net recorded', 'Business', 'Personal', 'Unreviewed'], [...r.categories].sort((a, b) => b[1].net - a[1].net).map(([k, t]) => [k, money(t.net, code), money(t.business, code), money(t.personal, code), money(t.unreviewed, code)]));
+}
+function taxRemainder() { const e = w.entries.find(x => x.id === taxEntryId), f = el('tax-form'); if (!e || f.hidden)
+    return; try {
+    const n = minor(f.elements.namedItem('amount').value, e.currency);
+    assert(n >= 0 && n <= Math.abs(e.deltaMinor), 'Amount outside transaction');
+    el('tax-remainder').textContent = `Personal portion: ${money(Math.abs(e.deltaMinor) - n, e.currency)}`;
+}
+catch {
+    el('tax-remainder').textContent = 'Enter a valid business amount within the transaction total.';
+} }
+function bindTax() { const y = el('tax-year'); y.value = localDay().slice(0, 4); y.max = y.value; for (const id of ['tax-year', 'tax-currency', 'tax-account'])
+    el(id).addEventListener('change', () => { taxPage = 0; taxEntryId = ''; taxDraftKey = ''; renderTax(); }); el('tax-search').addEventListener('input', () => { taxPage = 0; renderTax(); }); el('tax-show-all').addEventListener('click', () => { taxAll = !taxAll; taxPage = 0; renderTax(); }); const f = el('tax-form'); f.addEventListener('input', taxRemainder); for (const [id, all] of [['tax-personal', false], ['tax-business', true]])
+    el(id).addEventListener('click', () => { const e = w.entries.find(x => x.id === taxEntryId); if (!e || masked)
+        return; f.elements.namedItem('amount').value = decimal(all ? Math.abs(e.deltaMinor) : 0, e.currency); taxRemainder(); }); el('tax-suggestion').addEventListener('click', () => { if (masked)
+    return; const o = taxOptions(), s = taxReport(w, o.year, localDay(), o.code, o.accountId).rows.find(x => x.entry.id === taxEntryId)?.suggestion; if (!s)
+    return; f.elements.namedItem('amount').value = decimal(s.businessMinor, o.code); f.elements.namedItem('purpose').value = s.purpose; taxRemainder(); }); bindForm('tax-form', async (data) => { assert(!masked, 'Disable privacy mode before reviewing'); const e = w.entries.find(x => x.id === taxEntryId); assert(e, 'Transaction missing'); const id = e.id, basis = taxBasis(e), amount = minor(value(data, 'amount'), e.currency); await mutate(x => reviewTax(x, id, amount, value(data, 'purpose'), value(data, 'reference'), data.has('remember') && e.kind === 'expense' && !e.splits, basis), 'Reviewed allocation saved. Ledger unchanged.'); }); for (const [id, exporter, suffix] of [['tax-export', taxCSV, 'detail'], ['tax-summary-export', taxSummaryCSV, 'summary'], ['tax-coverage-export', taxCoverageCSV, 'coverage']])
+    el(id).addEventListener('click', () => void run(() => { assert(!masked, 'Turn off privacy mode before exporting'); const o = taxOptions(), csv = exporter(w, o.year, localDay(), o.code, o.accountId); const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), a = make('a'); a.href = url; a.download = `flowtax-${o.year}-${o.code}-${suffix}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); })); }
+let creditSession, creditData, creditCipher, creditEpoch = 0, creditBusy = false;
+let creditTimer;
+function creditTouch() { clearTimeout(creditTimer); if (creditSession)
+    creditTimer = setTimeout(() => { lockCredit(); renderCredit(); }, 5 * 60_000); }
+function lockCredit() { creditEpoch++; creditSession = undefined; creditData = undefined; creditCipher = undefined; clearTimeout(creditTimer); for (const id of ['credit-unlock', 'credit-restore-vault', 'credit-report-form', 'credit-observation', 'credit-inquiry', 'credit-case', 'credit-case-update']) {
+    const f = el(id);
+    f?.reset();
+} for (const id of ['credit-freshness', 'credit-reports', 'credit-details', 'credit-differences', 'credit-cases', 'credit-selected', 'credit-from', 'credit-to', 'credit-case-id'])
+    el(id)?.replaceChildren(); if (el('credit-workspace'))
+    el('credit-workspace').hidden = true; }
+function creditGuard() { assert(!masked && !el('credit').hidden && creditSession && creditData && creditCipher === w.credit?.ciphertext, 'Unlock the credit vault first'); return { session: creditSession, data: creditData }; }
+async function creditChange(fn, msg) { const { session, data } = creditGuard(); assert(!creditBusy, 'Another credit operation is running'); creditBusy = true; const epoch = creditEpoch, revision = w.revision; try {
+    const copy = structuredClone(data);
+    fn(copy);
+    const envelope = await sealCredit(copy, session);
+    assert(epoch === creditEpoch && !masked && !el('credit').hidden, 'Vault locked; no changes saved');
+    const result = await store.mutate(x => { x.credit = envelope; }, revision);
+    w = result.workspace;
+    if (epoch === creditEpoch) {
+        creditData = copy;
+        creditCipher = envelope.ciphertext;
+        creditTouch();
+    }
+    render();
+    status(msg);
+}
+finally {
+    creditBusy = false;
+} }
+function creditDownload(bytes, name) { const url = URL.createObjectURL(bytes), a = make('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+function creditSelect(id, rows) { const s = el(id), old = s.value; s.replaceChildren(...rows.map(([v, label]) => new Option(label, v))); if (rows.some(([v]) => v === old))
+    s.value = old; }
+function renderCredit() { if (creditSession && (creditCipher !== w.credit?.ciphertext || masked))
+    lockCredit(); const active = !!creditData && !masked; el('credit-export-vault').hidden = !w.credit || masked; el('credit-delete-locked').hidden = !w.credit || masked || active; el('credit-restore-vault').hidden = masked || active; el('credit-workspace').hidden = !active; el('credit-lock').hidden = !active; el('credit-unlock').hidden = active || masked; el('credit-open').textContent = w.credit ? 'Unlock vault' : 'Create vault'; el('credit-vault-heading').textContent = active ? 'Credit vault unlocked' : w.credit ? 'Credit vault locked' : 'Create your credit vault'; el('credit-vault-note').textContent = masked ? 'Hidden by privacy mode' : active ? 'Auto-locks on navigation, tab hiding or five minutes of inactivity.' : 'Credit PDFs and reviewed records are encrypted at rest.'; if (!active)
+    return; const d = creditData; el('credit-refresh').elements.namedItem('days').value = String(d.refreshDays); const freshness = el('credit-freshness'); freshness.replaceChildren(); for (const r of refreshStatus(d, localDay())) {
+    const card = make('div', '', 'metric');
+    card.append(make('small', r.bureau), make('strong', r.last ?? 'No history'), make('span', r.reminder ? 'Review reminder due' : `Next reminder ${r.due}`, 'model-note'));
+    freshness.append(card);
+} const rs = [...d.reports].sort((a, b) => b.date.localeCompare(a.date) || a.bureau.localeCompare(b.bureau)); const opts = rs.map(r => [r.id, `${r.bureau} · ${r.date}`]); const hadBaseline = !!el('credit-from').value; for (const id of ['credit-selected', 'credit-from', 'credit-to'])
+    creditSelect(id, opts); if (!hadBaseline && rs.length > 1)
+    el('credit-from').value = rs[rs.length - 1].id; const report = rs.find(r => r.id === el('credit-selected').value); table(el('credit-reports'), ['Report', 'Evidence', 'Review', 'Action'], rs.map(r => [`${r.bureau} · ${r.date}`, r.pdf ? 'PDF archived' : 'Manual only', btn(`${r.observations.length} accounts`, () => { el('credit-selected').value = r.id; renderCreditDetails(); }), btn('Delete', async () => { if (confirm('Delete this credit report, its observations and linked disputes from the active vault?'))
+        await creditChange(x => removeReport(x, r.id), 'Report removed.'); })])); if (!report)
+    empty(el('credit-details'), 'Archive a report to record reviewed evidence.'); renderCreditDetails(); renderCreditComparison(); table(el('credit-cases'), ['Report / page', 'Issue', 'Status / reminder', 'Draft'], d.cases.map(c => { const r = d.reports.find(r => r.id === c.reportId); return [`${r.bureau} ${r.date} · p.${c.page}`, c.issue, `${c.state}${c.state === 'sent' && c.dueOn ? ` · ${c.dueOn <= localDay() ? 'Follow-up due ' : 'Follow up '}${c.dueOn}` : ''}`, btn('Download draft', () => { creditGuard(); creditDownload(new Blob([disputeDraft(d, c.id)], { type: 'text/plain' }), 'flowcredit-dispute-draft.txt'); })]; })); creditSelect('credit-case-id', d.cases.filter(c => c.state !== 'resolved').map(c => [c.id, c.issue.slice(0, 80)])); el('credit-case').hidden = !report; el('credit-case-update').hidden = !d.cases.some(c => c.state !== 'resolved'); }
+function renderCreditDetails() { if (!creditData || masked)
+    return; const r = creditData.reports.find(r => r.id === el('credit-selected').value); el('credit-observation').hidden = !r; el('credit-inquiry').hidden = !r; el('credit-case').hidden = !r; const root = el('credit-details'); root.replaceChildren(); if (!r) {
+    empty(root, 'Select a report.');
+    return;
+} const u = utilization(r); root.append(make('p', `${r.bureau} · report ${r.date} · imported ${r.importedAt}`), make('p', u.percent === null ? 'Utilization unknown' : `Recorded revolving utilization: ${u.percent.toFixed(1)}% (${u.known} known accounts; ${u.unknown} missing data)`, 'model-note'), make('p', 'Observed accounts only. Not a credit score or complete bureau utilization.', 'model-note')); if (r.pdf) {
+    const pdf = r.pdf;
+    root.append(make('p', `SHA-256: ${pdf.sha256}`, 'credit-digest'), btn('Download original PDF', async () => { creditGuard(); const epoch = creditEpoch; const bytes = await recoverPDF(pdf); assert(epoch === creditEpoch, 'Vault locked'); creditDownload(new Blob([bytes], { type: 'application/pdf' }), 'flowcredit-original.pdf'); }));
+} const obs = make('div', '', 'table-wrap'); table(obs, ['Alias', 'As of', 'Balance / limit', 'Status', 'Page', 'Action'], r.observations.map(o => [o.alias, o.asOf, `${o.balanceMinor === null ? 'Unknown' : money(o.balanceMinor, 'USD')} / ${o.limitMinor === null ? 'Unknown' : money(o.limitMinor, 'USD')}`, o.status, String(o.page), btn('Remove', async () => { if (confirm('Remove this reviewed observation? Original PDF remains unchanged.'))
+        await creditChange(d => removeObservation(d, r.id, o.alias), 'Observation removed. Enter corrected details if needed.'); })])); root.append(obs); const iq = make('div', '', 'table-wrap'); table(iq, ['Hard inquiry', 'Date', 'Page', 'Action'], r.inquiries.map(i => [i.alias, i.date, String(i.page), btn('Remove', async () => { if (confirm('Remove this inquiry observation?'))
+        await creditChange(d => removeInquiry(d, r.id, i.alias, i.date), 'Inquiry observation removed.'); })])); root.append(iq); const f = el('credit-observation'); f.elements.namedItem('asOf').value = r.date; f.elements.namedItem('asOf').max = r.date; const i = el('credit-inquiry'); i.elements.namedItem('date').value = r.date; i.elements.namedItem('date').max = r.date; }
+function renderCreditComparison() { if (!creditData || masked)
+    return; const a = creditData.reports.find(r => r.id === el('credit-from').value), b = creditData.reports.find(r => r.id === el('credit-to').value); const root = el('credit-differences'); if (!a || !b || a.id === b.id) {
+    empty(root, 'Choose two different reports.');
+    return;
+} const diffs = compareReports(a, b); if (!diffs.length) {
+    empty(root, 'No differences in entered observations. This is not proof of identical reports.');
+    return;
+} table(root, ['Account / inquiry', 'Field', 'Baseline / page', 'Comparison / page'], diffs.map(x => [x.alias, x.field, `${x.before} · p.${x.beforePage ?? '—'}`, `${x.after} · p.${x.afterPage ?? '—'}`])); }
+function bindCredit() { const previewMode = document.body.dataset.preview === 'true'; el('credit-sample-wrap').hidden = !previewMode; el('credit-lock').addEventListener('click', () => { lockCredit(); renderCredit(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) {
+    lockCredit();
+    renderCredit();
+} }); for (const event of ['pointerdown', 'keydown'])
+    el('credit').addEventListener(event, creditTouch); bindForm('credit-unlock', async (f, form) => { assert(!masked && !el('credit').hidden, 'Credit vault is hidden'); assert(!creditBusy, 'Another credit operation is running'); creditBusy = true; const epoch = creditEpoch, revision = w.revision, old = w.credit; try {
+    const pass = value(f, 'pass');
+    form.reset();
+    if (old) {
+        const opened = await openCredit(old, pass);
+        assert(epoch === creditEpoch && !el('credit').hidden && w.credit?.ciphertext === old.ciphertext, 'Vault changed or locked');
+        creditSession = opened.session;
+        creditData = opened.data;
+        creditCipher = old.ciphertext;
+    }
+    else {
+        const session = await newCreditSession(pass), data = emptyCredit(), envelope = await sealCredit(data, session);
+        assert(epoch === creditEpoch && !el('credit').hidden, 'Vault locked');
+        w = (await store.mutate(x => { x.credit = envelope; }, revision)).workspace;
+        if (epoch === creditEpoch) {
+            creditSession = session;
+            creditData = data;
+            creditCipher = envelope.ciphertext;
+        }
+    }
+    creditTouch();
+    render();
+    status('Credit vault ready.');
+}
+finally {
+    creditBusy = false;
+} }); bindForm('credit-refresh', async (f) => { await creditChange(d => { d.refreshDays = Number(value(f, 'days')); }, 'Refresh interval saved.'); }); bindForm('credit-report-form', async (f, form) => { creditGuard(); const epoch = creditEpoch; const file = f.get('pdf'); assert(!previewMode || !(file instanceof File && file.size), 'Do not import private documents into the portable demo'); let pdf; if (file instanceof File && file.size) {
+    assert(file.size <= 2_000_000, 'PDF exceeds 2 MB');
+    pdf = await archivePDF(new Uint8Array(await file.arrayBuffer()));
+} assert(epoch === creditEpoch, 'Vault locked'); await creditChange(d => { addReport(d, { bureau: value(f, 'bureau'), date: value(f, 'date'), importedAt: localDay(), pdf }); }, 'Report archived. Enter reviewed evidence next.'); form.reset(); form.elements.namedItem('date').value = localDay(); }); el('credit-selected').addEventListener('change', renderCreditDetails); for (const id of ['credit-from', 'credit-to'])
+    el(id).addEventListener('change', renderCreditComparison); const selected = () => el('credit-selected').value; const amount = (f, k) => value(f, k).trim() ? minor(value(f, k), 'USD') : null; bindForm('credit-observation', async (f, form) => { await creditChange(d => addObservation(d, selected(), { alias: value(f, 'alias').trim(), kind: value(f, 'kind'), status: value(f, 'status'), balanceMinor: amount(f, 'balance'), limitMinor: amount(f, 'limit'), asOf: value(f, 'asOf'), page: Number(value(f, 'page')) }), 'Reviewed account saved.'); form.reset(); renderCreditDetails(); }); bindForm('credit-inquiry', async (f, form) => { await creditChange(d => addInquiry(d, selected(), { alias: value(f, 'alias').trim(), date: value(f, 'date'), page: Number(value(f, 'page')) }), 'Inquiry recorded.'); form.reset(); renderCreditDetails(); }); bindForm('credit-case', async (f, form) => { await creditChange(d => { addCase(d, selected(), Number(value(f, 'page')), value(f, 'issue').trim(), value(f, 'requested').trim()); }, 'Dispute draft created; nothing sent.'); form.reset(); }); bindForm('credit-case-update', async (f) => { await creditChange(d => updateCase(d, value(f, 'id'), value(f, 'state'), value(f, 'sentOn'), value(f, 'dueOn') || undefined), 'Dispute status saved.'); }); el('credit-purge').addEventListener('click', () => void run(async () => { creditGuard(); assert(!creditBusy, 'Credit operation in progress'); if (!confirm('Permanently remove the active encrypted credit vault? Export a backup first if needed.'))
+    return; lockCredit(); await mutate(x => { delete x.credit; }, 'Active credit vault deleted.'); })); el('credit-sample').addEventListener('click', () => void run(async () => { assert(previewMode, 'Synthetic preview only'); await creditChange(d => { assert(!d.reports.length, 'Sample requires empty vault'); const today = localDay(), earlier = shiftDay(today, -90); const a = addReport(d, { bureau: 'Experian', date: earlier, importedAt: today }), b = addReport(d, { bureau: 'Experian', date: today, importedAt: today }), c = addReport(d, { bureau: 'Equifax', date: today, importedAt: today }); for (const [r, n] of [[a, 180000], [b, 80000], [c, 120000]])
+    addObservation(d, r.id, { alias: 'Sample card 1234', kind: 'revolving', balanceMinor: n, limitMinor: 500000, status: 'current', page: 2, asOf: r.date }); addInquiry(d, b.id, { alias: 'Sample lender', date: today, page: 5 }); }, 'Synthetic reports loaded.'); })); }
+function bindCreditArchive() { el('credit-export-vault').addEventListener('click', () => void run(() => { assert(w.credit && !masked, 'No credit vault available'); creditDownload(new Blob([JSON.stringify(w.credit)], { type: 'application/json' }), 'flowcredit-encrypted-vault.json'); })); el('credit-delete-locked').addEventListener('click', () => void run(async () => { assert(w.credit && !masked && !creditBusy, 'Credit vault unavailable'); if (!confirm('Delete the locked active vault? This cannot recover your passphrase. Old exports remain.'))
+    return; lockCredit(); await mutate(x => { delete x.credit; }, 'Active credit vault deleted.'); })); bindForm('credit-restore-vault', async (f, form) => { assert(!masked && !el('credit').hidden && !creditBusy, 'Credit vault unavailable'); assert(document.body.dataset.preview !== 'true', 'Do not import private archives into the portable demo'); const file = f.get('file'); assert(file instanceof File && file.size <= 11_000_000, 'Select an encrypted credit vault under 11 MB'); const revision = w.revision, epoch = creditEpoch; creditBusy = true; try {
+    const envelope = JSON.parse(await file.text());
+    await openCredit(envelope, value(f, 'pass'));
+    form.reset();
+    assert(epoch === creditEpoch && !el('credit').hidden, 'Vault changed or locked');
+    if (!confirm('Replace the active credit archive with this authenticated archive?'))
+        return;
+    w = (await store.mutate(x => { x.credit = envelope; }, revision)).workspace;
+    lockCredit();
+    render();
+    status('Encrypted credit archive restored. Unlock with its original passphrase.');
+}
+finally {
+    creditBusy = false;
+    form.reset();
+} }); }
+// Public offer terms are user-reviewed snapshots; simulations never mutate ledger balances.
+function marketLink(label, href) { const a = make('a', label); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
+function renderOpportunities() {
+    const root = el('market-results'), panel = el('market-private');
+    panel.hidden = masked;
+    el('market-mask').hidden = !masked;
+    if (masked) {
+        root.replaceChildren();
+        return;
+    }
+    const form = el('market-scenario'), f = new FormData(form);
+    const state = w.opportunities ?? emptyOpportunities();
+    const accountSelect = el('market-account'), oldAccount = accountSelect.value;
+    accountSelect.replaceChildren(new Option('Select USD cash account', ''), ...w.accounts.filter(a => !a.archived && a.currency === 'USD' && ['checking', 'savings', 'cash'].includes(a.kind)).map(a => new Option(a.name, a.id)));
+    accountSelect.value = oldAccount;
+    try {
+        const scenario = { balanceMinor: minor(value(f, 'balance'), 'USD'), reserveMinor: minor(value(f, 'reserve'), 'USD'), currentBps: minor(value(f, 'rate'), 'USD'), days: Number(value(f, 'days')), eligibleDepositMinor: minor(value(f, 'deposit'), 'USD'), conditions: value(f, 'conditions') };
+        const rows = state.offers.filter(o => !el('market-saved-only').checked || state.saved.includes(o.id)).map(o => ({ o, r: compareOffer(o, scenario, localDay()) }));
+        el('market-available').textContent = `Scenario cash above reserve: ${money(Math.max(0, scenario.balanceMinor - scenario.reserveMinor), 'USD')}. Estimates before tax; not an instruction to move funds.`;
+        root.replaceChildren();
+        for (const { o, r } of rows) {
+            const card = make('article', '', 'market-card'), header = make('div', '', 'item');
+            const label = make('div');
+            label.append(make('small', `${o.provider} · ${r.state.toUpperCase()}`), make('h3', o.name));
+            header.append(label, make('strong', `${(o.apyBps / 100).toFixed(2)}% APY`, 'market-rate'));
+            card.append(header, make('p', `Reviewed ${o.observed}${o.expires ? ' · offer expiry ' + o.expires : ''} · ${r.liquidity}`, 'muted'), make('p', o.notes || 'Check full provider terms, insurance and eligibility.', 'muted'));
+            const metrics = make('div', '', 'market-metrics');
+            for (const [name, n] of [['Gross interest', r.interest], ['Fees & penalty', r.fee + r.penalty], ['Bonus counted', r.bonus], ['Difference vs current', r.incremental], ['If eligible bonus paid', r.conditionalIncremental]]) {
+                const metric = make('div');
+                metric.append(make('small', name), make('strong', n === null ? 'Unknown' : money(n, 'USD')));
+                metrics.append(metric);
+            }
+            card.append(metrics);
+            if (r.reason)
+                card.append(make('p', r.reason, 'error'));
+            if (r.state !== 'reviewed')
+                card.append(make('p', 'Not a current verified offer. Recheck terms before acting.', 'muted'));
+            const actions = make('div', '', 'market-actions');
+            if (!o.sample)
+                actions.append(marketLink('Original terms ↗', o.source));
+            actions.append(btn(state.saved.includes(o.id) ? 'Remove from shortlist' : 'Save to shortlist', async () => { await mutate(x => toggleSaved(x, o.id), 'Shortlist updated.'); }), btn('Delete snapshot', async () => { if (confirm('Delete this saved offer snapshot?'))
+                await mutate(x => removeOffer(x, o.id), 'Snapshot removed.'); }));
+            card.append(actions);
+            root.append(card);
+        }
+        if (!rows.length)
+            empty(root, 'Add a reviewed offer or load illustrative examples.');
+    }
+    catch (e) {
+        empty(root, e instanceof Error ? e.message : String(e));
+    }
+    const filings = state.filings.slice(0, 100);
+    el('market-filings-date').textContent = state.filingsAsOf ? `Most recent user-supplied snapshot: ${state.filingsAsOf} · ${state.filings.length} relevant filings · Showing up to 100. No listing or availability confirmation.` : 'No SEC snapshot loaded.';
+    table(el('market-filings'), ['Issuer', 'Filing date', 'Snapshot date', 'Form', 'Evidence stage', 'Source'], filings.map(f => [f.issuer, f.date, f.observed ?? 'Unknown', f.form, f.stage, marketLink('SEC filing ↗', f.source)]));
+    el('market-auctions-date').textContent = state.auctionsAsOf ? `User-supplied snapshot: ${state.auctionsAsOf} · ${state.auctions.length} auction rows · Showing up to 100. Historical results, not APY or an executable quote.` : 'No Treasury snapshot loaded.';
+    table(el('market-auctions'), ['Auction date', 'Security', 'Term', 'High investment rate', 'Source'], state.auctions.slice(0, 100).map(a => [a.date, a.type, a.term, a.rate === null ? 'Not reported' : a.rate + '%', marketLink('Treasury data ↗', a.source)]));
+}
+function bindOpportunities() { el('market-offer').elements.namedItem('expires').value = ''; el('market-scenario').addEventListener('submit', e => e.preventDefault()); el('market-scenario').addEventListener('input', renderOpportunities); el('market-use-account').addEventListener('click', () => void run(() => { assert(!masked, 'Privacy mode enabled'); const id = el('market-account').value; const a = account(w, id); assert(!a.archived && a.currency === 'USD' && ['checking', 'savings', 'cash'].includes(a.kind), 'Select an active USD cash account'); el('market-scenario').elements.namedItem('balance').value = decimal(Math.max(0, balances(w).get(id) ?? 0), 'USD'); renderOpportunities(); })); el('market-saved-only').addEventListener('change', renderOpportunities); const sample = el('market-sample'); sample.addEventListener('click', () => void run(async () => { assert(!w.opportunities?.offers.some(o => o.sample), 'Examples already loaded'); await mutate(x => loadSampleOffers(x, localDay()), 'Illustrative offers loaded.'); })); bindForm('market-offer', async (f, form) => { const number = (k) => Number(value(f, k) || '0'); const dollars = (k) => minor(value(f, k) || '0', 'USD'); const optional = (k) => value(f, k).trim() ? dollars(k) : null; await mutate(x => saveOffer(x, { provider: value(f, 'provider').trim(), name: value(f, 'name').trim(), kind: value(f, 'kind'), source: value(f, 'source').trim(), observed: value(f, 'observed'), expires: value(f, 'expires') || null, apyBps: dollars('apy'), afterBps: optional('after'), promoDays: number('promo'), capMinor: optional('cap'), feeMinor: dollars('fee'), bonusMinor: dollars('bonus'), depositMinor: dollars('deposit'), holdDays: number('hold'), termDays: number('term'), penaltyMinor: optional('penalty'), notes: value(f, 'notes'), sample: false }), 'User-reviewed offer saved.'); form.reset(); form.elements.namedItem('observed').value = localDay(); }); bindForm('market-data', async (f, form) => { const file = f.get('file'); assert(file instanceof File && file.size <= 5_000_000, 'Choose a JSON file under 5 MB'); const data = JSON.parse(await file.text()), asOf = value(f, 'observed'); assert(asOf <= localDay(), 'Snapshot date is in the future'); const type = value(f, 'type'); if (type === 'sec') {
+    const rows = readSEC(data);
+    await mutate(x => { const s = x.opportunities ??= emptyOpportunities(); const map = new Map(s.filings.map(r => [r.id, r])); for (const r of rows) {
+        assert(r.date <= asOf, 'Filing date exceeds snapshot date');
+        const old = map.get(r.id);
+        if (!old?.observed || old.observed <= asOf)
+            map.set(r.id, { ...r, observed: asOf });
+    } s.filings = [...map.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 1000); s.filingsAsOf = [s.filingsAsOf ?? asOf, asOf].sort().at(-1); }, `${rows.length} relevant SEC filings imported.`);
+}
+else {
+    assert(type === 'treasury', 'Unknown catalog type');
+    const rows = readTreasury(data);
+    assert(rows.every(r => r.date <= asOf), 'Auction date exceeds snapshot date');
+    await mutate(x => { const s = x.opportunities ??= emptyOpportunities(); s.auctions = rows; s.auctionsAsOf = asOf; }, `${rows.length} Treasury auction rows imported.`);
+} form.reset(); form.elements.namedItem('observed').value = localDay(); }); }
