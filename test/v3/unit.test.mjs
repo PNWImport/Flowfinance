@@ -8,7 +8,10 @@ import {
   removeEntries, balances, report, netWorth, budgetRows, setBudget
 } from '../../v3/dist/domain.js';
 import { parseCSV, previewCSV, commitPreview, rollbackImport } from '../../v3/dist/import.js';
-import { detectMapping, prepareStatement, commitStatement, undoStatement } from '../../v3/dist/intake.js';
+import { detectMapping, prepareStatement, commitStatement, undoStatement, transferCandidates, coverage, batchCounts } from '../../v3/dist/intake.js';
+import { addSchedule, postOccurrence, upcoming, forecast, monthlyHistory, balanceAt } from '../../v3/dist/planning.js';
+import { recurringCandidates } from '../../v3/dist/intelligence.js';
+import { bigWorkspace } from './fixture.mjs';
 import { encryptBackup, decryptBackup } from '../../v3/dist/backup.js';
 import { migrateLegacy } from '../../v3/dist/migration.js';
 import { replaceWorkspace, resetWorkspace, isPristine } from '../../v3/dist/lifecycle.js';
@@ -230,5 +233,88 @@ describe('lifecycle + demo', () => {
     replaceWorkspace(w, emptyWorkspace());
     assert.equal(w.junk, undefined);
     assert.throws(() => replaceWorkspace(w, { schema: 2 }), /schema/);
+  });
+});
+
+describe('planning + review queries', () => {
+  const seeded = () => {
+    const { w } = ws();
+    const add = (accountId, kind, date, description, amountMinor, extra = {}) => record(w, { accountId, kind, date, description, amountMinor, category: kind === 'income' ? 'Income' : 'Bills', ...extra });
+    add('chk', 'income', '2024-01-31', 'Pay', 100000);
+    add('chk', 'expense', '2024-02-01', 'Rent', 40000);
+    add('chk', 'expense', '2024-02-29', 'Power', 5000, { cleared: true });
+    add('chk', 'expense', '2024-03-01', 'Rent', 40000);
+    return { w, add };
+  };
+  test('monthlyHistory buckets by calendar month, oldest first', () => {
+    const { w } = seeded();
+    const h = monthlyHistory(w, '2024-03', 3);
+    assert.deepEqual(h.map(r => r.month), ['2024-01', '2024-02', '2024-03']);
+    assert.equal(h[0].totals.get('USD').income, 100000);
+    assert.equal(h[1].totals.get('USD').expense, 45000);
+    assert.equal(h[2].totals.get('USD').expense, 40000);
+    assert.equal(monthlyHistory(w, '2023-12', 2)[1].totals.size, 0);
+    assert.throws(() => monthlyHistory(w, '2024-13', 3));
+  });
+  test('balanceAt and forecast agree with the ledger', () => {
+    const { w } = seeded();
+    assert.equal(balanceAt(w, 'chk', '2024-02-01'), 10000 + 100000 - 40000);
+    assert.equal(balanceAt(w, 'chk', '2024-12-31', true), 10000 - 5000);
+    const f = forecast(w, '2024-02-01', '2024-03-31');
+    assert.equal(f.opening.get('USD'), 70000);
+    assert.equal(f.ending.get('USD'), 70000 - 5000 - 40000);
+    assert.deepEqual(f.events.map(e => e.description), ['Power', 'Rent']);
+  });
+  test('upcoming hides posted occurrences only', () => {
+    const { w } = seeded();
+    const s = addSchedule(w, { accountId: 'chk', kind: 'expense', description: 'Gym', category: 'Health', amountMinor: 3000, frequency: 'monthly', start: '2024-01-15' }, 'gym');
+    assert.deepEqual(upcoming(w, '2024-01-01', '2024-03-31').map(u => u.date), ['2024-01-15', '2024-02-15', '2024-03-15']);
+    postOccurrence(w, s.id, '2024-02-15', '2024-03-01');
+    assert.deepEqual(upcoming(w, '2024-01-01', '2024-03-31').map(u => u.date), ['2024-01-15', '2024-03-15']);
+    assert.deepEqual(upcoming(emptyWorkspace(), '2024-01-01', '2024-03-31'), []);
+  });
+  test('transferCandidates pairs equal-and-opposite rows across accounts within the window', () => {
+    const { w, add } = seeded();
+    add('chk', 'expense', '2024-04-10', 'To savings', 25000);
+    add('sav', 'income', '2024-04-12', 'From checking', 25000);
+    add('chk', 'income', '2024-04-10', 'Same account', 25000); // same account: never a candidate
+    add('sav', 'income', '2024-04-20', 'Too late', 25000);
+    const rows = transferCandidates(w);
+    assert.equal(rows.length, 1);
+    assert.deepEqual([rows[0].out.description, rows[0].in.description, rows[0].daysApart], ['To savings', 'From checking', 2]);
+    assert.equal(transferCandidates(w, 0).length, 0);
+    assert.equal(transferCandidates(w, 7, 1).length, 1);
+    assert.throws(() => transferCandidates(w, 8));
+  });
+  test('recurringCandidates groups by normalized description', () => {
+    const { w, add } = seeded();
+    for (const [d, name] of [['2024-04-05', 'StreamCo  Plus'], ['2024-05-05', 'streamco plus'], ['2024-06-05', 'STREAMCO PLUS'], ['2024-07-05', 'streamco plus']]) add('chk', 'expense', d, name, 1599);
+    const c = recurringCandidates(w, '2024-07-20');
+    assert.equal(c.length, 1);
+    assert.equal(c[0].cadence, 'monthly');
+  });
+  test('coverage accepts shared batch counts', async () => {
+    const { w } = ws();
+    const text = 'Date,Description,Amount\n2024-01-05,A,-1\n';
+    const map = { date: 'Date', description: 'Description', amount: 'Amount', dateFormat: 'iso', positive: 'income' };
+    const p = await prepareStatement(w, new TextEncoder().encode(text), 'jan.csv', 'generic', 'chk', map, { from: '2024-01-01', to: '2024-01-31' }, true);
+    commitStatement(w, p, [2]);
+    const direct = coverage(w, 'chk', '2024-01-01', '2024-12-31');
+    assert.deepEqual(coverage(w, 'chk', '2024-01-01', '2024-12-31', batchCounts(w)), direct);
+    assert.equal(direct.coveredDays, 31);
+  });
+});
+
+describe('scale', () => {
+  // Generous ceilings: these catch accidental O(n²) regressions, not micro-variations between machines.
+  test('50k-entry ledger stays within budget', () => {
+    const w = bigWorkspace(50000);
+    const timed = (limit, name, fn) => { const t = performance.now(); fn(); const ms = performance.now() - t; assert.ok(ms < limit, `${name} took ${ms.toFixed(0)}ms (budget ${limit}ms)`); };
+    timed(1500, 'validate', () => validate(w));
+    timed(1500, 'validate (warm)', () => validate(w));
+    timed(500, 'transferCandidates', () => transferCandidates(w));
+    timed(1500, 'recurringCandidates', () => recurringCandidates(w, '2026-12-12'));
+    timed(500, 'monthlyHistory x36', () => monthlyHistory(w, '2026-12', 36));
+    timed(500, 'forecast', () => forecast(w, '2026-12-12', '2027-12-12'));
   });
 });

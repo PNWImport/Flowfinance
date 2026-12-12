@@ -55,9 +55,11 @@ export function undoStatement(w, id) { const clone = structuredClone(w); const r
     batch.coverageConfirmed = false;
 } validate(clone); w.entries = clone.entries; w.statements = clone.statements; return removed; }
 /** Coverage is user-attested, never inferred. Deleting a selected record invalidates coverage. */
-export function coverage(w, accountId, from, to) { account(w, accountId); dateISO(from); dateISO(to); assert(from <= to, 'Invalid coverage range'); const counts = new Map(); for (const e of w.entries)
+export function batchCounts(w) { const counts = new Map(); for (const e of w.entries)
     if (e.batchId)
-        counts.set(e.batchId, (counts.get(e.batchId) ?? 0) + 1); const spans = (w.statements ?? []).filter(b => b.accountId === accountId && !b.rolledBack && b.coverageConfirmed && b.from && b.to && counts.get(b.id) === b.selected).map(b => [b.from, b.to]).sort((a, b) => a[0].localeCompare(b[0])); const days = (s) => Date.parse(s + 'T00:00:00Z') / 86400000; const start = days(from), end = days(to); const merged = []; for (const [a, b] of spans) {
+        counts.set(e.batchId, (counts.get(e.batchId) ?? 0) + 1); return counts; }
+/** `counts` may be supplied by callers evaluating several accounts, to scan the ledger once instead of once per account. */
+export function coverage(w, accountId, from, to, counts = batchCounts(w)) { account(w, accountId); dateISO(from); dateISO(to); assert(from <= to, 'Invalid coverage range'); const spans = (w.statements ?? []).filter(b => b.accountId === accountId && !b.rolledBack && b.coverageConfirmed && b.from && b.to && counts.get(b.id) === b.selected).map(b => [b.from, b.to]).sort((a, b) => a[0].localeCompare(b[0])); const days = (s) => Date.parse(s + 'T00:00:00Z') / 86400000; const start = days(from), end = days(to); const merged = []; for (const [a, b] of spans) {
     const x = Math.max(start, days(a)), y = Math.min(end, days(b));
     if (x > y)
         continue;
@@ -68,26 +70,56 @@ export function coverage(w, accountId, from, to) { account(w, accountId); dateIS
         merged.push([x, y]);
 } const covered = merged.reduce((n, [a, b]) => n + b - a + 1, 0); return { coveredDays: covered, totalDays: end - start + 1, complete: covered === end - start + 1 }; }
 /** Review-only candidates: do not assume equal and opposite transactions are transfers. */
-export function transferCandidates(w, days = 3, limit = 100) { assert(Number.isInteger(days) && days >= 0 && days <= 7 && Number.isInteger(limit) && limit > 0 && limit <= 500, 'Invalid transfer review limit'); const positives = new Map(); for (const e of w.entries)
-    if (e.kind === 'income') {
-        const key = `${e.currency}:${e.deltaMinor}:${e.date}`;
-        const list = positives.get(key) ?? [];
-        list.push(e);
-        positives.set(key, list);
-    } const rows = []; for (const e of w.entries) {
-    if (e.kind !== 'expense' || e.splits)
-        continue;
-    for (let d = -days; d <= days; d++) {
-        const dt = new Date(Date.parse(e.date + 'T00:00:00Z') + d * 86400000).toISOString().slice(0, 10);
-        for (const x of positives.get(`${e.currency}:${-e.deltaMinor}:${dt}`) ?? []) {
-            if (x.accountId === e.accountId)
-                continue;
-            rows.push({ out: e, in: x, daysApart: Math.abs(d) });
-            if (rows.length >= limit)
-                return rows;
+export function transferCandidates(w, days = 3, limit = 100) {
+    assert(Number.isInteger(days) && days >= 0 && days <= 7 && Number.isInteger(limit) && limit > 0 && limit <= 500, 'Invalid transfer review limit');
+    // Index income by amount, then by date. Most expenses have no equal-and-opposite income at all,
+    // so they are rejected with a single lookup instead of one per day in the window.
+    const byAmount = new Map();
+    for (const e of w.entries)
+        if (e.kind === 'income') {
+            const key = `${e.currency}:${e.deltaMinor}`;
+            let byDate = byAmount.get(key);
+            if (!byDate)
+                byAmount.set(key, byDate = new Map());
+            const list = byDate.get(e.date);
+            if (list)
+                list.push(e);
+            else
+                byDate.set(e.date, [e]);
         }
+    const rows = [];
+    if (!byAmount.size)
+        return rows;
+    const near = new Map();
+    const window = (date) => {
+        let list = near.get(date);
+        if (!list) {
+            const t = Date.parse(date + 'T00:00:00Z');
+            list = [];
+            for (let d = -days; d <= days; d++)
+                list.push(new Date(t + d * 86400000).toISOString().slice(0, 10));
+            near.set(date, list);
+        }
+        return list;
+    };
+    for (const e of w.entries) {
+        if (e.kind !== 'expense' || e.splits)
+            continue;
+        const byDate = byAmount.get(`${e.currency}:${-e.deltaMinor}`);
+        if (!byDate)
+            continue;
+        const dates = window(e.date);
+        for (let i = 0; i < dates.length; i++)
+            for (const x of byDate.get(dates[i]) ?? []) {
+                if (x.accountId === e.accountId)
+                    continue;
+                rows.push({ out: e, in: x, daysApart: Math.abs(i - days) });
+                if (rows.length >= limit)
+                    return rows;
+            }
     }
-} return rows; }
+    return rows;
+}
 /** Convert reviewed same-day, same-currency opposite entries into an internal transfer without changing balances or source references. */
 export function matchTransfer(w, outId, inId, pairId = uid()) { const clone = structuredClone(w); const out = clone.entries.find(e => e.id === outId), inn = clone.entries.find(e => e.id === inId); assert(out && inn && out.kind === 'expense' && inn.kind === 'income' && out.accountId !== inn.accountId && out.currency === inn.currency && out.date === inn.date && add(out.deltaMinor, inn.deltaMinor) === 0 && !out.splits && !inn.splits, 'Only same-day equal and opposite unsplit entries can be linked'); assert(!clone.entries.some(e => e.refundOf === outId || e.refundOf === inId || e.pairId === pairId), 'Entry has a dependent refund or reused pair ID'); for (const e of [out, inn]) {
     e.matchedCategory = e.category;

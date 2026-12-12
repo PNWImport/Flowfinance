@@ -13,6 +13,7 @@
     "test:v2": "python3 test_suite.py flowfinance-beast.html && python3 stress_test.py && python3 redteam_test.py",
     "test:v3": "node scripts/v3-release.mjs --check && node --test 'test/v3/*.test.mjs'",
     "test:v3:browser": "node test/v3/browser.mjs",
+    "bench:v3": "node test/v3/bench.mjs",
     "test:browser": "node scripts/walkthrough.mjs",
     "v3:release": "node scripts/v3-release.mjs",
     "serve": "python3 -m http.server 8767 --bind 127.0.0.1",

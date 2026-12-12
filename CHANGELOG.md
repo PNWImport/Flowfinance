@@ -13,16 +13,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own database.
 - `scripts/v3-release.mjs` (`npm run v3:release`): regenerates the service-worker asset digests, cache
   name and `SHA256SUMS`; `--check` fails when they are stale.
-- V3 Node unit tests (`test/v3/unit.test.mjs`, 22 tests): money parsing, ledger invariants, transfers,
+- V3 Node unit tests (`test/v3/unit.test.mjs`, 29 tests): money parsing, ledger invariants, transfers,
   splits, budgets, CSV parsing/import/dedupe/rollback, bank presets, statement batches, encrypted
   backup round-trip and tamper detection, V2 migration, workspace reset and demo data.
-- V3 Chromium end-to-end tests (`test/v3/browser.mjs`, 7 scenarios): all pages, sample data persistence,
+- V3 Chromium end-to-end tests (`test/v3/browser.mjs`, 9 scenarios): all pages, sample data persistence,
   manual entry, backup → wipe → restore, CSV import, mobile overflow, service-worker install and offline load.
 - GitHub Actions CI running lint, the V2 suite and all V3 checks.
 - ESLint zones for V3 modules, the service worker and Node tooling.
 
+### Performance
+
+- V3 at 50,000 transactions on a phone-class CPU: search keystroke 2,200 → 90 ms, save 2,742 → 668 ms,
+  cold start 3,013 → 626 ms. Only the visible page renders; derived data is cached per snapshot;
+  transfer matching, history, forecast, coverage and validation no longer rescan or re-parse per item.
+  See `docs/v3-performance.md`.
+- `npm run bench:v3` interaction benchmark; scale guard and two new browser scenarios.
+
+### Reliability & security
+
+- V3 requests persistent storage after the first save so browsers do not evict the ledger.
+- `Cross-Origin-Opener-Policy` / `Cross-Origin-Resource-Policy` headers.
+
 ### Fixed
 
+- V3 filter controls rendered twice per change (duplicate listeners).
 - V3 mobile layout: on narrow screens, wide tables stretched seven pages (Transactions, Budget,
   Flow Intelligence, Reports, Year in Review, FlowTax, Imports) up to 500px past the viewport.
   Page grids are now capped at the container width, so tables scroll inside their wrappers.

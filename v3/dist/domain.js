@@ -26,7 +26,12 @@ export function minor(raw, code) {
     return Number(m[1] === '-' ? -magnitude : magnitude);
 }
 export function decimal(value, code) { int(value); currency(code); const p = CURRENCIES[code], abs = BigInt(Math.abs(value)), scale = 10n ** BigInt(p); return (value < 0 ? '-' : '') + (abs / scale).toString() + (p ? '.' + (abs % scale).toString().padStart(p, '0') : ''); }
-export function dateISO(s) { assert(typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s), 'Use YYYY-MM-DD'); const d = new Date(s + 'T00:00:00Z'); assert(Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s && s.slice(0, 4) !== '0000', 'Invalid calendar date'); }
+/** Calendar validity is a pure function of the string, so accepted dates are remembered. validate()
+ * checks every entry on every read and write; a ledger has few distinct dates. Bounded to stay small. */
+const validDates = new Set();
+export function dateISO(s) { if (validDates.has(s))
+    return; assert(typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s), 'Use YYYY-MM-DD'); const d = new Date(s + 'T00:00:00Z'); assert(Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s && s.slice(0, 4) !== '0000', 'Invalid calendar date'); if (validDates.size >= 50000)
+    validDates.clear(); validDates.add(s); }
 export function monthISO(s) { assert(typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s) && !s.startsWith('0000'), 'Invalid month'); }
 function str(s, max = 200) { assert(typeof s === 'string' && s.trim().length > 0 && s.length <= max, 'Missing or oversized text'); }
 function id(s) { assert(typeof s === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(s), 'Invalid identifier'); }

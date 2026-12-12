@@ -74,7 +74,10 @@ export function insights(w, today) {
     return out.sort((a, b) => ({ attention: 0, review: 1, progress: 2 }[a.kind] - { attention: 0, review: 1, progress: 2 }[b.kind]) || a.id.localeCompare(b.id));
 }
 /** Conservative candidate discovery: exact normalized description, same account/currency, >=3 observations, consistent cadence. Never creates schedules. */
-export function recurringCandidates(w, today) { dateISO(today); const groups = new Map(); const normalize = (s) => s.normalize('NFKC').toLocaleLowerCase('en-US').trim().replace(/\s+/g, ' '); const known = new Set((w.planning?.schedules ?? []).filter(s => s.kind === 'expense').map(s => JSON.stringify([s.accountId, normalize(s.description)]))); const archived = new Set(w.accounts.filter(a => a.archived).map(a => a.id)); for (const e of w.entries) {
+export function recurringCandidates(w, today) { dateISO(today); const groups = new Map(); const normalized = new Map(); const normalize = (s) => { let v = normalized.get(s); if (v === undefined) {
+    v = s.normalize('NFKC').toLocaleLowerCase('en-US').trim().replace(/\s+/g, ' ');
+    normalized.set(s, v);
+} return v; }; const known = new Set((w.planning?.schedules ?? []).filter(s => s.kind === 'expense').map(s => JSON.stringify([s.accountId, normalize(s.description)]))); const archived = new Set(w.accounts.filter(a => a.archived).map(a => a.id)); for (const e of w.entries) {
     if (e.kind !== 'expense' || e.date > today || e.sourceId?.startsWith('recurring:') || archived.has(e.accountId))
         continue;
     const merchant = normalize(e.description);
