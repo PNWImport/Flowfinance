@@ -44,6 +44,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Failure messages now name the URL behind any failed load and any visible form field whose native
   validation blocked a submit. `FF_EXECUTABLE` launches a browser binary outside Playwright's cache.
 
+### Maintenance
+
+- Dev tooling updated to the latest releases: eslint 10.17.0, playwright 1.66.0, prettier 3.10.2
+  (exact pins, lockfile committed, `npm audit` clean). GitHub Actions bumped to current majors.
+- V2: lint is now warning-free. Removed the unused `ZeroBasedBudget` class, an unused `CryptoEngine`
+  instance and nine dead locals/parameters; no behaviour change.
+- `npm run test:browser` runs every browser suite (V2 and V3); it previously pointed at a script
+  that was never committed.
+
 ### Fixed (cross-browser)
 
 - V3: the page declares `icon.svg` as its icon, so browsers no longer request a missing
