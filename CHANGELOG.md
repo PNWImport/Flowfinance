@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Failure messages now name the URL behind any failed load and any visible form field whose native
   validation blocked a submit. `FF_EXECUTABLE` launches a browser binary outside Playwright's cache.
 
+### Documentation
+
+- README now has screenshots: every main V3 page on desktop, V3 and V2 on mobile, and the V2 pages.
+  `npm run docs:screenshots` regenerates them from synthetic data only (the V3 sample workspace and
+  made-up V2 transactions), with all network access blocked. Added CI and per-version badges.
+
 ### Maintenance
 
 - Dev tooling updated to the latest releases: eslint 10.17.0, playwright 1.66.0, prettier 3.10.2
