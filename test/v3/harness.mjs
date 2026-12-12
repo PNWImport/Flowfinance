@@ -1,0 +1,135 @@
+// Shared scaffolding for the V3 Chromium suites: one served copy of v3/, one fresh context per scenario.
+// A scenario fails on any thrown error, console error, page error, CSP violation or off-origin request.
+import { mkdtemp, mkdir } from 'node:fs/promises';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { serve, loadChromium } from './serve.mjs';
+
+export const assert = (c, m) => {
+  if (!c) throw new Error(m);
+};
+
+export async function createSuite() {
+  const { base, close } = await serve(join(dirname(fileURLToPath(import.meta.url)), '../../v3'));
+  // FF_ARTIFACTS lets CI collect failure screenshots from a known directory.
+  const scratch = process.env.FF_ARTIFACTS ?? (await mkdtemp(join(tmpdir(), 'ff-v3-')));
+  await mkdir(scratch, { recursive: true });
+  const browser = await loadChromium().launch();
+  const results = [];
+  const only = process.argv[2];
+
+  function watch(page, errors, external) {
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => {
+      if (m.type() === 'error') errors.push(m.text());
+    });
+    page.on('request', (r) => {
+      if (!r.url().startsWith(base) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) external.push(r.url());
+    });
+    page.on('dialog', (d) => d.accept());
+  }
+
+  /** opts: { viewport, serviceWorkers, allowErrors: RegExp } */
+  async function scenario(name, fn, opts = {}) {
+    if (only && !name.includes(only)) return;
+    const ctx = await browser.newContext({
+      viewport: opts.viewport ?? { width: 1280, height: 860 },
+      acceptDownloads: true,
+      serviceWorkers: opts.serviceWorkers ?? 'block'
+    });
+    const page = await ctx.newPage();
+    const errors = [],
+      external = [];
+    watch(page, errors, external);
+    try {
+      await page.goto(base);
+      await page.waitForSelector('nav button[data-page] svg');
+      await fn(page, { ctx, base, scratch, watch: (p) => watch(p, errors, external) });
+      const real = opts.allowErrors ? errors.filter((e) => !opts.allowErrors.test(e)) : errors;
+      if (real.length) throw new Error('console/page errors: ' + real.join(' | '));
+      if (external.length) throw new Error('external requests: ' + external.join(', '));
+      results.push([name, true]);
+    } catch (e) {
+      results.push([name, false, e.message.split('\n').slice(0, 6).join(' / ')]);
+      await page.screenshot({ path: join(scratch, name.replace(/\W+/g, '_') + '.png'), fullPage: true }).catch(() => {});
+    }
+    await ctx.close();
+  }
+
+  async function finish() {
+    await browser.close();
+    close();
+    let failed = 0;
+    for (const [name, ok, msg] of results) {
+      console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '\n      ' + msg}`);
+      if (!ok) failed++;
+    }
+    console.log(`\n${results.length - failed}/${results.length} scenarios passed${failed ? `; screenshots in ${scratch}` : ''}`);
+    process.exit(failed ? 1 : 0);
+  }
+
+  return { scenario, finish, scratch };
+}
+
+export const go = (page, name) => page.click(`nav button[data-page="${name}"]`);
+
+export async function expectStatus(page, re, { error = false } = {}) {
+  await page
+    .waitForFunction(
+      ([r, err]) => {
+        const s = document.getElementById('status');
+        return new RegExp(r, 'i').test(s.textContent) && (s.className === 'error') === err;
+      },
+      [re.source, error],
+      { timeout: 20000 }
+    )
+    .catch(async () => {
+      const s = page.locator('#status');
+      throw new Error(`status never matched ${re}${error ? ' (as error)' : ''}; was "${await s.textContent()}" [${await s.getAttribute('class')}]`);
+    });
+}
+
+/** Run an action and wait for a fresh status message (clears the previous one first, so a repeat
+ * of the same message cannot satisfy the wait early). */
+export async function act(page, fn, re, opts) {
+  await page.evaluate(() => { const s = document.getElementById('status'); s.textContent = ''; s.className = ''; });
+  await fn();
+  await expectStatus(page, re, opts);
+}
+
+export const today = (page, offsetDays = 0) =>
+  page.evaluate((n) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, offsetDays);
+
+export async function loadDemo(page) {
+  await page.click('#demo');
+  await expectStatus(page, /sample workspace loaded/);
+}
+
+/** Open a <details> editor if present and closed. */
+export const open = (page, id) => page.evaluate((i) => { document.getElementById(i).open = true; }, id);
+
+export async function download(page, trigger, path) {
+  const [dl] = await Promise.all([page.waitForEvent('download'), trigger()]);
+  await dl.saveAs(path);
+  return path;
+}
+
+/** The raw persisted workspace record, as stored in IndexedDB. */
+export const storedWorkspace = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((res, rej) => {
+        const r = indexedDB.open('FlowFinanceV3Development', 1);
+        r.onsuccess = () => {
+          const g = r.result.transaction('workspace').objectStore('workspace').get('current');
+          g.onsuccess = () => { r.result.close(); res(g.result); };
+          g.onerror = () => rej(g.error);
+        };
+        r.onerror = () => rej(r.error);
+      })
+  );
