@@ -21,7 +21,8 @@
     "v3:version": "node scripts/v3-version.mjs",
     "v3:package": "node scripts/v3-package.mjs",
     "serve": "python3 -m http.server 8767 --bind 127.0.0.1",
-    "serve:v3": "python3 -m http.server 8768 --bind 127.0.0.1 --directory v3"
+    "serve:v3": "python3 -m http.server 8768 --bind 127.0.0.1 --directory v3",
+    "docs:screenshots": "node scripts/screenshots.mjs"
   },
   "engines": {
     "node": ">=22"

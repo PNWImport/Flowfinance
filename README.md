@@ -2,10 +2,15 @@
 
 A powerful, privacy-first personal finance management app that runs entirely in your browser. No servers, no accounts, no data collection - your financial data stays on your device.
 
+[![CI](https://github.com/PNWImport/Flowfinance/actions/workflows/ci.yml/badge.svg)](https://github.com/PNWImport/Flowfinance/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
-![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
+![V2](https://img.shields.io/badge/V2-2.0.0-blue.svg)
+![V3](https://img.shields.io/badge/V3-3.0.0--dev.10%20preview-yellow.svg)
+![Tested on](https://img.shields.io/badge/tested%20on-Chromium%20%7C%20Firefox%20%7C%20WebKit-informational.svg)
 ![PWA Ready](https://img.shields.io/badge/PWA-ready-purple.svg)
 ![Desktop & Mobile](https://img.shields.io/badge/platform-Desktop%20%26%20Mobile-orange.svg)
+
+![FlowFinance V3 overview](docs/screenshots/v3-overview.png)
 
 ## FlowFinance V3 (preview)
 
@@ -25,6 +30,29 @@ that verifies every asset by SHA-256 before serving it.
 npm run serve:v3          # then open http://127.0.0.1:8768/
 ```
 
+### Screenshots (V3)
+
+All screenshots use the built-in synthetic sample workspace; no real financial data.
+
+| Transactions                                                 | Budget                                                |
+| ------------------------------------------------------------ | ----------------------------------------------------- |
+| ![Transactions](docs/screenshots/v3-transactions.png)        | ![Budget](docs/screenshots/v3-budget.png)             |
+| **Flow Intelligence**                                        | **Decision Studio**                                   |
+| ![Flow Intelligence](docs/screenshots/v3-intelligence.png)   | ![Decision Studio](docs/screenshots/v3-decisions.png) |
+| **Reports**                                                  | **Year in Review**                                    |
+| ![Reports](docs/screenshots/v3-reports.png)                  | ![Year in Review](docs/screenshots/v3-annual.png)     |
+| **FlowTax**                                                  | **FlowCredit**                                        |
+| ![FlowTax](docs/screenshots/v3-tax.png)                      | ![FlowCredit](docs/screenshots/v3-credit.png)         |
+| **Flow Opportunities**                                       | **Import & backup**                                   |
+| ![Flow Opportunities](docs/screenshots/v3-opportunities.png) | ![Import and backup](docs/screenshots/v3-imports.png) |
+
+<p>
+  <img src="docs/screenshots/v3-mobile-overview.png" alt="V3 overview on mobile" width="260">
+  <img src="docs/screenshots/v3-mobile-transactions.png" alt="V3 transactions on mobile" width="260">
+</p>
+
+Regenerate them after UI changes with `npm run docs:screenshots` (writes `docs/screenshots/`).
+
 Deploy by publishing the contents of `v3/` to any static host. `v3/_headers` carries the security
 headers for hosts that support it (e.g. Cloudflare Pages, Netlify).
 
@@ -37,7 +65,7 @@ install the new release:
 ```bash
 npm run v3:release        # rewrites v3/sw.js digests + cache name and v3/SHA256SUMS
 npm run test:v3           # manifest check + Node unit tests (test/v3/*.test.mjs)
-npm run test:v3:browser   # Chromium end-to-end tests (22 scenarios in test/v3/browser*.mjs)
+npm run test:v3:browser   # Chromium end-to-end tests (25 scenarios in test/v3/browser*.mjs)
 npm run bench:v3 -- 50000 4   # interaction benchmark: 50k entries, 4x CPU slowdown
 ```
 
@@ -66,6 +94,14 @@ are published as pre-releases.
 Security reports: see [`SECURITY.md`](SECURITY.md).
 
 ## Features (V2)
+
+| Dashboard                                          | Cash Flow                                                |
+| -------------------------------------------------- | -------------------------------------------------------- |
+| ![V2 dashboard](docs/screenshots/v2-dashboard.png) | ![V2 cash flow](docs/screenshots/v2-flow.png)            |
+| **Subscriptions**                                  | **All Transactions**                                     |
+| ![V2 subscriptions](docs/screenshots/v2-subs.png)  | ![V2 transactions](docs/screenshots/v2-transactions.png) |
+
+<img src="docs/screenshots/v2-mobile-dashboard.png" alt="V2 dashboard on mobile" width="260">
 
 ### Core Functionality
 
@@ -238,9 +274,11 @@ Flowfinance/
 ├── v3/                      # V3 modular preview (deployable as-is)
 │   ├── index.html, style.css, sw.js, _headers, SHA256SUMS
 │   └── dist/                # ES modules (domain, import, backup, tax, credit, ...)
-├── test/v3/                 # V3 unit + browser tests
-├── scripts/                 # lint-html.mjs, v3-release.mjs
-├── .github/workflows/ci.yml # CI
+├── test/                    # v2/ browser regression, v3/ unit + browser suites, worker/ tests
+├── scripts/                 # lint-html, v3-release, v3-version, v3-package, screenshots
+├── docs/                    # v3-performance.md, screenshots/
+├── .github/                 # CI + release workflows, Dependabot, PR/issue templates
+├── SECURITY.md              # Vulnerability reporting
 └── worker/                  # Cloudflare AI Worker (optional)
     ├── src/index.js         # Worker source code
     ├── wrangler.toml        # Worker configuration
@@ -300,7 +338,8 @@ python stress_test.py
 python redteam_test.py flowfinance-beast.html
 ```
 
-Or run everything: `npm test` (V2 + V3 unit tests), `npm run test:v3:browser`, `npm run lint`.
+Or run everything: `npm test` (V2, V3 unit and worker tests), `npm run test:browser` (V2 + V3 browser
+suites), `npm run lint`.
 
 ## AI Insights (Optional)
 
