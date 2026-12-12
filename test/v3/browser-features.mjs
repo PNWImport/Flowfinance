@@ -574,7 +574,10 @@ await scenario('accessibility: names, landmarks, keyboard reachability', async (
   await page.focus('nav button[data-page="budget"]');
   await page.keyboard.press('Enter');
   assert(await page.locator('section#budget').isVisible(), 'keyboard activation failed');
-  const ring = await page.evaluate(() => { const b = document.querySelector('nav button[data-page="goals"]'); b.focus(); const s = getComputedStyle(b); return s.outlineStyle !== 'none' || s.boxShadow !== 'none'; });
+  // Reach the control by keyboard: engines show :focus-visible for keyboard focus, not scripted focus after clicks.
+  await page.focus('nav button[data-page="recurring"]');
+  await page.keyboard.press('Tab');
+  const ring = await page.evaluate(() => { const b = document.activeElement; const s = getComputedStyle(b); return b.matches('nav button') && b.matches(':focus-visible') && (s.outlineStyle !== 'none' || s.boxShadow !== 'none'); });
   assert(ring, 'focused control has no visible focus indicator');
 });
 
