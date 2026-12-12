@@ -9,7 +9,7 @@ import { propose, prepareApproval, verifyReceipts, dueCandidates, decisionsAsOf 
 import { simulate, insights, recurringCandidates } from './intelligence.js';
 import { loadDemo } from './demo.js';
 import { addSchedule, upcoming, addGoal, contribute, goalProgress, balanceAt, markCleared, reconcile, forecast, monthlyHistory, planning } from './planning.js';
-import { CURRENCIES, account, assert, balances, budgetRows, createAccount, decimal, liability, minor, netWorth, record, removeEntries, report, restoreEntries, setBudget, transfer, emptyWorkspace } from './domain.js';
+import { CURRENCIES, account, assert, balances, budgetRows, createAccount, decimal, liability, minor as strictMinor, netWorth, record, removeEntries, report, restoreEntries, setBudget, transfer, emptyWorkspace } from './domain.js';
 import { WorkspaceStore } from './store.js';
 import { encryptBackup, decryptBackup } from './backup.js';
 import { migrateLegacy } from './migration.js';
@@ -22,7 +22,12 @@ let pendingDecision;
 let evidenceIndex, evidenceWorkspace;
 let store, w = emptyWorkspace(), masked = false, preview, chosen = new Set(), migration, undo = [];
 const value = (f, name) => String(f.get(name) ?? '');
-const money = (n, c) => masked ? '••••' : `${c} ${decimal(n, c)}`;
+/** Typed amounts may use thousands separators ("2,500.00"). Only well-formed groups are accepted, so "1,50" stays an
+ * error rather than a guess; stored values, CSV intake and exports keep the strict domain format. */
+const minor = (raw, code) => strictMinor(typeof raw === 'string' && /^\s*[+-]?\d{1,3}(,\d{3})+(\.\d+)?\s*$/.test(raw) ? raw.replace(/,/g, '') : raw, code);
+/** Display only: group the integer part ("USD 4,215.83"). */
+const grouped = (text) => text.replace(/^(-?)(\d+)/, (_, sign, whole) => sign + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+const money = (n, c) => masked ? '••••' : `${c} ${grouped(decimal(n, c))}`;
 const status = (s, error = false) => { el('status').textContent = s; el('status').className = error ? 'error' : ''; };
 /** WebCrypto reports a failed decryption as an OperationError with an empty message; never show a blank error. */
 function describeError(e) { // Engines word these differently (empty in Chromium, generic in Firefox/WebKit); key on the type.
@@ -40,8 +45,9 @@ function table(root, headers, rows) { if (!rows.length) {
     hr.append(th);
 } head.append(hr); t.append(head); const body = make('tbody'); for (const row of rows) {
     const tr = make('tr');
-    for (const cell of row) {
+    for (const [i, cell] of row.entries()) {
         const td = make('td');
+        td.dataset.label = headers[i] ?? '';
         if (typeof cell === 'string')
             td.textContent = cell;
         else
@@ -227,6 +233,8 @@ function renderEntries() {
     txNav.replaceChildren(prior, make('span', `${tx.length} transactions · Page ${entryPage + 1} / ${pages}`), next);
     table(el('entry-list'), ['Date', 'Description', 'Account', 'Type', 'Category', 'Amount', 'Status', 'Action'], tx.slice(entryPage * 100, (entryPage + 1) * 100).map(e => [e.date, e.description, d.names.get(e.accountId), e.kind, e.category, money(e.deltaMinor, e.currency), btn(e.cleared ? 'Cleared' : 'Pending', async () => { await mutate(x => markCleared(x, e.id, !e.cleared), 'Transaction status updated.'); }), btn('Delete', async () => { if (!confirm(e.kind === 'transfer' ? 'Delete both sides of this transfer?' : 'Delete this transaction?'))
             return; undo = await mutate(x => removeEntries(x, [e.id]), 'Deleted. Undo is available until the next deletion or reload.'); el('undo').disabled = false; })]));
+    if (!tx.length && (search || accountFilter || state))
+        empty(el('entry-list'), 'No transactions match your search or filters.');
     el('undo').disabled = !undo.length;
 }
 function renderBudget() {
@@ -308,7 +316,7 @@ async function init() {
         m.value = localDay().slice(0, 7);
     for (const n of document.querySelectorAll('nav button')) {
         addNavIcon(n);
-        n.addEventListener('click', () => navigate(n.dataset.page));
+        n.addEventListener('click', () => { status(''); navigate(n.dataset.page); });
     }
     for (const b of document.querySelectorAll('[data-go]'))
         b.addEventListener('click', () => { navigate(b.dataset.go); if (b.dataset.open) {
@@ -346,7 +354,7 @@ async function init() {
     bindForm('entry-form', async (f, form) => { const a = account(w, value(f, 'accountId')), kind = value(f, 'kind'); const lines = value(f, 'splits').trim(); const splits = lines ? lines.split('\n').map(l => { const i = l.lastIndexOf(','); assert(i > 0, 'Use category, amount for each split'); return { category: l.slice(0, i).trim(), amountMinor: minor(l.slice(i + 1), a.currency) }; }) : undefined; await mutate(x => record(x, { accountId: a.id, kind, date: value(f, 'date'), description: value(f, 'description').trim(), amountMinor: minor(value(f, 'amount'), a.currency), category: value(f, 'category').trim(), note: value(f, 'note'), ...(splits ? { splits } : {}) }), 'Transaction saved.'); for (const name of ['description', 'amount', 'splits', 'note']) {
         const input = form.elements.namedItem(name);
         input.value = '';
-    } el('entry-editor').open = false; });
+    } form.elements.namedItem('category').value = 'Uncategorized'; el('entry-editor').open = false; });
     bindForm('transfer-form', async (f, form) => { const from = value(f, 'from'); await mutate(x => transfer(x, { from, to: value(f, 'to'), date: value(f, 'date'), description: value(f, 'description').trim(), amountMinor: minor(value(f, 'amount'), account(w, from).currency) }), 'Transfer saved atomically.'); form.elements.namedItem('amount').value = ''; el('transfer-editor').open = false; });
     el('undo').addEventListener('click', () => void run(async () => { const rows = undo; await mutate(x => restoreEntries(x, rows), 'Deletion undone.'); undo = []; render(); }));
     bindForm('budget-form', async (f) => { const c = value(f, 'currency'); await mutate(x => setBudget(x, { month: value(f, 'month'), currency: c, category: value(f, 'category').trim(), limitMinor: minor(value(f, 'limit'), c) }), 'Budget saved.'); el('budget-month').value = value(f, 'month'); render(); });

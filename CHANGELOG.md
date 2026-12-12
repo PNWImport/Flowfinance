@@ -59,6 +59,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `npm run test:browser` runs every browser suite (V2 and V3); it previously pointed at a script
   that was never committed.
 
+### Fixed (first-run walkthrough)
+
+Found by going through V3 as a brand-new user:
+
+- Typed amounts accept thousands separators ("2,500.00"). Malformed grouping such as "1,50" is still
+  refused rather than guessed; stored data, CSV intake and exports keep the strict format.
+- Amounts display with thousands separators ("USD 4,215.83").
+- The category resets after saving a transaction; a paycheck no longer inherits "Groceries".
+- Moving to another page clears the previous page's message ("Transaction saved." no longer follows you).
+- A search with no results says so, instead of "Nothing to display yet."
+- Short pages no longer shift down: the main column was vertically centred when the content was
+  shorter than the window.
+- Phones: table rows stack into labelled cards, so the amount column is visible without sideways
+  scrolling.
+- Two regression scenarios cover all of the above (27 browser scenarios in total).
+
 ### Fixed (cross-browser)
 
 - V3 (Safari/WebKit): saving a schedule, an offer or a statement import could silently do nothing.
