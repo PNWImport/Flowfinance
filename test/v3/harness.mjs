@@ -4,7 +4,7 @@ import { mkdtemp, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { serve, loadChromium } from './serve.mjs';
+import { serve, loadBrowser, browserName } from './serve.mjs';
 
 export const assert = (c, m) => {
   if (!c) throw new Error(m);
@@ -15,7 +15,7 @@ export async function createSuite() {
   // FF_ARTIFACTS lets CI collect failure screenshots from a known directory.
   const scratch = process.env.FF_ARTIFACTS ?? (await mkdtemp(join(tmpdir(), 'ff-v3-')));
   await mkdir(scratch, { recursive: true });
-  const browser = await loadChromium().launch();
+  const browser = await loadBrowser().launch();
   const results = [];
   const only = process.argv[2];
 
@@ -65,7 +65,7 @@ export async function createSuite() {
       console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '\n      ' + msg}`);
       if (!ok) failed++;
     }
-    console.log(`\n${results.length - failed}/${results.length} scenarios passed${failed ? `; screenshots in ${scratch}` : ''}`);
+    console.log(`\n[${browserName}] ${results.length - failed}/${results.length} scenarios passed${failed ? `; screenshots in ${scratch}` : ''}`);
     process.exit(failed ? 1 : 0);
   }
 

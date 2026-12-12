@@ -8345,8 +8345,10 @@
             document.getElementById('ai-loading').style.display = 'none';
             document.getElementById('ai-result').style.display = 'block';
 
-            // Format insights with basic markdown-like styling
-            const formatted = data.insights
+            // Model output is untrusted (it is shaped by user-supplied category names):
+            // escape it first, then apply the limited markdown-like styling to the escaped text.
+            const escaped = String(data.insights).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const formatted = escaped
               .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
               .replace(/\*(.*?)\*/g, '<em>$1</em>')
               .replace(/^(\d+\.)/gm, '<br><strong>$1</strong>');

@@ -22,11 +22,17 @@ export async function serve(root) {
   return { base: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
 }
 
-export function loadChromium() {
+/** Browser engine for the suites: FF_BROWSER=chromium (default) | firefox | webkit. */
+export const browserName = process.env.FF_BROWSER ?? 'chromium';
+
+export function loadBrowser(name = browserName) {
+  if (!['chromium', 'firefox', 'webkit'].includes(name)) throw new Error(`Unknown FF_BROWSER: ${name}`);
   const require = createRequire(import.meta.url);
   try {
-    return require('playwright').chromium;
+    return require('playwright')[name];
   } catch {
-    return require(join(process.execPath, '../../lib/node_modules/playwright')).chromium;
+    return require(join(process.execPath, '../../lib/node_modules/playwright'))[name];
   }
 }
+
+export const loadChromium = () => loadBrowser('chromium');

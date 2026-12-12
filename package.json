@@ -9,14 +9,26 @@
     "lint:fix": "node scripts/lint-html.mjs --fix && eslint --fix 'worker/src/**/*.js' 'scripts/**/*.mjs' 'test/**/*.mjs'",
     "fmt": "prettier --write worker/src/**/*.js scripts/*.mjs *.json *.md",
     "fmt:check": "prettier --check worker/src/**/*.js scripts/*.mjs *.json *.md",
-    "test": "npm run test:v2 && npm run test:v3",
+    "test": "npm run test:v2 && npm run test:v3 && npm run test:worker",
     "test:v2": "python3 test_suite.py flowfinance-beast.html && python3 stress_test.py && python3 redteam_test.py",
+    "test:v2:browser": "node test/v2/ai-insights.mjs",
     "test:v3": "node scripts/v3-release.mjs --check && node --test 'test/v3/*.test.mjs'",
-    "test:v3:browser": "node test/v3/browser.mjs && node test/v3/browser-features.mjs",
+    "test:worker": "node --test 'test/worker/*.test.mjs'",
+    "test:v3:browser": "node test/v3/run-browser.mjs",
     "bench:v3": "node test/v3/bench.mjs",
     "test:browser": "node scripts/walkthrough.mjs",
     "v3:release": "node scripts/v3-release.mjs",
+    "v3:version": "node scripts/v3-version.mjs",
+    "v3:package": "node scripts/v3-package.mjs",
     "serve": "python3 -m http.server 8767 --bind 127.0.0.1",
     "serve:v3": "python3 -m http.server 8768 --bind 127.0.0.1 --directory v3"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "eslint": "10.1.0",
+    "playwright": "1.63.0",
+    "prettier": "3.8.1"
   }
 }

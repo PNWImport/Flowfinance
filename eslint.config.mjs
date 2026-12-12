@@ -29,7 +29,8 @@ const workerGlobals = {
   Response: 'readonly', Request: 'readonly', Blob: 'readonly', URL: 'readonly',
   fetch: 'readonly', console: 'readonly', Date: 'readonly', JSON: 'readonly',
   Map: 'readonly', crypto: 'readonly',
-  setTimeout: 'readonly', clearTimeout: 'readonly'
+  setTimeout: 'readonly', clearTimeout: 'readonly',
+  Request: 'readonly', TextEncoder: 'readonly', TextDecoder: 'readonly', Uint8Array: 'readonly'
 };
 
 const v3Globals = {
@@ -52,6 +53,7 @@ const serviceWorkerGlobals = {
 const nodeGlobals = {
   process: 'readonly', console: 'readonly', URL: 'readonly', TextEncoder: 'readonly', TextDecoder: 'readonly',
   structuredClone: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly', Buffer: 'readonly',
+  Request: 'readonly', Response: 'readonly', crypto: 'readonly',
   // Playwright callbacks execute in the page:
   document: 'readonly', window: 'readonly', navigator: 'readonly', getComputedStyle: 'readonly', innerWidth: 'readonly',
   indexedDB: 'readonly', performance: 'readonly', requestAnimationFrame: 'readonly', Event: 'readonly', location: 'readonly'

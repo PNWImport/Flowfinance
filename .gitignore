@@ -24,4 +24,4 @@ Thumbs.db
 node_modules/
 .wrangler/
 .app-extracted.js
-package-lock.json
+dist-release/
