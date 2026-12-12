@@ -7,7 +7,42 @@ A powerful, privacy-first personal finance management app that runs entirely in 
 ![PWA Ready](https://img.shields.io/badge/PWA-ready-purple.svg)
 ![Desktop & Mobile](https://img.shields.io/badge/platform-Desktop%20%26%20Mobile-orange.svg)
 
-## Features
+## FlowFinance V3 (preview)
+
+A modular, local-first rewrite lives in [`v3/`](v3/). It runs side by side with V2 and uses its own
+IndexedDB database, so it never touches V2 data. It is a **development preview**: use synthetic data
+until release validation is complete.
+
+**What's new in V3:** exact integer money in minor units across 26 currencies, double-entry transfers,
+split transactions and refunds, bank-preset CSV intake with duplicate detection and per-batch rollback,
+statement coverage tracking, encrypted AES-256-GCM backups, a core-only V2 → V3 migration, recurring
+schedules and goals, cash-flow forecasting and what-if stress tests, Year in Review, FlowTax review,
+a locally encrypted credit-report vault, and savings/CD offer comparison. It has a strict
+Content-Security-Policy (no inline scripts, no third-party requests) and an offline service worker
+that verifies every asset by SHA-256 before serving it.
+
+```bash
+npm run serve:v3          # then open http://127.0.0.1:8768/
+```
+
+Deploy by publishing the contents of `v3/` to any static host. `v3/_headers` carries the security
+headers for hosts that support it (e.g. Cloudflare Pages, Netlify).
+
+### Working on V3
+
+`v3/dist/` is the built output; the original source is not yet in this repository. After editing
+**any** file in `v3/`, regenerate the release manifests, or the service worker will refuse to
+install the new release:
+
+```bash
+npm run v3:release        # rewrites v3/sw.js digests + cache name and v3/SHA256SUMS
+npm run test:v3           # manifest check + Node unit tests (test/v3/*.test.mjs)
+npm run test:v3:browser   # Chromium end-to-end tests (test/v3/browser.mjs)
+```
+
+CI (`.github/workflows/ci.yml`) runs lint, the V2 suite and all V3 checks on every push and pull request.
+
+## Features (V2)
 
 ### Core Functionality
 
@@ -177,6 +212,12 @@ Flowfinance/
 ├── test_suite.py            # Comprehensive test suite
 ├── stress_test.py           # Parser stress testing
 ├── redteam_test.py          # Security red team tests
+├── v3/                      # V3 modular preview (deployable as-is)
+│   ├── index.html, style.css, sw.js, _headers, SHA256SUMS
+│   └── dist/                # ES modules (domain, import, backup, tax, credit, ...)
+├── test/v3/                 # V3 unit + browser tests
+├── scripts/                 # lint-html.mjs, v3-release.mjs
+├── .github/workflows/ci.yml # CI
 └── worker/                  # Cloudflare AI Worker (optional)
     ├── src/index.js         # Worker source code
     ├── wrangler.toml        # Worker configuration
@@ -235,6 +276,8 @@ python stress_test.py
 # Run security red team tests
 python redteam_test.py flowfinance-beast.html
 ```
+
+Or run everything: `npm test` (V2 + V3 unit tests), `npm run test:v3:browser`, `npm run lint`.
 
 ## AI Insights (Optional)
 

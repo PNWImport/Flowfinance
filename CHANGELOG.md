@@ -5,6 +5,28 @@ All notable changes to FlowFinance Pro will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **FlowFinance V3 preview** (`v3/`), imported from the 3.0.0-dev10 staging build. Runs alongside V2 with
+  its own database.
+- `scripts/v3-release.mjs` (`npm run v3:release`): regenerates the service-worker asset digests, cache
+  name and `SHA256SUMS`; `--check` fails when they are stale.
+- V3 Node unit tests (`test/v3/unit.test.mjs`, 22 tests): money parsing, ledger invariants, transfers,
+  splits, budgets, CSV parsing/import/dedupe/rollback, bank presets, statement batches, encrypted
+  backup round-trip and tamper detection, V2 migration, workspace reset and demo data.
+- V3 Chromium end-to-end tests (`test/v3/browser.mjs`, 7 scenarios): all pages, sample data persistence,
+  manual entry, backup → wipe → restore, CSV import, mobile overflow, service-worker install and offline load.
+- GitHub Actions CI running lint, the V2 suite and all V3 checks.
+- ESLint zones for V3 modules, the service worker and Node tooling.
+
+### Fixed
+
+- V3 mobile layout: on narrow screens, wide tables stretched seven pages (Transactions, Budget,
+  Flow Intelligence, Reports, Year in Review, FlowTax, Imports) up to 500px past the viewport.
+  Page grids are now capped at the container width, so tables scroll inside their wrappers.
+
 ## [1.1.0] - 2024-12-31
 
 ### Added
