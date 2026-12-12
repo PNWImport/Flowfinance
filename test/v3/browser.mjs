@@ -1,28 +1,13 @@
 // Real-browser end-to-end checks for V3. Run: node v3/test/browser.mjs
 // Serves v3/ on a local port, drives Chromium via Playwright, exits non-zero on any failure.
-import { createServer } from 'node:http';
 import { readFile, writeFile, mkdtemp } from 'node:fs/promises';
-import { extname, join, normalize, dirname } from 'node:path';
+import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
+import { serve, loadChromium } from './serve.mjs';
 
-const require = createRequire(import.meta.url);
-let chromium;
-try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(join(process.execPath, '../../lib/node_modules/playwright'))); }
-
-const root = join(dirname(fileURLToPath(import.meta.url)), '../../v3');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
-const server = createServer(async (req, res) => {
-  const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^\/+/, '') || 'index.html';
-  try {
-    const body = await readFile(join(root, path));
-    res.writeHead(200, { 'content-type': types[extname(path)] ?? 'application/octet-stream' });
-    res.end(body);
-  } catch { res.writeHead(404); res.end(); }
-});
-await new Promise(r => server.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${server.address().port}/`;
+const chromium = loadChromium();
+const { base, close } = await serve(join(dirname(fileURLToPath(import.meta.url)), '../../v3'));
 const scratch = await mkdtemp(join(tmpdir(), 'ff-v3-'));
 
 const results = [];
@@ -191,8 +176,56 @@ await scenario('service worker verifies release and serves offline', async page 
   await page.context().setOffline(false);
 }, undefined, 'allow');
 
+await scenario('edits made on one page appear on every other page', async page => {
+  // Only the visible page renders; the rest must refresh when opened.
+  await page.click('#demo');
+  await expectStatus(page, /sample workspace loaded/);
+  const before = {};
+  for (const p of ['reports', 'annual', 'intelligence', 'budget']) { await go(page, p); before[p] = await page.locator(`section#${p}`).innerText(); } // rendered once, pre-edit
+  await go(page, 'transactions');
+  await page.locator('#entry-editor summary').click().catch(() => {});
+  const today = await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+  await page.fill('#entry-form [name=date]', today);
+  await page.fill('#entry-form [name=description]', 'Zebra crossing toll');
+  await page.fill('#entry-form [name=amount]', '98765.43');
+  await page.fill('#entry-form [name=category]', 'Zebra tolls');
+  await page.click('#entry-form button[type=submit]');
+  await expectStatus(page, /transaction saved/);
+  await go(page, 'overview');
+  assert(/Zebra tolls/.test(await page.locator('#categories').innerText()), 'overview categories are stale');
+  for (const p of ['reports', 'annual']) {
+    await go(page, p);
+    assert(await page.locator(`section#${p}`).innerText() !== before[p], `${p} is stale after an edit`);
+  }
+  await go(page, 'budget'); // unaffected by this edit: must be unchanged, and must not throw
+  assert(await page.locator('section#budget').innerText() === before.budget, 'budget changed unexpectedly');
+});
+
+await scenario('search, filters and paging on the transaction list', async page => {
+  await page.click('#demo');
+  await expectStatus(page, /sample workspace loaded/);
+  await go(page, 'transactions');
+  const count = async () => Number((await page.locator('#entry-pagination span').innerText()).match(/^(\d+) transactions/)[1]);
+  const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))));
+  const all = await count();
+  await page.fill('#search', 'rent'); await settle();
+  const rent = await count();
+  assert(rent > 0 && rent < all, `search did not narrow: ${rent}/${all}`);
+  assert((await page.locator('#entry-list tbody tr').allInnerTexts()).every(t => /rent/i.test(t)), 'non-matching row shown');
+  await page.fill('#search', 'rent zzz'); await settle();
+  assert(await count() === 0, 'narrowed search should be empty');
+  await page.fill('#search', 'RENT'); await settle(); // widening after narrowing must rescan
+  assert(await count() === rent, 'case-insensitive widen failed');
+  await page.fill('#search', ''); await settle();
+  assert(await count() === all, 'clearing search did not restore the list');
+  await page.selectOption('#filter-status', 'cleared');
+  const cleared = await count();
+  await page.selectOption('#filter-status', 'pending');
+  assert(cleared + await count() === all, 'status filters do not partition the list');
+});
+
 await browser.close();
-server.close();
+close();
 
 let failed = 0;
 for (const [name, ok, msg] of results) {

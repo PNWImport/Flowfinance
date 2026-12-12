@@ -53,7 +53,8 @@ const nodeGlobals = {
   process: 'readonly', console: 'readonly', URL: 'readonly', TextEncoder: 'readonly', TextDecoder: 'readonly',
   structuredClone: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly', Buffer: 'readonly',
   // Playwright callbacks execute in the page:
-  document: 'readonly', window: 'readonly', navigator: 'readonly', getComputedStyle: 'readonly', innerWidth: 'readonly'
+  document: 'readonly', window: 'readonly', navigator: 'readonly', getComputedStyle: 'readonly', innerWidth: 'readonly',
+  indexedDB: 'readonly', performance: 'readonly', requestAnimationFrame: 'readonly', Event: 'readonly'
 };
 
 const sharedRules = {

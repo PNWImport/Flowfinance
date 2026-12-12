@@ -38,7 +38,10 @@ install the new release:
 npm run v3:release        # rewrites v3/sw.js digests + cache name and v3/SHA256SUMS
 npm run test:v3           # manifest check + Node unit tests (test/v3/*.test.mjs)
 npm run test:v3:browser   # Chromium end-to-end tests (test/v3/browser.mjs)
+npm run bench:v3 -- 50000 4   # interaction benchmark: 50k entries, 4x CPU slowdown
 ```
+
+Performance notes, complexity changes and the scaling plan are in [`docs/v3-performance.md`](docs/v3-performance.md).
 
 CI (`.github/workflows/ci.yml`) runs lint, the V2 suite and all V3 checks on every push and pull request.
 

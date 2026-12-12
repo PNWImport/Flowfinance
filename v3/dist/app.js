@@ -45,7 +45,7 @@ function table(root, headers, rows) { if (!rows.length) {
     body.append(tr);
 } t.append(body); root.replaceChildren(t); }
 function btn(text, fn) { const b = make('button', text); b.type = 'button'; b.addEventListener('click', () => void run(fn, b)); return b; }
-function discardStaleDrafts(latest) { lockCredit(); w = latest; preview = undefined; intake = undefined; migration = undefined; pendingDecision = undefined; undo = []; chosen.clear(); evidenceIndex = undefined; evidenceWorkspace = undefined; el('undo').disabled = true; }
+function discardStaleDrafts(latest) { lockCredit(); w = latest; lastQuery = undefined; preview = undefined; intake = undefined; migration = undefined; pendingDecision = undefined; undo = []; chosen.clear(); evidenceIndex = undefined; evidenceWorkspace = undefined; el('undo').disabled = true; }
 async function run(fn, control) { if (control)
     control.disabled = true; try {
     await fn();
@@ -64,21 +64,85 @@ finally {
     if (control)
         control.disabled = false;
 } }
-async function mutate(fn, message) { const r = await store.mutate(fn, w.revision); w = r.workspace; preview = undefined; intake = undefined; migration = undefined; render(); status(message); return r.result; }
+/** IndexedDB is evictable "best effort" storage unless persistence is granted. Ask once the user has
+ * saved something worth keeping, not at page load where some browsers would prompt immediately. */
+let persistenceRequested = false;
+function requestPersistence() { if (persistenceRequested || document.body.dataset.preview === 'true')
+    return; persistenceRequested = true; try {
+    void navigator.storage?.persist?.().catch(() => { });
+}
+catch { /* unsupported: storage stays best-effort */ } }
+async function mutate(fn, message) { const r = await store.mutate(fn, w.revision); w = r.workspace; preview = undefined; intake = undefined; migration = undefined; render(); status(message); requestPersistence(); return r.result; }
+/** Read-only views derived from one workspace snapshot. `w` is only ever replaced, never mutated in
+ * place, so a cache keyed on the object cannot serve stale data and is collected with the snapshot. */
+const derivedCache = new WeakMap();
+function derived(x) {
+    let d = derivedCache.get(x);
+    if (!d) {
+        const names = new Map(x.accounts.map(a => [a.id, a.name]));
+        const batchCounts = new Map();
+        for (const e of x.entries)
+            if (e.batchId)
+                batchCounts.set(e.batchId, (batchCounts.get(e.batchId) ?? 0) + 1);
+        let sorted, haystack;
+        d = {
+            names, batchCounts,
+            /** Newest first. ISO dates order by code unit; the sort is stable, so ties keep ledger order. */
+            get sorted() { return sorted ??= [...x.entries].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0); },
+            get haystack() { return haystack ??= new Map(x.entries.map(e => [e, `${e.description} ${e.category} ${names.get(e.accountId)}`.toLowerCase()])); }
+        };
+        derivedCache.set(x, d);
+    }
+    return d;
+}
+const reportMonth = () => el('report-month').value || localDay().slice(0, 7);
+/** Only the visible page is rendered. Each [page, renderer] pair is marked dirty by render() and
+ * flushed when its page is, or becomes, visible. Hidden pages cost nothing until opened. */
+let currentPage = 'overview';
+const sections = [
+    ['overview', renderOverviewTotals], ['overview', renderBalances], ['overview', renderPlanning], ['overview', renderSignalSummary],
+    ['transactions', renderEntries],
+    ['accounts', renderBalances], ['accounts', renderPlanning],
+    ['budget', renderBudget],
+    ['recurring', renderPlanning], ['goals', renderPlanning], ['reports', renderPlanning],
+    ['intelligence', renderIntelligence],
+    ['decisions', renderDecisions], ['decisions', renderEvidence],
+    ['annual', renderAnnual],
+    ['tax', renderTax], ['credit', renderCredit], ['opportunities', renderOpportunities],
+    ['imports', renderImports]
+];
+const dirty = new Set(sections);
+function flush() {
+    for (const s of sections)
+        if (s[0] === currentPage && dirty.has(s)) {
+            dirty.delete(s);
+            s[1]();
+        }
+}
 function render() {
-    const b = balances(w);
+    renderShared();
+    for (const s of sections)
+        dirty.add(s);
+    flush();
+}
+/** Controls that exist on several pages; cost scales with accounts, not entries. */
+function renderShared() {
+    const active = w.accounts.filter(a => !a.archived);
     for (const select of document.querySelectorAll('select.accounts')) {
         const old = select.value;
-        select.replaceChildren();
-        for (const a of w.accounts.filter(a => !a.archived)) {
-            const o = make('option', `${a.name} · ${a.currency}`);
-            o.value = a.id;
-            select.append(o);
-        }
-        if ([...select.options].some(o => o.value === old))
+        select.replaceChildren(...active.map(a => new Option(`${a.name} · ${a.currency}`, a.id)));
+        if (active.some(a => a.id === old))
             select.value = old;
     }
-    const month = el('report-month').value || localDay().slice(0, 7);
+    const fs = el('filter-account'), oldFilter = fs.value;
+    fs.replaceChildren(new Option('All accounts', ''), ...w.accounts.map(a => new Option(a.name, a.id)));
+    fs.value = oldFilter;
+    el('welcome').hidden = !!w.accounts.length;
+    el('undo').disabled = !undo.length;
+    el('demo').disabled = !!(w.accounts.length || w.entries.length || w.budgets.length);
+}
+function renderOverviewTotals() {
+    const month = reportMonth();
     const end = new Date(0);
     end.setUTCFullYear(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0);
     const r = report(w, el('all-time').checked ? undefined : { from: month + '-01', to: end.toISOString().slice(0, 10) }), nw = netWorth(w);
@@ -97,14 +161,16 @@ function render() {
         empty(totals, 'Create an account or load the sample workspace to get started.');
     const cats = el('categories');
     cats.replaceChildren();
-    for (const [c, v] of r)
+    for (const [c, v] of r) {
+        let max = 1;
+        for (const n of v.categories.values())
+            max = Math.max(max, Math.abs(n));
         for (const [cat, n] of [...v.categories].sort((a, b) => b[1] - a[1])) {
             const line = make('div', '', 'item');
             const d = make('div', '', 'category-label');
             d.append(make('strong', cat), make('small', c));
             line.append(d, make('strong', money(n, c), 'amount'));
             cats.append(line);
-            const max = Math.max(1, ...[...v.categories.values()].map(Math.abs));
             if (!masked) {
                 const bar = make('progress');
                 bar.className = 'category-progress';
@@ -114,61 +180,74 @@ function render() {
                 cats.append(bar);
             }
         }
+    }
     if (!cats.children.length)
         empty(cats, 'No spending for this period.');
-    for (const target of ['overview-balances', 'account-list']) {
-        const root = el(target);
-        root.replaceChildren();
-        for (const a of w.accounts) {
-            const item = make('div', '', 'item'), details = make('div');
-            details.append(make('strong', a.name), make('small', `${a.kind} · ${a.currency}`));
-            item.append(details, make('strong', money(b.get(a.id), a.currency), 'amount'));
-            root.append(item);
-        }
-        if (!w.accounts.length)
-            empty(root, 'No accounts yet.');
+}
+function renderBalances() {
+    const b = balances(w), root = el(currentPage === 'accounts' ? 'account-list' : 'overview-balances');
+    root.replaceChildren();
+    for (const a of w.accounts) {
+        const item = make('div', '', 'item'), details = make('div');
+        details.append(make('strong', a.name), make('small', `${a.kind} · ${a.currency}`));
+        item.append(details, make('strong', money(b.get(a.id), a.currency), 'amount'));
+        root.append(item);
     }
-    const fs = el('filter-account'), oldFilter = fs.value;
-    fs.replaceChildren(new Option('All accounts', ''), ...w.accounts.map(a => new Option(a.name, a.id)));
-    fs.value = oldFilter;
-    const state = el('filter-status').value;
+    if (!w.accounts.length)
+        empty(root, 'No accounts yet.');
+}
+/** Last list query. Typing usually extends the previous search, and every match of the longer text
+ * is also a match of the shorter one, so the previous result is narrowed instead of rescanning. */
+let lastQuery;
+function renderEntries() {
+    const d = derived(w), accountFilter = el('filter-account').value, state = el('filter-status').value;
     const search = el('search').value.toLowerCase().trim();
-    const tx = w.entries.filter(e => (!fs.value || e.accountId === fs.value) && (!state || (state === 'cleared') === (e.cleared === true))).filter(e => `${e.description} ${e.category} ${account(w, e.accountId).name}`.toLowerCase().includes(search)).sort((a, b) => b.date.localeCompare(a.date));
+    const q = lastQuery;
+    const narrowing = q && q.w === w && q.accountFilter === accountFilter && q.state === state && search.includes(q.search);
+    let tx = narrowing ? q.tx : d.sorted;
+    if (!narrowing && (accountFilter || state))
+        tx = tx.filter(e => (!accountFilter || e.accountId === accountFilter) && (!state || (state === 'cleared') === (e.cleared === true)));
+    if (search && !(narrowing && q.search === search)) {
+        const haystack = d.haystack;
+        tx = tx.filter(e => haystack.get(e).includes(search));
+    }
+    lastQuery = { w, accountFilter, state, search, tx };
     const pages = Math.max(1, Math.ceil(tx.length / 100));
-    entryPage = Math.min(entryPage, pages - 1);
+    entryPage = Math.max(0, Math.min(entryPage, pages - 1));
     const txNav = el('entry-pagination');
-    const prior = btn('Previous', () => { entryPage--; render(); }), next = btn('Next', () => { entryPage++; render(); });
+    const prior = btn('Previous', () => { entryPage--; renderEntries(); }), next = btn('Next', () => { entryPage++; renderEntries(); });
     prior.disabled = entryPage === 0;
     next.disabled = entryPage === pages - 1;
     txNav.replaceChildren(prior, make('span', `${tx.length} transactions · Page ${entryPage + 1} / ${pages}`), next);
-    table(el('entry-list'), ['Date', 'Description', 'Account', 'Type', 'Category', 'Amount', 'Status', 'Action'], tx.slice(entryPage * 100, (entryPage + 1) * 100).map(e => [e.date, e.description, account(w, e.accountId).name, e.kind, e.category, money(e.deltaMinor, e.currency), btn(e.cleared ? 'Cleared' : 'Pending', async () => { await mutate(x => markCleared(x, e.id, !e.cleared), 'Transaction status updated.'); }), btn('Delete', async () => { if (!confirm(e.kind === 'transfer' ? 'Delete both sides of this transfer?' : 'Delete this transaction?'))
+    table(el('entry-list'), ['Date', 'Description', 'Account', 'Type', 'Category', 'Amount', 'Status', 'Action'], tx.slice(entryPage * 100, (entryPage + 1) * 100).map(e => [e.date, e.description, d.names.get(e.accountId), e.kind, e.category, money(e.deltaMinor, e.currency), btn(e.cleared ? 'Cleared' : 'Pending', async () => { await mutate(x => markCleared(x, e.id, !e.cleared), 'Transaction status updated.'); }), btn('Delete', async () => { if (!confirm(e.kind === 'transfer' ? 'Delete both sides of this transfer?' : 'Delete this transaction?'))
             return; undo = await mutate(x => removeEntries(x, [e.id]), 'Deleted. Undo is available until the next deletion or reload.'); el('undo').disabled = false; })]));
     el('undo').disabled = !undo.length;
+}
+function renderBudget() {
     table(el('budget-list'), ['Category', 'Currency', 'Planned', 'Actual', 'Remaining'], budgetRows(w, el('budget-month').value || localDay().slice(0, 7)).map(b => [b.category, b.currency, money(b.limitMinor, b.currency), money(b.spentMinor, b.currency), money(b.remainingMinor, b.currency)]));
+}
+function renderImports() {
     const batches = el('batches');
     batches.replaceChildren();
-    for (const batch of new Set(w.entries.flatMap(e => e.batchId ? [e.batchId] : []))) {
+    for (const [batch, count] of derived(w).batchCounts) {
         const row = make('div', '', 'item');
-        row.append(make('span', `${batch.slice(0, 8)} · ${w.entries.filter(e => e.batchId === batch).length} entries`), btn('Roll back', async () => { if (confirm('Remove all transactions in this import batch?'))
+        row.append(make('span', `${batch.slice(0, 8)} · ${count} entries`), btn('Roll back', async () => { if (confirm('Remove all transactions in this import batch?'))
             await mutate(x => undoStatement(x, batch), 'Import rolled back.'); }));
         batches.append(row);
     }
     if (!batches.children.length)
         empty(batches, 'No imported batches.');
     renderStatementRegistry();
-    renderPlanning(month);
-    renderIntelligence();
-    renderDecisions();
-    renderEvidence();
-    renderAnnual();
-    if (!el('tax').hidden)
-        renderTax();
     renderPreview();
     renderMigration();
-    renderCredit();
-    if (!el('opportunities').hidden)
-        renderOpportunities();
-    el('demo').disabled = !!(w.accounts.length || w.entries.length || w.budgets.length);
+}
+function renderSignalSummary() {
+    if (masked) {
+        el('signal-summary').textContent = 'Financial signals hidden by privacy mode.';
+        return;
+    }
+    const signals = insights(w, localDay()), attention = signals.filter(i => i.kind === 'attention').length;
+    el('signal-summary').textContent = signals.length ? `${attention} attention · ${signals.length - attention} review or progress signals. Explore the evidence.` : 'No signals from current records. Explore your cash outlook.';
 }
 function renderPreview() { const root = el('preview'); const summary = el('import-summary'); const nav = el('import-pagination'); el('commit-import').disabled = !preview || !chosen.size; summary.replaceChildren(); nav.replaceChildren(); if (!preview) {
     root.replaceChildren();
@@ -186,12 +265,12 @@ else
 function renderStatementRegistry() { const root = el('statement-registry'); const year = Number(el('coverage-year').value) || new Date().getFullYear(); root.replaceChildren(); if (!Number.isInteger(year) || year < 2 || year > 9999) {
     empty(root, 'Enter a valid year.');
     return;
-} const y = String(year).padStart(4, '0'); table(root, ['Account', 'Confirmed days', 'Status'], w.accounts.map(a => { const c = statementCoverage(w, a.id, y + '-01-01', y + '-12-31'); return [a.name, `${c.coveredDays} / ${c.totalDays}`, c.complete ? 'Confirmed full year' : c.coveredDays ? 'Partial coverage' : 'Not confirmed']; })); const history = el('statement-sources'); table(history, ['File', 'Account', 'Period', 'Records', 'Status'], (w.statements ?? []).slice().reverse().map(b => [b.fileName, account(w, b.accountId).name, b.from ? `${b.from} – ${b.to}` : 'Not declared', `${b.selected} / ${b.rows}`, b.rolledBack ? 'Rolled back' : b.coverageConfirmed ? 'User-confirmed' : 'Needs review'])); const candidates = el('transfer-review'); if (masked) {
+} const y = String(year).padStart(4, '0'); table(root, ['Account', 'Confirmed days', 'Status'], w.accounts.map(a => { const c = statementCoverage(w, a.id, y + '-01-01', y + '-12-31', derived(w).batchCounts); return [a.name, `${c.coveredDays} / ${c.totalDays}`, c.complete ? 'Confirmed full year' : c.coveredDays ? 'Partial coverage' : 'Not confirmed']; })); const history = el('statement-sources'); table(history, ['File', 'Account', 'Period', 'Records', 'Status'], (w.statements ?? []).slice().reverse().map(b => [b.fileName, account(w, b.accountId).name, b.from ? `${b.from} – ${b.to}` : 'Not declared', `${b.selected} / ${b.rows}`, b.rolledBack ? 'Rolled back' : b.coverageConfirmed ? 'User-confirmed' : 'Needs review'])); const candidates = el('transfer-review'); if (masked) {
     empty(candidates, 'Hidden by privacy mode.');
     empty(el('matched-transfers'), 'Hidden by privacy mode.');
     return;
 } table(candidates, ['From', 'To', 'Amount', 'Dates', 'Review'], transferCandidates(w).map(p => [`${account(w, p.out.accountId).name} · ${p.out.description}`, `${account(w, p.in.accountId).name} · ${p.in.description}`, money(-p.out.deltaMinor, p.out.currency), `${p.out.date} / ${p.in.date}`, p.daysApart ? 'Different posting dates · manual review' : btn('Confirm transfer', async () => { if (confirm('Confirm these are two sides of the same internal transfer? Income and spending totals will change, but account balances stay the same.'))
-        await mutate(x => matchTransfer(x, p.out.id, p.in.id), 'Matched transfer. Both original source rows preserved.'); })])); const matched = el('matched-transfers'); table(matched, ['From', 'To', 'Amount', 'Date', 'Action'], w.entries.filter(e => e.matchedCategory !== undefined && e.deltaMinor < 0).map(e => { const other = w.entries.find(x => x.pairId === e.pairId && x.id !== e.id); return [account(w, e.accountId).name, account(w, other.accountId).name, money(-e.deltaMinor, e.currency), e.date, btn('Unlink', async () => { if (confirm('Restore both original classifications?'))
+        await mutate(x => matchTransfer(x, p.out.id, p.in.id), 'Matched transfer. Both original source rows preserved.'); })])); const matched = el('matched-transfers'); const legs = w.entries.filter(e => e.matchedCategory !== undefined), incoming = new Map(legs.filter(e => e.deltaMinor > 0).map(e => [e.pairId, e])); table(matched, ['From', 'To', 'Amount', 'Date', 'Action'], legs.filter(e => e.deltaMinor < 0).map(e => { const other = incoming.get(e.pairId); return [account(w, e.accountId).name, account(w, other.accountId).name, money(-e.deltaMinor, e.currency), e.date, btn('Unlink', async () => { if (confirm('Restore both original classifications?'))
         await mutate(x => unmatchTransfer(x, e.pairId), 'Transfer match removed.'); })]; })); }
 function renderMigration() { const root = el('migration-preview'); root.replaceChildren(); el('commit-migration').disabled = !migration || !isPristine(w); if (!migration)
     return; const data = migration.data; root.append(make('p', `${data.accountCount} accounts · ${data.entryCount} entries`)); for (const warning of data.warnings)
@@ -247,11 +326,13 @@ async function init() {
     document.documentElement.dataset.theme = localStorage.getItem('ff-v3-theme') ?? 'light';
     el('privacy').addEventListener('click', () => { masked = !masked; if (masked)
         lockCredit(); el('privacy').setAttribute('aria-pressed', String(masked)); el('privacy').textContent = masked ? 'Show amounts' : 'Hide amounts'; render(); });
-    for (const id of ['report-month', 'all-time', 'budget-month', 'filter-account', 'filter-status', 'chart-currency', 'forecast-to'])
+    for (const id of ['report-month', 'all-time', 'budget-month', 'chart-currency', 'forecast-to'])
         el(id).addEventListener('change', render);
-    el('search').addEventListener('input', () => { entryPage = 0; render(); });
+    // Coalesce bursts of keystrokes into one list render per frame.
+    let searchFrame = 0;
+    el('search').addEventListener('input', () => { entryPage = 0; cancelAnimationFrame(searchFrame); searchFrame = requestAnimationFrame(renderEntries); });
     for (const id of ['filter-account', 'filter-status'])
-        el(id).addEventListener('change', () => { entryPage = 0; render(); });
+        el(id).addEventListener('change', () => { entryPage = 0; renderEntries(); });
     bindForm('account-form', async (f, form) => { const kind = value(f, 'kind'), c = value(f, 'currency'); let openingMinor = minor(value(f, 'opening'), c); if (liability(kind))
         openingMinor = -Math.abs(openingMinor); await mutate(x => createAccount(x, { name: value(f, 'name').trim(), kind, currency: c, openingMinor }), 'Account created.'); form.reset(); el('account-editor').open = false; });
     bindForm('entry-form', async (f, form) => { const a = account(w, value(f, 'accountId')), kind = value(f, 'kind'); const lines = value(f, 'splits').trim(); const splits = lines ? lines.split('\n').map(l => { const i = l.lastIndexOf(','); assert(i > 0, 'Use category, amount for each split'); return { category: l.slice(0, i).trim(), amountMinor: minor(l.slice(i + 1), a.currency) }; }) : undefined; await mutate(x => record(x, { accountId: a.id, kind, date: value(f, 'date'), description: value(f, 'description').trim(), amountMinor: minor(value(f, 'amount'), a.currency), category: value(f, 'category').trim(), note: value(f, 'note'), ...(splits ? { splits } : {}) }), 'Transaction saved.'); for (const name of ['description', 'amount', 'splits', 'note']) {
@@ -328,10 +409,9 @@ function navigate(page) { if (page !== 'credit')
     else
         b.removeAttribute('aria-current');
 } for (const p of document.querySelectorAll('.page'))
-    p.hidden = p.id !== page; if (page === 'tax')
-    renderTax(); if (page === 'credit')
-    renderCredit(); if (page === 'opportunities')
-    renderOpportunities(); window.scrollTo(0, 0); }
+    p.hidden = p.id !== page; currentPage = page; for (const s of sections)
+    if (s[0] === page && (page === 'tax' || page === 'credit' || page === 'opportunities'))
+        dirty.add(s); flush(); window.scrollTo(0, 0); }
 function openEditor(id) { const d = el(id); d.open = true; d.querySelector('input,select')?.focus(); }
 const svgNS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs = {}) { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs))
@@ -365,12 +445,13 @@ function cashChart(month) { const root = el('cash-chart'); root.replaceChildren(
     t.textContent = new Date(r.month + '-15T00:00:00Z').toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
     chart.append(t);
 } root.append(chart); }
-function renderPlanning(month) {
-    el('welcome').hidden = !!w.accounts.length;
-    el('demo').disabled = !isPristine(w);
-    cashChart(month);
-    const today = localDay(), due = upcoming(w, shiftDay(today, -30), shiftDay(today, 30));
-    for (const target of ['overview-upcoming', 'recurring-list']) {
+/** Planning views span five pages; each call builds only the blocks of the visible page. */
+function renderPlanning() {
+    const page = currentPage, month = reportMonth(), today = localDay();
+    if (page === 'overview')
+        cashChart(month);
+    const due = page === 'overview' || page === 'recurring' ? upcoming(w, shiftDay(today, -30), shiftDay(today, 30)) : [];
+    for (const target of page === 'overview' ? ['overview-upcoming'] : page === 'recurring' ? ['recurring-list'] : []) {
         const root = el(target);
         root.replaceChildren();
         for (const u of due.slice(0, target === 'overview-upcoming' ? 5 : 100)) {
@@ -385,20 +466,24 @@ function renderPlanning(month) {
             empty(root, 'No unposted activity within 30 days before or after today.');
     }
     const schedules = el('schedule-list');
-    schedules.replaceChildren();
-    for (const s of w.planning?.schedules ?? []) {
+    if (page === 'recurring')
+        schedules.replaceChildren();
+    for (const s of page === 'recurring' ? w.planning?.schedules ?? [] : []) {
         const row = make('div', '', 'item'), d = make('div');
         d.append(make('strong', s.description), make('small', `${s.frequency} · ${s.active ? 'Active' : 'Paused'} · ${money(s.amountMinor, account(w, s.accountId).currency)}`));
         row.append(d, btn(s.active ? 'Pause' : 'Resume', async () => { await mutate(x => { const item = planning(x).schedules.find(i => i.id === s.id); item.active = !item.active; }, 'Schedule updated.'); }));
         schedules.append(row);
     }
-    if (!schedules.children.length)
+    if (page === 'recurring' && !schedules.children.length)
         empty(schedules, 'Create a schedule to track regular income and bills.');
-    const gs = w.planning?.goals ?? [], select = el('goal-select'), selected = select.value;
-    select.replaceChildren(...gs.map(g => new Option(g.name, g.id)));
-    if (gs.some(g => g.id === selected))
-        select.value = selected;
-    for (const target of ['overview-goals', 'goal-list']) {
+    const gs = w.planning?.goals ?? [];
+    if (page === 'goals') {
+        const select = el('goal-select'), selected = select.value;
+        select.replaceChildren(...gs.map(g => new Option(g.name, g.id)));
+        if (gs.some(g => g.id === selected))
+            select.value = selected;
+    }
+    for (const target of page === 'overview' ? ['overview-goals'] : page === 'goals' ? ['goal-list'] : []) {
         const root = el(target);
         root.replaceChildren();
         for (const g of gs.slice(0, target === 'overview-goals' ? 3 : gs.length)) {
@@ -412,19 +497,25 @@ function renderPlanning(month) {
         if (!root.children.length)
             empty(root, 'Create a goal and track your savings allocations.');
     }
-    const recent = el('recent');
-    recent.replaceChildren();
-    for (const e of [...w.entries].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5)) {
-        const row = make('div', '', 'item'), d = make('div');
-        d.append(make('strong', e.description), make('small', `${e.date} · ${account(w, e.accountId).name}`));
-        row.append(d, make('strong', money(e.deltaMinor, e.currency), e.deltaMinor < 0 ? 'negative' : 'positive'));
-        recent.append(row);
+    if (page === 'overview') {
+        const recent = el('recent');
+        recent.replaceChildren();
+        for (const e of derived(w).sorted.slice(0, 5)) {
+            const row = make('div', '', 'item'), d = make('div');
+            d.append(make('strong', e.description), make('small', `${e.date} · ${account(w, e.accountId).name}`));
+            row.append(d, make('strong', money(e.deltaMinor, e.currency), e.deltaMinor < 0 ? 'negative' : 'positive'));
+            recent.append(row);
+        }
+        if (!recent.children.length)
+            empty(recent, 'Your recent transactions will appear here.');
     }
-    if (!recent.children.length)
-        empty(recent, 'Your recent transactions will appear here.');
-    const rec = el('reconcile-history');
-    table(rec, ['Date', 'Account', 'Statement balance'], (w.planning?.reconciliations ?? []).map(r => [r.date, account(w, r.accountId).name, money(r.statementMinor, account(w, r.accountId).currency)]));
-    reconcilePreview();
+    if (page === 'accounts') {
+        const rec = el('reconcile-history');
+        table(rec, ['Date', 'Account', 'Statement balance'], (w.planning?.reconciliations ?? []).map(r => [r.date, account(w, r.accountId).name, money(r.statementMinor, account(w, r.accountId).currency)]));
+        reconcilePreview();
+    }
+    if (page !== 'reports')
+        return;
     const to = el('forecast-to').value || shiftDay(today, 30);
     const ft = el('forecast-totals');
     ft.replaceChildren();
