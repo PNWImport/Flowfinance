@@ -47,6 +47,8 @@ CI (`.github/workflows/ci.yml`) runs lint, format, the V2 suites, worker tests, 
 the V3 browser suites on Chromium, Firefox and WebKit for every pull request and push to `main`.
 Run a suite on another engine locally with `FF_BROWSER=firefox npm run test:v3:browser` (after
 `npx playwright install firefox`).
+Set `FF_EXECUTABLE=/path/to/browser` to launch a browser binary installed outside Playwright's
+cache (for example a system Chromium whose build differs from the pinned Playwright).
 
 ### Releasing V3
 

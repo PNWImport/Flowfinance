@@ -41,8 +41,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (header check, SHA-256 fingerprint, encrypted at rest, byte-identical recovery) and SEC/Treasury
   snapshot import (offering forms only, path traversal in document names refused). 25 browser
   scenarios in total, run on Chromium, Firefox and WebKit.
+- Failure messages now name the URL behind any failed load and any visible form field whose native
+  validation blocked a submit. `FF_EXECUTABLE` launches a browser binary outside Playwright's cache.
 
 ### Fixed (cross-browser)
+
+- V3: the page declares `icon.svg` as its icon, so browsers no longer request a missing
+  `/favicon.ico` (a 404 in the console on first load).
 
 - V3: on Firefox and WebKit a wrong passphrase showed "The operation failed for an operation-specific
   reason". All engines now show the same plain message.
