@@ -18,5 +18,13 @@
     "v3:release": "node scripts/v3-release.mjs",
     "serve": "python3 -m http.server 8767 --bind 127.0.0.1",
     "serve:v3": "python3 -m http.server 8768 --bind 127.0.0.1 --directory v3"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "eslint": "10.1.0",
+    "playwright": "1.63.0",
+    "prettier": "3.8.1"
   }
 }

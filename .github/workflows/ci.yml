@@ -4,16 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
+    name: Lint, unit tests, Chromium
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -22,19 +24,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Install tooling
+      - name: Install
         run: |
-          npm install --no-save --no-package-lock eslint@10 prettier@3 playwright@1.63
+          npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
           pip install beautifulsoup4 html5lib
 
       - name: Lint
-        run: PATH="$PWD/node_modules/.bin:$PATH" npm run lint
+        run: npm run lint
+
+      - name: Format
+        run: npm run fmt:check
 
       - name: V2 tests
         run: npm run test:v2
@@ -42,7 +48,7 @@ jobs:
       - name: V3 release manifests + unit tests
         run: npm run test:v3
 
-      - name: V3 browser tests
+      - name: V3 browser tests (Chromium)
         run: npm run test:v3:browser
         env:
           FF_ARTIFACTS: ${{ runner.temp }}/ff-v3
@@ -51,7 +57,43 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: v3-browser-failures
+          name: v3-browser-failures-chromium
+          path: ${{ runner.temp }}/ff-v3
+          if-no-files-found: ignore
+          retention-days: 7
+
+  browsers:
+    name: V3 browser tests (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps ${{ matrix.browser }}
+
+      - name: V3 browser tests
+        run: npm run test:v3:browser
+        env:
+          FF_BROWSER: ${{ matrix.browser }}
+          FF_ARTIFACTS: ${{ runner.temp }}/ff-v3
+
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v3-browser-failures-${{ matrix.browser }}
           path: ${{ runner.temp }}/ff-v3
           if-no-files-found: ignore
           retention-days: 7
