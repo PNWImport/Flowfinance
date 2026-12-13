@@ -27,6 +27,10 @@ const value = (f, name) => String(f.get(name) ?? '');
 const minor = (raw, code) => strictMinor(typeof raw === 'string' && /^\s*[+-]?\d{1,3}(,\d{3})+(\.\d+)?\s*$/.test(raw) ? raw.replace(/,/g, '') : raw, code);
 /** Display only: group the integer part ("USD 4,215.83"). */
 const grouped = (text) => text.replace(/^(-?)(\d+)/, (_, sign, whole) => sign + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+/** Axis bounds and ticks on round steps (1, 2 or 5 × a power of ten, in minor units), so labels read
+ * "1,000.00 / 2,000.00" rather than "1,053.96 / 2,107.92". Always includes lo and hi. */
+function axis(lo, hi, target) { const raw = Math.max(1, (hi - lo) / target), p = 10 ** Math.floor(Math.log10(raw)), f = raw / p, step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; const top = Math.ceil(hi / step) * step, bottom = Math.floor(lo / step) * step, ticks = []; for (let v = top; v >= bottom - step / 2; v -= step)
+    ticks.push(Math.round(v)); return { hi: top, lo: bottom, span: top - bottom, ticks }; }
 const money = (n, c) => masked ? '••••' : `${c} ${grouped(decimal(n, c))}`;
 const status = (s, error = false) => { el('status').textContent = s; el('status').className = error ? 'error' : ''; };
 /** WebCrypto reports a failed decryption as an OperationError with an empty message; never show a blank error. */
@@ -169,8 +173,7 @@ function renderOverviewTotals() {
             totals.append(card);
         }
     }
-    if (!currencies.size)
-        empty(totals, 'Create an account or load the sample workspace to get started.');
+    totals.hidden = !currencies.size; // the welcome panel is the prompt for an empty workspace
     const cats = el('categories');
     cats.replaceChildren();
     for (const [c, v] of r) {
@@ -438,11 +441,11 @@ function cashChart(month) { const root = el('cash-chart'); root.replaceChildren(
 } const c = el('chart-currency').value; const rows = monthlyHistory(w, month); const vals = rows.flatMap(r => [r.totals.get(c)?.income ?? 0, r.totals.get(c)?.expense ?? 0]); if (!vals.some(Boolean)) {
     empty(root, 'No cash flow for this currency in the last six months.');
     return;
-} const hi = Math.max(1, ...vals), lo = Math.min(0, ...vals), span = hi - lo, base = 18 + 170 * hi / span; const chart = svg('svg', { viewBox: '0 0 540 224', role: 'img', 'aria-label': 'Six month income and net spending chart' }); for (let i = 0; i <= 3; i++) {
-    const y = 18 + 170 * i / 3;
+} const { hi, span, ticks } = axis(Math.min(0, ...vals), Math.max(1, ...vals), 3), base = 18 + 170 * hi / span; const chart = svg('svg', { viewBox: '0 0 540 224', role: 'img', 'aria-label': 'Six month income and net spending chart' }); for (const v of ticks) {
+    const y = 18 + 170 * (hi - v) / span;
     chart.append(svg('line', { x1: 76, x2: 530, y1: y, y2: y, class: 'chart-grid' }));
     const t = svg('text', { x: 70, y: y + 4, 'text-anchor': 'end', class: 'chart-text' });
-    t.textContent = decimal(Math.round(hi - span * i / 3), c);
+    t.textContent = grouped(decimal(v, c));
     chart.append(t);
 } for (const [i, r] of rows.entries()) {
     const x = 82 + i * 74;
@@ -595,9 +598,9 @@ function renderScenario() { const c = el('future-currency').value; const sel = e
 catch (e) {
     el('future-error').textContent = e instanceof Error ? e.message : String(e);
 } }
-function futureChart(points, c) { const hi = Math.max(1, ...points.flatMap(p => [p.baseline, p.stress])), lo = Math.min(0, ...points.flatMap(p => [p.baseline, p.stress])), span = hi - lo; const chart = svg('svg', { viewBox: '0 0 640 260', role: 'img', 'aria-label': 'Scheduled baseline and stress scenario cash projection' }); const x = (i) => 100 + i * 525 / (points.length - 1), y = (n) => 20 + (hi - n) * 200 / span; for (let i = 0; i <= 4; i++) {
-    const v = hi - span * i / 4, yy = y(v), t = svg('text', { x: 94, y: yy + 4, 'text-anchor': 'end', class: 'chart-text' });
-    t.textContent = decimal(Math.round(v), c);
+function futureChart(points, c) { const { hi, span, ticks } = axis(Math.min(0, ...points.flatMap(p => [p.baseline, p.stress])), Math.max(1, ...points.flatMap(p => [p.baseline, p.stress])), 4); const chart = svg('svg', { viewBox: '0 0 640 260', role: 'img', 'aria-label': 'Scheduled baseline and stress scenario cash projection' }); const x = (i) => 100 + i * 525 / (points.length - 1), y = (n) => 20 + (hi - n) * 200 / span; for (const v of ticks) {
+    const yy = y(v), t = svg('text', { x: 94, y: yy + 4, 'text-anchor': 'end', class: 'chart-text' });
+    t.textContent = grouped(decimal(v, c));
     chart.append(svg('line', { x1: 100, x2: 625, y1: yy, y2: yy, class: 'chart-grid' }), t);
 } chart.append(svg('line', { x1: 100, x2: 625, y1: y(0), y2: y(0), class: 'zero-line' })); for (const key of ['baseline', 'stress']) {
     chart.append(svg('polyline', { points: points.map((p, i) => `${x(i)},${y(p[key])}`).join(' '), fill: 'none', class: 'future-' + key, 'stroke-width': 2.5, 'stroke-linejoin': 'round' }));
