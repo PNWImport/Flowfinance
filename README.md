@@ -65,7 +65,7 @@ install the new release:
 ```bash
 npm run v3:release        # rewrites v3/sw.js digests + cache name and v3/SHA256SUMS
 npm run test:v3           # manifest check + Node unit tests (test/v3/*.test.mjs)
-npm run test:v3:browser   # Chromium end-to-end tests (27 scenarios in test/v3/browser*.mjs)
+npm run test:v3:browser   # end-to-end tests, Chromium by default (27 scenarios in test/v3/browser*.mjs)
 npm run bench:v3 -- 50000 4   # interaction benchmark: 50k entries, 4x CPU slowdown
 ```
 
@@ -263,7 +263,7 @@ Upload `flowfinance-beast.html` to any static hosting:
 
 ```
 Flowfinance/
-├── flowfinance-beast.html   # Complete application (~135KB)
+├── flowfinance-beast.html   # Complete V2 application (single file, ~360KB)
 ├── README.md                # This file
 ├── CHANGELOG.md             # Version history
 ├── LICENSE                  # MIT License

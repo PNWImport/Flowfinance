@@ -911,6 +911,14 @@ await scenario('accessibility: names, landmarks, keyboard reachability', async (
 await scenario(
   'first run: grouped amounts, fresh category, messages clear, no-match text, stable layout',
   async (page) => {
+    assert(
+      await page.locator('#welcome').isVisible(),
+      'welcome panel missing on an empty workspace'
+    );
+    assert(
+      await page.locator('#totals').isHidden(),
+      'empty workspace shows a second get-started prompt'
+    );
     await go(page, 'accounts');
     await open(page, 'account-editor');
     await page.fill('#account-form [name=name]', 'Walkthrough checking');
@@ -954,6 +962,24 @@ await scenario(
     assert(
       /USD 4,215\.83/.test(totals) && /USD 1,800\.00/.test(totals),
       `amounts not grouped: ${totals}`
+    );
+
+    // Chart axes step by 1, 2 or 5 times a power of ten.
+    const ticks = await page.locator('#cash-chart .chart-text').evaluateAll((ts) =>
+      ts
+        .map((t) => t.textContent)
+        .filter((t) => /^-?[\d,]+\.\d\d$/.test(t))
+        .map((t) => Number(t.replaceAll(',', '')))
+    );
+    const step = ticks[0] - ticks[1];
+    assert(
+      ticks.length >= 3 && ticks.at(-1) === 0 && ticks[0] >= 1800,
+      `unexpected axis: ${ticks}`
+    );
+    const even = ticks.every((t, i) => i === 0 || Math.abs(ticks[i - 1] - t - step) < 1e-6);
+    assert(
+      even && /^[125]0*$/.test(String(Math.round(step * 100))),
+      `axis steps are not round: ${ticks}`
     );
 
     await go(page, 'transactions');

@@ -56,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (exact pins, lockfile committed, `npm audit` clean). GitHub Actions bumped to current majors.
 - V2: lint is now warning-free. Removed the unused `ZeroBasedBudget` class, an unused `CryptoEngine`
   instance and nine dead locals/parameters; no behaviour change.
+- The formatter and `fmt:check` now cover `test/` and `eslint.config.mjs`; the test files were
+  reformatted once to match (no logic changes).
 - `npm run test:browser` runs every browser suite (V2 and V3); it previously pointed at a script
   that was never committed.
 
@@ -73,6 +75,10 @@ Found by going through V3 as a brand-new user:
   shorter than the window.
 - Phones: table rows stack into labelled cards, so the amount column is visible without sideways
   scrolling.
+- The empty overview shows one "get started" prompt instead of two.
+- Chart axes use round steps ("1,000.00 / 2,000.00") instead of arbitrary fractions of the maximum.
+- Desktop sidebar: the menu fades at its bottom edge when more items are below, and the last item is
+  never left faded once scrolled into view.
 - Two regression scenarios cover all of the above (27 browser scenarios in total).
 
 ### Fixed (cross-browser)

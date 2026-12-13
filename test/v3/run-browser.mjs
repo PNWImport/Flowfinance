@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 let failed = 0;
 for (const suite of ['browser.mjs', 'browser-features.mjs']) {
-  const r = spawnSync(process.execPath, [join(here, suite), ...process.argv.slice(2)], { stdio: 'inherit' });
+  const r = spawnSync(process.execPath, [join(here, suite), ...process.argv.slice(2)], {
+    stdio: 'inherit',
+  });
   if (r.status !== 0) failed++;
 }
 process.exit(failed ? 1 : 0);
