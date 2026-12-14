@@ -51,8 +51,9 @@ async function shot(page, name) {
 }
 
 // ── V3: the built-in synthetic sample workspace ──
-async function v3Page(opts) {
-  const ctx = await context(opts);
+// V3 follows the system theme; the main set is shown light, plus one dark overview.
+async function v3Page(opts, colorScheme = 'light') {
+  const ctx = await context({ ...opts, colorScheme });
   const page = await ctx.newPage();
   await page.goto(base + 'v3/index.html');
   await page.waitForSelector('nav button[data-page] svg');
@@ -91,6 +92,11 @@ async function v3Page(opts) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await shot(page, `v3-${p}`);
   }
+  await ctx.close();
+}
+{
+  const { ctx, page } = await v3Page(desktop, 'dark');
+  await shot(page, 'v3-overview-dark');
   await ctx.close();
 }
 {

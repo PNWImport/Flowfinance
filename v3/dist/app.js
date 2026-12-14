@@ -395,7 +395,6 @@ async function init() {
     bindCreditArchive();
     bindOpportunities();
     el('theme').addEventListener('click', () => { const root = document.documentElement; root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('ff-v3-theme', root.dataset.theme); });
-    document.documentElement.dataset.theme = localStorage.getItem('ff-v3-theme') ?? 'light';
     el('privacy').addEventListener('click', () => { masked = !masked; if (masked)
         lockCredit(); el('privacy').setAttribute('aria-pressed', String(masked)); el('privacy').textContent = masked ? 'Show amounts' : 'Hide amounts'; render(); });
     for (const id of ['report-month', 'all-time', 'budget-month', 'chart-currency', 'forecast-to'])

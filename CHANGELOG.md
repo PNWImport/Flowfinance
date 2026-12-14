@@ -100,6 +100,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `npm run test:browser` runs every browser suite (V2 and V3); it previously pointed at a script
   that was never committed.
 
+### Fixed (dark mode)
+
+- V3 now follows the system light/dark setting until you pick one with Toggle theme, and the theme is
+  applied before first paint, so dark mode no longer flashes white on load.
+- Dark mode uses neutral charcoal surfaces instead of green-tinted ones; green stays as the accent.
+- Sliders in Flow Intelligence no longer draw a bright white track in dark mode, and the slider
+  percentages, baseline line and progress signals use the theme accent (the fixed green failed
+  contrast on dark panels).
+
 ### Fixed (first-run walkthrough)
 
 Found by going through V3 as a brand-new user:

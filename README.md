@@ -34,6 +34,10 @@ npm run serve:v3          # then open http://127.0.0.1:8768/
 
 All screenshots use the built-in synthetic sample workspace; no real financial data.
 
+V3 follows your system's light or dark setting (Toggle theme overrides it and is remembered):
+
+![FlowFinance V3 overview in dark mode](docs/screenshots/v3-overview-dark.png)
+
 | Transactions                                                 | Budget                                                |
 | ------------------------------------------------------------ | ----------------------------------------------------- |
 | ![Transactions](docs/screenshots/v3-transactions.png)        | ![Budget](docs/screenshots/v3-budget.png)             |
@@ -73,7 +77,7 @@ install the new release:
 ```bash
 npm run v3:release        # rewrites v3/sw.js digests + cache name and v3/SHA256SUMS
 npm run test:v3           # manifest check + Node unit tests (test/v3/*.test.mjs)
-npm run test:v3:browser   # end-to-end tests, Chromium by default (29 scenarios in test/v3/browser*.mjs)
+npm run test:v3:browser   # end-to-end tests, Chromium by default (30 scenarios in test/v3/browser*.mjs)
 npm run bench:v3 -- 50000 4   # interaction benchmark: 50k entries, 4x CPU slowdown
 ```
 
