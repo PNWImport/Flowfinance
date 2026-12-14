@@ -40,6 +40,7 @@ import {
   markCleared,
 } from '../../v3/dist/planning.js';
 import { reviewTax, latestReviews, taxBasis } from '../../v3/dist/tax.js';
+import { parseOFX, isOFX, decodeOFX } from '../../v3/dist/ofx.js';
 import {
   recurringCandidates,
   learnedCategories,
@@ -805,5 +806,124 @@ describe('scale', () => {
     timed(1500, 'recurringCandidates', () => recurringCandidates(w, '2026-12-12'));
     timed(500, 'monthlyHistory x36', () => monthlyHistory(w, '2026-12', 36));
     timed(500, 'forecast', () => forecast(w, '2026-12-12', '2027-12-12'));
+  });
+});
+
+const OFX1 = [
+  'OFXHEADER:100',
+  'DATA:OFXSGML',
+  'VERSION:102',
+  'ENCODING:USASCII',
+  'CHARSET:1252',
+  '',
+  '<OFX>',
+  '<SIGNONMSGSRSV1><SONRS><STATUS><CODE>0<SEVERITY>INFO</STATUS><DTSERVER>20240402120000</SONRS></SIGNONMSGSRSV1>',
+  '<BANKMSGSRSV1><STMTTRNRS><TRNUID>1<STMTRS><CURDEF>USD',
+  '<BANKACCTFROM><BANKID>123<ACCTID>000111222333<ACCTTYPE>CHECKING</BANKACCTFROM>',
+  '<BANKTRANLIST><DTSTART>20240301<DTEND>20240331235959.000[-5:EST]',
+  '<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20240305120000.000[-5:EST]<TRNAMT>-42.50<FITID>A1<NAME>CORNER CAFE &amp; BAKERY<MEMO>POS 1234</STMTTRN>',
+  '<STMTTRN><TRNTYPE>CREDIT<DTPOSTED>20240315<TRNAMT>+1,500.00<FITID>A2<NAME>PAYROLL</STMTTRN>',
+  '<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20240331<TRNAMT>-12,34<FITID>A3<NAME>EURO STYLE</STMTTRN>',
+  '<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20240230<TRNAMT>-1.00<FITID>A4<NAME>BAD DATE</STMTTRN>',
+  '</BANKTRANLIST><LEDGERBAL><BALAMT>100.00<DTASOF>20240331</LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1>',
+  '</OFX>',
+].join('\r\n');
+const OFX2 = `<?xml version="1.0" encoding="UTF-8"?>
+<?OFX OFXHEADER="200" VERSION="220" SECURITY="NONE" OLDFILEUID="NONE" NEWFILEUID="NONE"?>
+<OFX><CREDITCARDMSGSRSV1><CCSTMTTRNRS><TRNUID>1</TRNUID><CCSTMTRS><CURDEF>USD</CURDEF>
+<CCACCTFROM><ACCTID>4111222233334444</ACCTID></CCACCTFROM>
+<BANKTRANLIST><DTSTART>20240401</DTSTART><DTEND>20240430</DTEND>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20240402</DTPOSTED><TRNAMT>-9.99</TRNAMT><FITID>C1</FITID><PAYEE><NAME>Stream Co</NAME></PAYEE></STMTTRN>
+<STMTTRN><TRNTYPE>CREDIT</TRNTYPE><DTPOSTED>20240410</DTPOSTED><TRNAMT>25.00</TRNAMT><FITID>C2</FITID><NAME>Café refund</NAME></STMTTRN>
+</BANKTRANLIST></CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>`;
+
+describe('OFX / QFX intake', () => {
+  test('parses OFX 1.x SGML: entities, signs, decimal comma, bad dates', () => {
+    assert.ok(isOFX(OFX1));
+    const o = parseOFX(OFX1);
+    assert.equal(o.kind, 'bank');
+    assert.equal(o.currency, 'USD');
+    assert.equal(o.account, '2333', 'only the last 4 digits are kept');
+    assert.deepEqual(o.period, { from: '2024-03-01', to: '2024-03-31' });
+    const [a, b, c, d] = o.transactions;
+    assert.deepEqual(
+      [a.date, a.amount, a.description, a.fitid, a.memo],
+      ['2024-03-05', '-42.50', 'CORNER CAFE & BAKERY', 'A1', 'POS 1234']
+    );
+    assert.equal(
+      b.error,
+      'Invalid amount: +1,500.00',
+      'ambiguous thousands separators are refused'
+    );
+    assert.equal(c.amount, '-12.34');
+    assert.match(d.error, /Invalid posting date/);
+  });
+  test('parses OFX 2.x XML credit-card statements with PAYEE and UTF-8', () => {
+    const o = parseOFX(decodeOFX(new TextEncoder().encode(OFX2)));
+    assert.equal(o.kind, 'credit-card');
+    assert.equal(o.account, '4444');
+    assert.deepEqual(
+      o.transactions.map((t) => [t.description, t.amount]),
+      [
+        ['Stream Co', '-9.99'],
+        ['Café refund', '25.00'],
+      ]
+    );
+  });
+  test('decodes Windows-1252 OFX 1.x files', () => {
+    const bytes = new TextEncoder().encode(OFX1.replace('EURO STYLE', 'CAF_'));
+    bytes[bytes.indexOf(0x5f)] = 0xe9; // é in Windows-1252, invalid as UTF-8
+    assert.ok(parseOFX(decodeOFX(bytes)).transactions.some((t) => t.description === 'CAFé'));
+  });
+  test('refuses investment, multi-account and non-OFX files', () => {
+    assert.throws(() => parseOFX('Date,Amount\n'), /Not an OFX/);
+    assert.throws(
+      () => parseOFX(OFX1.replace('<STMTRS>', '<INVSTMTRS><STMTRS>')),
+      /Investment statements/
+    );
+    const two = OFX2.replace(
+      '</CCSTMTTRNRS>',
+      '</CCSTMTTRNRS><CCSTMTTRNRS><CCSTMTRS><CURDEF>USD</CURDEF><BANKTRANLIST></BANKTRANLIST></CCSTMTRS></CCSTMTTRNRS>'
+    );
+    assert.throws(() => parseOFX(two), /2 account statements/);
+  });
+  test('prepareStatement imports OFX with FITID dedupe and currency check', async () => {
+    const { w } = ws();
+    const bytes = new TextEncoder().encode(OFX1);
+    const p = await prepareStatement(w, bytes, 'march.qfx', 'generic', 'chk', {}, undefined);
+    assert.equal(p.meta.profile, 'ofx');
+    assert.deepEqual(p.ofx.period, { from: '2024-03-01', to: '2024-03-31' });
+    const rows = p.preview.rows;
+    assert.deepEqual(
+      rows.map((r) => r.line),
+      [1, 2, 3, 4]
+    );
+    assert.equal(rows[0].entry.deltaMinor, -4250);
+    assert.equal(rows[0].entry.kind, 'expense');
+    assert.equal(rows[0].entry.sourceId, 'A1');
+    assert.ok(rows[1].error && rows[3].error);
+    const good = rows.filter((r) => r.entry).map((r) => r.line);
+    commitStatement(w, p, good);
+    validate(w);
+    assert.equal(w.statements.at(-1).profile, 'ofx');
+    w.revision++;
+    const again = await prepareStatement(w, bytes, 'march.qfx', 'generic', 'chk', {}, undefined);
+    assert.ok(
+      again.preview.rows.filter((r) => r.entry).every((r) => r.duplicateReason === 'source-match'),
+      'FITIDs already imported are flagged'
+    );
+    assert.equal(again.priorFiles.length, 1);
+    const eur = createAccount(
+      w,
+      { name: 'Euro', kind: 'checking', currency: 'EUR', openingMinor: 0 },
+      'eur'
+    );
+    await assert.rejects(
+      prepareStatement(w, bytes, 'march.ofx', 'generic', eur.id, {}, undefined),
+      /in USD but Euro uses EUR/
+    );
+    // A file without an extension is still recognized by its header.
+    const sniffed = await prepareStatement(w, bytes, 'download', 'generic', 'chk', {}, undefined);
+    assert.equal(sniffed.meta.profile, 'ofx');
   });
 });

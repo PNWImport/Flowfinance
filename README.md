@@ -19,7 +19,7 @@ IndexedDB database, so it never touches V2 data. It is a **development preview**
 until release validation is complete.
 
 **What's new in V3:** exact integer money in minor units across 26 currencies, double-entry transfers,
-split transactions and refunds, in-place editing with category suggestions, budget alerts, bank-preset CSV intake that learns categories from your history, duplicate detection and per-batch rollback,
+split transactions and refunds, in-place editing with category suggestions, budget alerts, bank-preset CSV and OFX/QFX intake that learns categories from your history, a statement inbox folder, duplicate detection and per-batch rollback,
 statement coverage tracking, encrypted AES-256-GCM backups, a core-only V2 → V3 migration, recurring
 schedules and goals, cash-flow forecasting and what-if stress tests, Year in Review, FlowTax review,
 a locally encrypted credit-report vault, and savings/CD offer comparison. It has a strict
@@ -77,7 +77,7 @@ install the new release:
 ```bash
 npm run v3:release        # rewrites v3/sw.js digests + cache name and v3/SHA256SUMS
 npm run test:v3           # manifest check + Node unit tests (test/v3/*.test.mjs)
-npm run test:v3:browser   # end-to-end tests, Chromium by default (30 scenarios in test/v3/browser*.mjs)
+npm run test:v3:browser   # end-to-end tests, Chromium by default (31 scenarios in test/v3/browser*.mjs)
 npm run bench:v3 -- 50000 4   # interaction benchmark: 50k entries, 4x CPU slowdown
 ```
 
