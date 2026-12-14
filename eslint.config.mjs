@@ -175,7 +175,7 @@ export default [
     rules: sharedRules,
   },
   {
-    files: ['scripts/**/*.mjs', 'test/**/*.mjs'],
+    files: ['scripts/**/*.mjs', 'test/**/*.mjs', 'mcp/**/*.mjs'],
     languageOptions: { ecmaVersion: 2024, sourceType: 'module', globals: nodeGlobals },
     rules: sharedRules,
   },

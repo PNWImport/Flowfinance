@@ -41,6 +41,10 @@ bearer token, distributed rate limiting via Cloudflare's rate-limit binding, str
 size caps, user text passed to the model as quoted data, markup stripped from model output, no
 internal error details in responses.
 
+**MCP server properties (enforced by `test/mcp/`):** read-only unless started with `--allow-writes`;
+passphrase only from the environment; writes validated by the V3 domain and saved atomically to a new
+file, never over the input backup or an existing file; no network access or listening ports (stdio only).
+
 ## Known limitations
 
 - **The live V3 ledger in IndexedDB is not encrypted.** Anyone with access to the browser profile can
@@ -51,4 +55,8 @@ internal error details in responses.
 - **V2 has a weaker CSP** (`'unsafe-inline'`, a CDN for spreadsheet import). V3 does not.
 - **The AI worker's fallback rate limiter is per isolate.** Bind `RATE_LIMITER` in production; see
   `worker/README.md`.
+- **MCP tool results go to whatever model is connected.** With a cloud model, that includes your
+  transactions. The setup guide recommends local models. Record text can contain prompt-injection
+  attempts from bank statements; the model is told to treat it as data, but review agent changes before
+  restoring them.
 - **Browser extensions** with page access can read anything the app displays.

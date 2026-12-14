@@ -7,9 +7,9 @@
   "scripts": {
     "lint": "node scripts/lint-html.mjs && eslint 'worker/src/**/*.js' 'v3/dist/**/*.js' v3/sw.js 'scripts/**/*.mjs' 'test/**/*.mjs'",
     "lint:fix": "node scripts/lint-html.mjs --fix && eslint --fix 'worker/src/**/*.js' 'scripts/**/*.mjs' 'test/**/*.mjs'",
-    "fmt": "prettier --write worker/src/**/*.js scripts/*.mjs 'test/**/*.mjs' eslint.config.mjs *.json *.md",
-    "fmt:check": "prettier --check worker/src/**/*.js scripts/*.mjs 'test/**/*.mjs' eslint.config.mjs *.json *.md",
-    "test": "npm run test:v2 && npm run test:v3 && npm run test:worker",
+    "fmt": "prettier --write worker/src/**/*.js scripts/*.mjs 'test/**/*.mjs' 'mcp/**/*.mjs' eslint.config.mjs *.json *.md",
+    "fmt:check": "prettier --check worker/src/**/*.js scripts/*.mjs 'test/**/*.mjs' 'mcp/**/*.mjs' eslint.config.mjs *.json *.md",
+    "test": "npm run test:v2 && npm run test:v3 && npm run test:worker && npm run test:mcp",
     "test:v2": "python3 test_suite.py flowfinance-beast.html && python3 stress_test.py && python3 redteam_test.py",
     "test:v2:browser": "node test/v2/ai-insights.mjs",
     "test:v3": "node scripts/v3-release.mjs --check && node --test 'test/v3/*.test.mjs'",
@@ -22,7 +22,9 @@
     "v3:package": "node scripts/v3-package.mjs",
     "serve": "python3 -m http.server 8767 --bind 127.0.0.1",
     "serve:v3": "python3 -m http.server 8768 --bind 127.0.0.1 --directory v3",
-    "docs:screenshots": "node scripts/screenshots.mjs"
+    "docs:screenshots": "node scripts/screenshots.mjs",
+    "test:mcp": "node --test 'test/mcp/*.test.mjs'",
+    "mcp": "node mcp/flowfinance-mcp.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -31,5 +33,9 @@
     "eslint": "10.17.0",
     "playwright": "1.66.0",
     "prettier": "3.10.2"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
   }
 }
