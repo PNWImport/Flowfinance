@@ -1,6 +1,7 @@
 import { account, assert, dateISO, add, uid, validate } from './domain.js';
-import { parseCSV, previewCSV, commitPreview, rollbackImport } from './import.js';
-const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint'];
+import { parseCSV, previewCSV, previewTable, commitPreview, rollbackImport } from './import.js';
+import { isOFX, decodeOFX, parseOFX } from './ofx.js';
+const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint', 'ofx'];
 const normalized = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 export function validateStatements(w) { if (w.statements === undefined)
     return; assert(Array.isArray(w.statements) && w.statements.length <= 10000, 'Invalid statement registry'); const ids = new Set(); for (const b of w.statements) {
@@ -25,6 +26,12 @@ export function detectMapping(headers, profile) { assert(profiles.includes(profi
     if (x !== undefined)
         return x;
 } assert(!required, 'No matching column: ' + names.join(' / ')); return ''; }; const date = pick(profile === 'chase-checking' ? ['posting date'] : profile === 'chase-card' ? ['transaction date'] : ['date', 'transaction date', 'posting date', 'posted date']); const description = pick(['description', 'merchant', 'payee', 'name', 'original description']); const amount = pick(['amount', 'transaction amount', 'value'], false); const debit = pick(['debit', 'withdrawal', 'withdrawals', 'money out'], false), credit = pick(['credit', 'deposit', 'deposits', 'money in'], false); assert(amount || debit || credit, 'No matching amount or debit/credit column'); const direction = profile === 'mint' ? pick(['transaction type', 'type']) : ''; return { date, description, amount, ...(!amount ? { debit: debit || undefined, credit: credit || undefined } : {}), direction: direction || undefined, category: pick(['category'], false) || undefined, sourceId: pick(['transaction id', 'reference number', 'fitid'], false) || undefined, dateFormat: profile === 'generic' ? 'iso' : 'mdy', positive: 'income' }; }
+/** OFX/QFX by extension, or by content for files saved without one. */
+export function isOFXFile(fileName, bytes) {
+    if (/\.(ofx|qfx)$/i.test(fileName))
+        return true;
+    return isOFX(new TextDecoder('latin1').decode(bytes.slice(0, 4096)));
+}
 /** Bank presets are suggestions, never a silent sign or date inference. Chase and BofA card fixtures use negative purchases. */
 export function readStatement(text, delimiter = ',') { return parseCSV(text, delimiter); }
 export async function prepareStatement(w, bytes, fileName, profile, accountId, mapping, period, confirmed = false, delimiter = ',') {
@@ -37,8 +44,20 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
     }
     assert(!confirmed || period, 'Choose a statement period before confirming coverage');
     const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))), x => x.toString(16).padStart(2, '0')).join('');
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    const preview = previewCSV(w, text, accountId, mapping, delimiter);
+    const ofx = isOFXFile(fileName, bytes) ? parseOFX(decodeOFX(bytes)) : undefined;
+    let preview;
+    if (ofx) {
+        const a = account(w, accountId);
+        assert(!ofx.currency || ofx.currency === a.currency, `This file is in ${ofx.currency} but ${a.name} uses ${a.currency}`);
+        // OFX amounts are signed from the account holder's view (negative = money out) and FITID is the bank's stable transaction ID.
+        preview = previewTable(w, ['Date', 'Description', 'Amount', 'FITID'], ofx.transactions.map(t => t.error ? { error: t.error } : [t.date, t.description, t.amount, t.fitid ?? '']), accountId, { date: 'Date', description: 'Description', amount: 'Amount', sourceId: 'FITID', dateFormat: 'iso', positive: 'income' }, 1);
+        profile = 'ofx';
+    }
+    else {
+        assert(profile !== 'ofx', 'Not an OFX/QFX file');
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        preview = previewCSV(w, text, accountId, mapping, delimiter);
+    }
     if (period)
         for (const row of preview.rows) {
             if (row.entry && (row.entry.date < period.from || row.entry.date > period.to)) {
@@ -47,7 +66,7 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
             }
         }
     const prior = (w.statements ?? []).filter(b => b.accountId === accountId && !b.rolledBack);
-    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...period }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
+    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...period }, ofx: ofx && { kind: ofx.kind, account: ofx.account, period: ofx.period, currency: ofx.currency }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
 }
 export function commitStatement(w, p, selected, batchId = uid()) { assert(!(w.statements ?? []).some(b => b.id === batchId), 'Statement batch already exists'); const clone = structuredClone(w); commitPreview(clone, p.preview, selected, batchId); const selectedSet = new Set(selected); const complete = p.preview.rows.every(r => selectedSet.has(r.line)); const batch = { ...p.meta, id: batchId, selected: selected.length, coverageConfirmed: p.meta.coverageConfirmed && complete }; clone.statements = [...(clone.statements ?? []), batch]; validate(clone); w.entries = clone.entries; w.statements = clone.statements; return batch; }
 export function undoStatement(w, id) { const clone = structuredClone(w); const removed = rollbackImport(clone, id); const batch = clone.statements?.find(b => b.id === id); if (batch) {

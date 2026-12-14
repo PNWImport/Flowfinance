@@ -2,10 +2,11 @@ import { isPristine } from './lifecycle.js';
 import { emptyOpportunities, compareOffer, saveOffer, removeOffer, toggleSaved, loadSampleOffers, readSEC, readTreasury } from './opportunities.js';
 import { emptyCredit, newCreditSession, sealCredit, openCredit, archivePDF, recoverPDF, addReport, addObservation, addInquiry, removeReport, removeObservation, removeInquiry, utilization, compareReports, refreshStatus, addCase, updateCase, disputeDraft } from './credit.js';
 import { taxReport, taxBasis, reviewTax, taxCSV, taxSummaryCSV, taxCoverageCSV, acceptTaxSuggestions } from './tax.js';
-import { detectMapping, readStatement, prepareStatement, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
+import { detectMapping, readStatement, isOFXFile, prepareStatement, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
 import { annualComparison, annualCSV, annualTimeline, suggestCategory, addAnnualSample } from './annual.js';
 import { EvidenceIndex } from './evidence.js';
 import { propose, prepareApproval, verifyReceipts, dueCandidates, decisionsAsOf } from './decisions.js';
+import { folderSupported, saveFolder, loadFolder, forgetFolder, folderPermission, listFolder, pickFiles, inboxStatus } from './inbox.js';
 import { simulate, insights, recurringCandidates, suggestCategories, budgetAlerts } from './intelligence.js';
 import { loadDemo } from './demo.js';
 import { addSchedule, upcoming, addGoal, contribute, goalProgress, balanceAt, markCleared, reconcile, forecast, monthlyHistory, planning } from './planning.js';
@@ -144,7 +145,7 @@ const sections = [
     ['decisions', renderDecisions], ['decisions', renderEvidence],
     ['annual', renderAnnual],
     ['tax', renderTax], ['credit', renderCredit], ['opportunities', renderOpportunities],
-    ['imports', renderImports]
+    ['imports', renderImports], ['imports', renderInbox]
 ];
 const dirty = new Set(sections);
 function flush() {
@@ -277,6 +278,66 @@ function endEdit() { editing = undefined; const form = el('entry-form'), field =
 function renderBudget() {
     table(el('budget-list'), ['Category', 'Currency', 'Planned', 'Actual', 'Remaining'], budgetRows(w, el('budget-month').value || localDay().slice(0, 7)).map(b => [b.category, b.currency, money(b.limitMinor, b.currency), money(b.spentMinor, b.currency), money(b.remainingMinor, b.currency)]));
 }
+let inbox = { folder: undefined, files: [], source: undefined, scanning: false };
+const kb = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+async function scanInbox(files, source) {
+    inbox.scanning = true;
+    renderInbox();
+    try {
+        inbox.files = await inboxStatus(pickFiles(files), w.statements);
+        inbox.source = source;
+    }
+    finally {
+        inbox.scanning = false;
+        renderInbox();
+    }
+    return inbox.files.filter(x => x.status === 'new').length;
+}
+async function scanFolder(request) {
+    if (!inbox.folder)
+        return undefined;
+    const state = await folderPermission(inbox.folder, request);
+    if (state !== 'granted') {
+        renderInbox(state);
+        return undefined;
+    }
+    return scanInbox(await listFolder(inbox.folder), inbox.folder.name);
+}
+function renderInbox(permission) {
+    const live = new Set((w.statements ?? []).filter(b => !b.rolledBack).map(b => b.sha256));
+    el('inbox-choose').hidden = !folderSupported();
+    el('inbox-choose').textContent = inbox.folder ? 'Change folder' : 'Choose folder';
+    el('inbox-scan').hidden = !inbox.folder;
+    el('inbox-forget').hidden = !inbox.folder;
+    el('inbox-unsupported').hidden = folderSupported();
+    const where = el('inbox-where');
+    where.textContent = inbox.scanning ? 'Checking files…' : inbox.folder ? `Watching folder “${inbox.folder.name}”.${permission === 'prompt' ? ' Select Check for new files to allow reading it again.' : permission === 'denied' ? ' Reading was not allowed; choose the folder again.' : ''}` : inbox.source ? `Files you picked: ${inbox.files.length}.` : 'No folder chosen yet.';
+    const root = el('inbox-list');
+    if (!inbox.files.length) {
+        empty(root, inbox.folder || inbox.source ? 'No CSV, TSV, OFX or QFX files found.' : 'New statements will be listed here.');
+        return;
+    }
+    const fresh = inbox.files.filter(x => x.status === 'new' && !live.has(x.hash)).length;
+    table(root, ['File', 'Modified', 'Size', 'Status', 'Action'], inbox.files.map(x => {
+        const imported = x.hash && live.has(x.hash);
+        const label = x.status === 'too-large' ? 'Over 5 MB' : x.status === 'empty' ? 'Empty file' : imported ? 'Imported' : 'New';
+        const action = x.status === 'too-large' || x.status === 'empty' ? '' : btn(imported ? 'Review again' : 'Review', () => loadIntoImport(x.file));
+        if (action)
+            action.setAttribute('aria-label', `${imported ? 'Review again' : 'Review'} ${x.file.name}`);
+        return [x.file.name, new Date(x.file.lastModified).toISOString().slice(0, 10), kb(x.file.size), label, action];
+    }));
+    root.prepend(make('p', fresh ? `${fresh} new ${fresh === 1 ? 'statement' : 'statements'} to review.` : 'Everything here has been imported.'));
+}
+function loadIntoImport(file) {
+    const input = document.querySelector('#import-form [name=file]');
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    el('import-form').scrollIntoView({ block: 'start' });
+    document.querySelector('#import-form [name=accountId]').focus();
+    status(`${file.name} is ready in the import form. Check the destination account, then select Preview import.`);
+}
 function renderImports() {
     const batches = el('batches');
     batches.replaceChildren();
@@ -326,6 +387,8 @@ function renderPreview() { const root = el('preview'); const summary = el('impor
         summary.append(make('p', 'This exact file was imported before for this account. Review carefully.', 'negative'));
     if (intake.overlaps.length)
         summary.append(make('p', `${intake.overlaps.length} previous statement period(s) overlap. Review duplicate candidates.`));
+    if (intake.ofx)
+        summary.append(make('p', `OFX ${intake.ofx.kind === 'credit-card' ? 'credit-card' : 'bank'} statement${intake.ofx.account ? ` for the account ending ${intake.ofx.account}` : ''}${intake.ofx.period ? `, covering ${intake.ofx.period.from} to ${intake.ofx.period.to}` : ''}. Transactions already imported are recognised by the bank's transaction ID.`));
     summary.append(make('small', `File fingerprint: ${intake.meta.sha256.slice(0, 16)}… · Coverage is recorded only if every row is accepted.`));
 } const learned = rows.filter(r => r.learned).length; if (learned)
     summary.append(make('p', `${learned} ${learned === 1 ? 'category' : 'categories'} filled in from your own history. Review them below; nothing leaves this device.`)); const totalPages = Math.max(1, Math.ceil(rows.length / 100)); previewPage = Math.min(previewPage, totalPages - 1); const refresh = () => { el('commit-import').disabled = !chosen.size; summary.querySelector('p').textContent = `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`; }; table(root, ['Select', 'Row', 'Date', 'Description', 'Category', 'Amount', 'Review'], rows.slice(previewPage * 100, (previewPage + 1) * 100).map(row => { const check = make('input'); check.type = 'checkbox'; check.dataset.line = String(row.line); check.checked = !!row.entry && chosen.has(row.line); check.addEventListener('change', () => { if (check.checked)
@@ -427,8 +490,51 @@ async function init() {
     const intakeForm = el('import-form');
     el('coverage-year').value = String(new Date().getFullYear());
     el('coverage-year').addEventListener('change', renderStatementRegistry);
-    const fileAndFormat = (f) => { const file = f.get('file'); assert(file instanceof File && file.size > 0 && file.size <= 5_000_000, 'Choose a CSV or TSV under 5 MB'); return { file, delimiter: (file.name.toLowerCase().endsWith('.tsv') ? '\t' : ',') }; };
-    el('detect-columns').addEventListener('click', () => void run(async () => { const f = new FormData(intakeForm), { file, delimiter } = fileAndFormat(f); const rows = readStatement(await file.text(), delimiter); assert(rows[0], 'File has no header'); const mapping = detectMapping(rows[0], value(f, 'profile')); preview = undefined; intake = undefined; chosen.clear(); renderPreview(); for (const name of ['date', 'description', 'amount', 'debit', 'credit', 'direction', 'category', 'sourceId', 'dateFormat', 'positive']) {
+    const fileAndFormat = (f) => { const file = f.get('file'); assert(file instanceof File && file.size > 0 && file.size <= 5_000_000, 'Choose a CSV, TSV, OFX or QFX file under 5 MB'); return { file, delimiter: (file.name.toLowerCase().endsWith('.tsv') ? '\t' : ',') }; };
+    el('inbox-choose').addEventListener('click', () => void run(async () => {
+        let handle;
+        try {
+            handle = await globalThis.showDirectoryPicker({ id: 'flowfinance-inbox', mode: 'read' });
+        }
+        catch (e) {
+            if (e instanceof DOMException && e.name === 'AbortError')
+                return;
+            throw e;
+        }
+        inbox.folder = handle;
+        const kept = await saveFolder(handle);
+        const n = await scanFolder(true);
+        status(`Statement inbox set to “${handle.name}”. ${n ?? 0} new ${n === 1 ? 'file' : 'files'} found.${kept ? '' : ' This browser will ask for the folder again next time.'}`);
+    }, el('inbox-choose')));
+    el('inbox-scan').addEventListener('click', () => void run(async () => {
+        const n = await scanFolder(true);
+        if (n !== undefined)
+            status(n ? `${n} new ${n === 1 ? 'statement' : 'statements'} in your inbox.` : 'No new statements in your inbox.');
+    }, el('inbox-scan')));
+    el('inbox-forget').addEventListener('click', () => void run(async () => {
+        await forgetFolder();
+        inbox = { folder: undefined, files: [], source: undefined, scanning: false };
+        renderInbox();
+        status('Statement inbox folder forgotten. Nothing in the folder was changed.');
+    }));
+    el('inbox-files').addEventListener('change', (ev) => void run(async () => {
+        const input = ev.target;
+        const n = await scanInbox([...input.files], 'picked');
+        input.value = '';
+        status(n ? `${n} new ${n === 1 ? 'statement' : 'statements'} to review.` : 'Those files have all been imported already.');
+    }));
+    void (async () => {
+        inbox.folder = await loadFolder();
+        if (!inbox.folder)
+            return;
+        const n = await scanFolder(false).catch(() => undefined);
+        if (n)
+            status(`${n} new ${n === 1 ? 'statement' : 'statements'} waiting in your inbox. Open Import & backup to review.`);
+    })();
+    el('detect-columns').addEventListener('click', () => void run(async () => { const f = new FormData(intakeForm), { file, delimiter } = fileAndFormat(f); if (isOFXFile(file.name, new Uint8Array(await file.slice(0, 4096).arrayBuffer()))) {
+        status('OFX and QFX files need no column mapping. Select Preview import.');
+        return;
+    } const rows = readStatement(await file.text(), delimiter); assert(rows[0], 'File has no header'); const mapping = detectMapping(rows[0], value(f, 'profile')); preview = undefined; intake = undefined; chosen.clear(); renderPreview(); for (const name of ['date', 'description', 'amount', 'debit', 'credit', 'direction', 'category', 'sourceId', 'dateFormat', 'positive']) {
         const field = intakeForm.elements.namedItem(name);
         field.value = mapping[name] ?? '';
     } status('Columns suggested. Verify mapping, sign convention and date format before preview.'); }));

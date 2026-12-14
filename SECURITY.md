@@ -35,6 +35,12 @@ account or server holding user data.
   backup export.
 - The offline service worker refuses any asset whose SHA-256 does not match the release manifest.
 - Multi-tab writes use revision checks; a stale tab's write is refused rather than merged.
+- The statement inbox asks for read-only folder access, reads only top-level CSV, TSV, OFX and QFX
+  files of 5 MB or less, and never writes, moves or uploads them. The folder handle is kept in its own
+  IndexedDB database, outside workspace data and backups, and Forget folder removes it.
+- OFX/QFX parsing is text-only (no XML entity expansion beyond the five standard entities and
+  numeric references, no external DTDs). Investment, multi-account and foreign-currency records are
+  refused rather than guessed at, and only the last 4 digits of the bank account number are kept.
 
 **AI worker properties (enforced by `test/worker/`):** origin allowlist that fails closed, optional
 bearer token, distributed rate limiting via Cloudflare's rate-limit binding, strict input schema with

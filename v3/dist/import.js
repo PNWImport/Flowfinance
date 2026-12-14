@@ -56,10 +56,14 @@ function date(raw, fmt) { let s = raw.trim(); if (fmt !== 'iso') {
 } dateISO(s); return s; }
 const fingerprint = (e) => JSON.stringify([e.accountId, e.currency, e.date, e.deltaMinor, e.description.trim().toLowerCase(), e.kind === 'transfer' && 'matchedCategory' in e && e.matchedCategory !== undefined ? (e.deltaMinor < 0 ? 'expense' : 'income') : e.kind]);
 export function previewCSV(w, text, accountId, mapping, delimiter = ',') {
-    const a = account(w, accountId);
-    assert(!a.archived, 'Account archived');
     const rows = parseCSV(text, delimiter);
     const headers = rows.shift();
+    return previewTable(w, headers, rows, accountId, mapping, 2);
+}
+/** Shared by CSV and OFX intake. A row may be `{ error }` for a record its reader already rejected; `firstLine` numbers rows for review. */
+export function previewTable(w, headers, rows, accountId, mapping, firstLine = 2) {
+    const a = account(w, accountId);
+    assert(!a.archived, 'Account archived');
     assert(headers && new Set(headers).size === headers.length, 'Missing or duplicate CSV headers');
     const col = (name) => { const i = headers.indexOf(name); assert(i >= 0, `Missing column: ${name}`); return i; };
     const d = col(mapping.date), desc = col(mapping.description), amt = mapping.amount ? col(mapping.amount) : undefined, debit = mapping.debit ? col(mapping.debit) : undefined, credit = mapping.credit ? col(mapping.credit) : undefined, dir = mapping.direction ? col(mapping.direction) : undefined, cat = mapping.category ? col(mapping.category) : undefined, source = mapping.sourceId ? col(mapping.sourceId) : undefined;
@@ -69,6 +73,7 @@ export function previewCSV(w, text, accountId, mapping, delimiter = ',') {
     const sourceExisting = new Set(sources.keys());
     const parsed = rows.map((r, i) => {
         try {
+            assert(Array.isArray(r), r?.error ?? 'Invalid record');
             assert(r.length === headers.length, 'Column count differs from header');
             const description = r[desc].trim();
             assert(description && description.length <= 200, 'Invalid description');
@@ -105,10 +110,10 @@ export function previewCSV(w, text, accountId, mapping, delimiter = ',') {
             seen.add(f);
             if (sourceId && !sources.has(sourceId))
                 sources.set(sourceId, f);
-            return { line: i + 2, entry, duplicate: !!duplicateReason, duplicateReason };
+            return { line: i + firstLine, entry, duplicate: !!duplicateReason, duplicateReason };
         }
         catch (e) {
-            return { line: i + 2, error: e instanceof Error ? e.message : String(e), duplicate: false };
+            return { line: i + firstLine, error: e instanceof Error ? e.message : String(e), duplicate: false };
         }
     });
     const conflicts = new Set(parsed.filter(r => r.duplicateReason === 'source-conflict').map(r => r.entry?.sourceId));

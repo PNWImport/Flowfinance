@@ -72,7 +72,7 @@ function validateEntry(e, accounts) {
     if (e.sourceId !== undefined)
         str(e.sourceId, 500);
     if (e.sourceRow !== undefined)
-        assert(Number.isSafeInteger(e.sourceRow) && e.sourceRow >= 2 && e.sourceRow <= 50001, 'Invalid source row');
+        assert(Number.isSafeInteger(e.sourceRow) && e.sourceRow >= 1 && e.sourceRow <= 50001, 'Invalid source row');
     if (e.note !== undefined)
         assert(typeof e.note === 'string' && e.note.length <= 2000, 'Invalid note');
     if (e.cleared !== undefined)

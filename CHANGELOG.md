@@ -27,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: statement inbox. Choose the folder your bank downloads land in (Chrome and Edge) and the Import
+  page lists its CSV, TSV, OFX and QFX files, marks the ones already imported by file fingerprint,
+  and loads a new one into the import form in one click. The folder is remembered and checked when
+  the app opens. It is read-only: files are never changed, moved or uploaded. Other browsers can pick
+  several files at once to see which are new.
+- V3: OFX and QFX import (the "Quicken", "Money" or "Web Connect" download most banks offer). No
+  column mapping is needed: signs, dates and the bank's transaction IDs come from the file, so
+  re-importing an overlapping download flags every transaction already recorded. Handles OFX 1.x
+  (SGML) and 2.x (XML), bank and credit-card statements, Windows-1252 files and decimal commas; the
+  statement period and the last 4 digits of the account number are shown for review. A file in a
+  different currency from the destination account is refused.
 - V3: import categories learned from your own history. When an imported row has no category, the
   preview fills one in if at least two past transactions with the same description (ignoring case and
   spacing) clearly agree on it, and labels it "learned from N past". Categories in the file always win,

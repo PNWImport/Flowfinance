@@ -1235,4 +1235,123 @@ await scenario(
   { colorScheme: 'dark' }
 );
 
+await scenario(
+  'statement inbox: folder lists new files, OFX imports with no mapping, imported files are marked',
+  async (page, { scratch }) => {
+    const ofx = [
+      'OFXHEADER:100',
+      'DATA:OFXSGML',
+      'VERSION:102',
+      '',
+      '<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD',
+      '<BANKACCTFROM><ACCTID>000111222333</BANKACCTFROM>',
+      '<BANKTRANLIST><DTSTART>20240301<DTEND>20240331',
+      '<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20240305<TRNAMT>-42.50<FITID>A1<NAME>CORNER CAFE &amp; BAKERY</STMTTRN>',
+      '<STMTTRN><TRNTYPE>CREDIT<DTPOSTED>20240315<TRNAMT>1500.00<FITID>A2<NAME>PAYROLL</STMTTRN>',
+      '</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>',
+    ].join('\r\n');
+    const csv = 'Date,Description,Amount\n2024-02-03,Hardware store,-19.99\n';
+    // Stand-in for the browser folder picker: a read-only folder with two statements and a stray file.
+    await page.addInitScript(
+      ({ ofx, csv }) => {
+        const file = (name, text, t) => new File([text], name, { lastModified: t });
+        const files = [
+          file('march.ofx', ofx, Date.UTC(2024, 3, 2)),
+          file('feb.csv', csv, Date.UTC(2024, 2, 2)),
+          file('notes.txt', 'not a statement', Date.UTC(2024, 3, 3)),
+        ];
+        window.showDirectoryPicker = async () => ({
+          kind: 'directory',
+          name: 'Bank downloads',
+          queryPermission: async () => 'granted',
+          requestPermission: async () => 'granted',
+          async *values() {
+            for (const f of files) yield { kind: 'file', name: f.name, getFile: async () => f };
+          },
+        });
+      },
+      { ofx, csv }
+    );
+    await page.reload();
+    await page.waitForSelector('nav button[data-page] svg');
+    await go(page, 'accounts');
+    await open(page, 'account-editor');
+    await page.fill('#account-form [name=name]', 'Inbox checking');
+    await page.fill('#account-form [name=opening]', '100');
+    await act(page, () => page.click('#account-form button[type=submit]'), /account created/);
+
+    await go(page, 'imports');
+    assert(/No folder chosen yet/.test(await text(page, '#inbox-where')), 'initial inbox state');
+    await act(
+      page,
+      () => page.click('#inbox-choose'),
+      /Statement inbox set to “Bank downloads”\. 2 new files found/
+    );
+    const list = () => text(page, '#inbox-list');
+    let shown = await list();
+    assert(/2 new statements to review/.test(shown), `inbox summary: ${shown}`);
+    assert(
+      /march\.ofx/.test(shown) && /feb\.csv/.test(shown) && !/notes\.txt/.test(shown),
+      `inbox files: ${shown}`
+    );
+    assert(
+      await page.locator('#inbox-scan').isVisible(),
+      'Check for new files appears once a folder is set'
+    );
+
+    await page.getByRole('button', { name: 'Review march.ofx' }).click();
+    await expectStatus(page, /march\.ofx is ready in the import form/);
+    await act(page, () => page.click('#detect-columns'), /need no column mapping/);
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /2 rows reviewed/);
+    const summary = await text(page, '#import-summary');
+    assert(
+      /OFX bank statement for the account ending 2333, covering 2024-03-01 to 2024-03-31/.test(
+        summary
+      ),
+      `OFX summary: ${summary}`
+    );
+    await page.click('#commit-import');
+    await expectStatus(page, /2 rows imported/);
+    shown = await list();
+    assert(/1 new statement to review/.test(shown), `after import: ${shown}`);
+    assert(
+      /Imported/.test(await page.locator('#inbox-list tr', { hasText: 'march.ofx' }).innerText()),
+      'imported file should be marked'
+    );
+
+    await go(page, 'transactions');
+    const entries = await text(page, '#entry-list');
+    assert(
+      /CORNER CAFE & BAKERY/.test(entries) &&
+        /USD -42\.50/.test(entries) &&
+        /USD 1,500\.00/.test(entries),
+      entries
+    );
+
+    // The same file again: every row is recognised by its bank transaction ID.
+    await go(page, 'imports');
+    await page.getByRole('button', { name: 'Review again march.ofx' }).click();
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /2 rows reviewed/);
+    assert(
+      (await text(page, '#preview')).match(/Source ID already imported/g)?.length === 2,
+      'duplicate OFX rows should be blocked by FITID'
+    );
+
+    // Browsers without folder access: pick several files and see which are new.
+    const a = join(scratch, 'march.ofx'),
+      b = join(scratch, 'feb.csv');
+    await writeFile(a, ofx);
+    await writeFile(b, csv);
+    await page.setInputFiles('#inbox-files', [a, b]);
+    await expectStatus(page, /1 new statement to review/);
+    await act(page, () => page.click('#inbox-forget'), /folder forgotten/);
+    assert(
+      /No folder chosen yet/.test(await text(page, '#inbox-where')),
+      'forget resets the inbox'
+    );
+  }
+);
+
 await finish();
