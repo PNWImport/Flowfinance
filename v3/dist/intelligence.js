@@ -53,6 +53,9 @@ export function insights(w, today) {
     for (const b of budgetRows(w, today.slice(0, 7)))
         if (b.remainingMinor < 0)
             out.push({ id: 'budget-' + b.id, kind: 'attention', title: `${b.category}: over budget`, explanation: 'Net category spending for this month exceeds your assigned budget; refunds reduce spending and transfers are excluded.', page: 'budget', amount: -b.remainingMinor, currency: b.currency });
+    for (const b of budgetAlerts(w, today))
+        if (!b.over)
+            out.push({ id: 'budget-near-' + b.id, kind: 'review', title: `${b.category}: ${b.percent}% of budget used`, explanation: `${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left this month. Net category spending counts refunds and excludes transfers.`, page: 'budget', amount: b.remainingMinor, currency: b.currency });
     for (const u of upcoming(w, shift(today, -30), today))
         if (u.deltaMinor < 0)
             out.push({ id: `due-${u.schedule.id}-${u.date}`, kind: 'review', title: `${u.schedule.description}: unposted bill`, explanation: `Scheduled for ${u.date}; no matching posted occurrence was found. Review before posting to avoid duplication.`, page: 'recurring', amount: -u.deltaMinor, currency: u.currency });
@@ -104,3 +107,47 @@ export function recurringCandidates(w, today) { dateISO(today); const groups = n
     const lastAmountMinor = -last.deltaMinor;
     out.push({ accountId: last.accountId, currency: last.currency, merchant: last.description, category: last.category, cadence, count: observations.length, dates: observations.map(e => e.date), amounts: observations.map(e => -e.deltaMinor), nextDate: shift(last.date, expected), priceChangeMinor: add(lastAmountMinor, -typical), lastAmountMinor });
 } return out.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.merchant.localeCompare(b.merchant)); }
+const normalizeDescription = (s) => s.normalize('NFKC').toLocaleLowerCase('en-US').trim().replace(/\s+/g, ' ');
+const isDefaultCategory = (kind, category) => category === 'Uncategorized' || (kind === 'income' && category === 'Income');
+/** Learns description → category from the user's own income/expense history. Needs >=2 matching past entries and a strict majority; never guesses from other users or remote models. */
+export function learnedCategories(w) {
+    const counts = new Map();
+    for (const e of w.entries) {
+        if ((e.kind !== 'income' && e.kind !== 'expense') || isDefaultCategory(e.kind, e.category))
+            continue;
+        const key = JSON.stringify([e.kind, normalizeDescription(e.description)]);
+        let m = counts.get(key);
+        if (!m)
+            counts.set(key, m = new Map());
+        m.set(e.category, (m.get(e.category) ?? 0) + 1);
+    }
+    const out = new Map();
+    for (const [key, m] of counts) {
+        let total = 0, best, bestCount = 0;
+        for (const [category, n] of m) {
+            total += n;
+            if (n > bestCount || (n === bestCount && category < best))
+                [best, bestCount] = [category, n];
+        }
+        if (bestCount >= 2 && bestCount * 2 > total)
+            out.set(key, { category: best, count: bestCount, total });
+    }
+    return out;
+}
+/** Returns preview rows with default categories filled from history. Rows are copied; `learned` explains each change. Category is not part of duplicate fingerprints. */
+export function suggestCategories(w, rows, learned = learnedCategories(w)) {
+    return rows.map(row => {
+        const e = row.entry;
+        if (!e || !isDefaultCategory(e.kind, e.category))
+            return row;
+        const hit = learned.get(JSON.stringify([e.kind, normalizeDescription(e.description)]));
+        return hit ? { ...row, entry: { ...e, category: hit.category }, learned: { from: e.category, count: hit.count, total: hit.total } } : row;
+    });
+}
+/** Budgets for the current month that are at least `threshold` percent used (default 80), with days left in the month. Over-budget rows are included. */
+export function budgetAlerts(w, today, threshold = 80) {
+    dateISO(today);
+    const month = today.slice(0, 7), last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+    const daysLeft = last - Number(today.slice(8, 10));
+    return budgetRows(w, month).filter(b => b.limitMinor > 0 && BigInt(b.spentMinor) * 100n >= BigInt(b.limitMinor) * BigInt(threshold)).map(b => ({ ...b, percent: Number(BigInt(b.spentMinor) * 100n / BigInt(b.limitMinor)), daysLeft, over: b.remainingMinor < 0 })).sort((a, b) => b.percent - a.percent || a.category.localeCompare(b.category));
+}

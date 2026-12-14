@@ -6,7 +6,7 @@ import { detectMapping, readStatement, prepareStatement, commitStatement, undoSt
 import { annualComparison, annualCSV, annualTimeline, suggestCategory, addAnnualSample } from './annual.js';
 import { EvidenceIndex } from './evidence.js';
 import { propose, prepareApproval, verifyReceipts, dueCandidates, decisionsAsOf } from './decisions.js';
-import { simulate, insights, recurringCandidates } from './intelligence.js';
+import { simulate, insights, recurringCandidates, suggestCategories, budgetAlerts } from './intelligence.js';
 import { loadDemo } from './demo.js';
 import { addSchedule, upcoming, addGoal, contribute, goalProgress, balanceAt, markCleared, reconcile, forecast, monthlyHistory, planning } from './planning.js';
 import { CURRENCIES, account, assert, balances, budgetRows, createAccount, decimal, liability, minor as strictMinor, netWorth, record, updateEntry, removeEntries, report, restoreEntries, setBudget, transfer, emptyWorkspace } from './domain.js';
@@ -135,7 +135,7 @@ const reportMonth = () => el('report-month').value || localDay().slice(0, 7);
  * flushed when its page is, or becomes, visible. Hidden pages cost nothing until opened. */
 let currentPage = 'overview';
 const sections = [
-    ['overview', renderOverviewTotals], ['overview', renderBalances], ['overview', renderPlanning], ['overview', renderSignalSummary],
+    ['overview', renderOverviewTotals], ['overview', renderBalances], ['overview', renderPlanning], ['overview', renderSignalSummary], ['overview', renderBudgetAlerts],
     ['transactions', renderEntries],
     ['accounts', renderBalances], ['accounts', renderPlanning],
     ['budget', renderBudget],
@@ -292,6 +292,24 @@ function renderImports() {
     renderPreview();
     renderMigration();
 }
+function renderBudgetAlerts() {
+    const root = el('budget-alerts'), today = localDay(), alerts = masked ? [] : budgetAlerts(w, today);
+    root.hidden = !alerts.length;
+    root.replaceChildren();
+    if (!alerts.length)
+        return;
+    const head = make('div', '', 'section-head');
+    const title = make('div');
+    title.append(make('span', 'BUDGET ALERTS · THIS MONTH', 'eyebrow'), make('h2', `${alerts.length} ${alerts.length === 1 ? 'budget needs' : 'budgets need'} attention`));
+    const open = btn('Open budget', () => navigate('budget'));
+    head.append(title, open);
+    const list = make('ul');
+    for (const b of alerts) {
+        const days = `${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left this month`;
+        list.append(make('li', b.over ? `${b.category}: over budget by ${money(-b.remainingMinor, b.currency)} (${b.percent}% used) · ${days}` : `${b.category}: ${b.percent}% used, ${money(b.remainingMinor, b.currency)} left · ${days}`, b.over ? 'negative' : ''));
+    }
+    root.append(head, list);
+}
 function renderSignalSummary() {
     if (masked) {
         el('signal-summary').textContent = 'Financial signals hidden by privacy mode.';
@@ -309,10 +327,11 @@ function renderPreview() { const root = el('preview'); const summary = el('impor
     if (intake.overlaps.length)
         summary.append(make('p', `${intake.overlaps.length} previous statement period(s) overlap. Review duplicate candidates.`));
     summary.append(make('small', `File fingerprint: ${intake.meta.sha256.slice(0, 16)}… · Coverage is recorded only if every row is accepted.`));
-} const totalPages = Math.max(1, Math.ceil(rows.length / 100)); previewPage = Math.min(previewPage, totalPages - 1); const refresh = () => { el('commit-import').disabled = !chosen.size; summary.querySelector('p').textContent = `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`; }; table(root, ['Select', 'Row', 'Date', 'Description', 'Amount', 'Review'], rows.slice(previewPage * 100, (previewPage + 1) * 100).map(row => { const check = make('input'); check.type = 'checkbox'; check.dataset.line = String(row.line); check.checked = !!row.entry && chosen.has(row.line); check.addEventListener('change', () => { if (check.checked)
+} const learned = rows.filter(r => r.learned).length; if (learned)
+    summary.append(make('p', `${learned} ${learned === 1 ? 'category' : 'categories'} filled in from your own history. Review them below; nothing leaves this device.`)); const totalPages = Math.max(1, Math.ceil(rows.length / 100)); previewPage = Math.min(previewPage, totalPages - 1); const refresh = () => { el('commit-import').disabled = !chosen.size; summary.querySelector('p').textContent = `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`; }; table(root, ['Select', 'Row', 'Date', 'Description', 'Category', 'Amount', 'Review'], rows.slice(previewPage * 100, (previewPage + 1) * 100).map(row => { const check = make('input'); check.type = 'checkbox'; check.dataset.line = String(row.line); check.checked = !!row.entry && chosen.has(row.line); check.addEventListener('change', () => { if (check.checked)
     chosen.add(row.line);
 else
-    chosen.delete(row.line); refresh(); }); check.disabled = !row.entry || row.duplicateReason === 'source-conflict' || row.duplicateReason === 'source-match'; check.setAttribute('aria-label', `Import row ${row.line}`); return [check, String(row.line), row.entry?.date ?? '', row.entry?.description ?? '', row.entry ? money(row.entry.deltaMinor, row.entry.currency) : '', row.error ?? (row.duplicateReason === 'source-conflict' ? 'Source ID conflict' : row.duplicateReason === 'source-match' ? 'Source ID already imported' : row.duplicate ? 'Possible duplicate' : 'Ready')]; })); const prev = btn('Previous', () => { previewPage--; renderPreview(); }), next = btn('Next', () => { previewPage++; renderPreview(); }); prev.disabled = previewPage === 0; next.disabled = previewPage === totalPages - 1; nav.append(prev, make('span', `Page ${previewPage + 1} / ${totalPages}`), next, btn('Select ready rows', () => { chosen = new Set(rows.filter(r => r.entry && !r.duplicate).map(r => r.line)); renderPreview(); }), btn('Clear selection', () => { chosen.clear(); renderPreview(); })); }
+    chosen.delete(row.line); refresh(); }); check.disabled = !row.entry || row.duplicateReason === 'source-conflict' || row.duplicateReason === 'source-match'; check.setAttribute('aria-label', `Import row ${row.line}`); return [check, String(row.line), row.entry?.date ?? '', row.entry?.description ?? '', row.learned ? `${row.entry.category} · learned from ${row.learned.count} past` : row.entry?.category ?? '', row.entry ? money(row.entry.deltaMinor, row.entry.currency) : '', row.error ?? (row.duplicateReason === 'source-conflict' ? 'Source ID conflict' : row.duplicateReason === 'source-match' ? 'Source ID already imported' : row.duplicate ? 'Possible duplicate' : 'Ready')]; })); const prev = btn('Previous', () => { previewPage--; renderPreview(); }), next = btn('Next', () => { previewPage++; renderPreview(); }); prev.disabled = previewPage === 0; next.disabled = previewPage === totalPages - 1; nav.append(prev, make('span', `Page ${previewPage + 1} / ${totalPages}`), next, btn('Select ready rows', () => { chosen = new Set(rows.filter(r => r.entry && !r.duplicate).map(r => r.line)); renderPreview(); }), btn('Clear selection', () => { chosen.clear(); renderPreview(); })); }
 function renderStatementRegistry() { const root = el('statement-registry'); const year = Number(el('coverage-year').value) || new Date().getFullYear(); root.replaceChildren(); if (!Number.isInteger(year) || year < 2 || year > 9999) {
     empty(root, 'Enter a valid year.');
     return;
@@ -415,7 +434,8 @@ async function init() {
         field.value = mapping[name] ?? '';
     } status('Columns suggested. Verify mapping, sign convention and date format before preview.'); }));
     intakeForm.addEventListener('change', () => { preview = undefined; intake = undefined; chosen.clear(); renderPreview(); });
-    bindForm('import-form', async (f) => { const { file, delimiter } = fileAndFormat(f); const mapping = { date: value(f, 'date'), description: value(f, 'description'), amount: value(f, 'amount'), debit: value(f, 'debit') || undefined, credit: value(f, 'credit') || undefined, direction: value(f, 'direction') || undefined, category: value(f, 'category') || undefined, sourceId: value(f, 'sourceId') || undefined, dateFormat: value(f, 'dateFormat'), positive: value(f, 'positive') }; const from = value(f, 'coverageFrom'), to = value(f, 'coverageTo'); assert(!!from === !!to, 'Enter both statement dates or neither'); intake = await prepareStatement(w, new Uint8Array(await file.arrayBuffer()), file.name, value(f, 'profile'), value(f, 'accountId'), mapping, from ? { from, to } : undefined, f.has('coverageConfirmed'), delimiter); preview = intake.preview; previewPage = 0; chosen = new Set(preview.rows.filter(r => r.entry && !r.duplicate).map(r => r.line)); renderPreview(); status(`${preview.rows.length} rows reviewed. Select the rows you want to import.`); });
+    bindForm('import-form', async (f) => { const { file, delimiter } = fileAndFormat(f); const mapping = { date: value(f, 'date'), description: value(f, 'description'), amount: value(f, 'amount'), debit: value(f, 'debit') || undefined, credit: value(f, 'credit') || undefined, direction: value(f, 'direction') || undefined, category: value(f, 'category') || undefined, sourceId: value(f, 'sourceId') || undefined, dateFormat: value(f, 'dateFormat'), positive: value(f, 'positive') }; const from = value(f, 'coverageFrom'), to = value(f, 'coverageTo'); assert(!!from === !!to, 'Enter both statement dates or neither'); intake = await prepareStatement(w, new Uint8Array(await file.arrayBuffer()), file.name, value(f, 'profile'), value(f, 'accountId'), mapping, from ? { from, to } : undefined, f.has('coverageConfirmed'), delimiter); if (f.has('learnCategories'))
+        intake = { ...intake, preview: { ...intake.preview, rows: suggestCategories(w, intake.preview.rows) } }; preview = intake.preview; previewPage = 0; chosen = new Set(preview.rows.filter(r => r.entry && !r.duplicate).map(r => r.line)); renderPreview(); status(`${preview.rows.length} rows reviewed. Select the rows you want to import.`); });
     el('commit-import').addEventListener('click', () => void run(async () => { assert(intake, 'Preview missing'); const p = intake, selected = [...chosen]; await mutate(x => commitStatement(x, p, selected), `${selected.length} rows imported.`); }, el('commit-import')).finally(() => renderPreview()));
     bindForm('migration-form', async (f) => { assert(isPristine(w), 'Migration requires an empty V3 workspace including no ancillary records'); const file = f.get('file'); assert(file instanceof File && file.size <= 20_000_000, 'Choose a legacy JSON export under 20 MB'); const revision = w.revision; const data = migrateLegacy(await file.text(), { currency: value(f, 'currency'), balanceMode: value(f, 'balanceMode') }); migration = { data, revision }; renderMigration(); status('Review the migrated balances and limitations before importing.'); });
     el('commit-migration').addEventListener('click', () => void run(async () => { assert(migration, 'Migration preview missing'); assert(isPristine(w), 'Migration requires an empty V3 workspace including no ancillary records'); if (!confirm('Import these core records into the separate V3 database? Keep the original export.'))

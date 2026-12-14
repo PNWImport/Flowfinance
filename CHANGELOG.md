@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: import categories learned from your own history. When an imported row has no category, the
+  preview fills one in if at least two past transactions with the same description (ignoring case and
+  spacing) clearly agree on it, and labels it "learned from N past". Categories in the file always win,
+  income and spending are learned separately, and a checkbox on the import form turns it off. Runs
+  entirely on the device.
+- V3: budget alerts. Overview shows this month's budgets that are 80% used or over, with the amount
+  left and the days remaining, plus an Open budget shortcut; the 80% case also appears as a Flow
+  Intelligence signal. Hidden in privacy mode.
 - V3: edit a transaction in place. Each income, expense and refund row has an Edit button that loads it
   into the form; saving updates it under the same ID, so refunds, import batches and tax reviews still
   point at it (an edited tax-reviewed entry shows as needing review again). A cleared entry keeps its

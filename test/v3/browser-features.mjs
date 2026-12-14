@@ -1116,4 +1116,86 @@ await scenario('edit a transaction in place; categories match existing spelling'
   );
 });
 
+await scenario(
+  'import learns categories from history; budget alerts appear on overview',
+  async (page, { scratch }) => {
+    await go(page, 'accounts');
+    await open(page, 'account-editor');
+    await page.fill('#account-form [name=name]', 'Learn checking');
+    await page.fill('#account-form [name=opening]', '500');
+    await act(page, () => page.click('#account-form button[type=submit]'), /account created/);
+
+    await go(page, 'overview');
+    assert(await page.locator('#budget-alerts').isHidden(), 'no budgets, no alert card');
+
+    await go(page, 'transactions');
+    for (const amount of ['4.00', '4.50']) {
+      await page.click('button[data-toggle="entry-editor"]');
+      await page.fill('#entry-form [name=description]', 'Corner Cafe');
+      await page.fill('#entry-form [name=amount]', amount);
+      await page.fill('#entry-form [name=category]', 'Dining');
+      await act(page, () => page.click('#entry-form button[type=submit]'), /transaction saved/);
+    }
+    await go(page, 'budget');
+    await page.fill('#budget-form [name=category]', 'Dining');
+    await page.fill('#budget-form [name=limit]', '10.00');
+    await act(page, () => page.click('#budget-form button[type=submit]'), /budget saved/);
+
+    await go(page, 'overview');
+    const alerts = page.locator('#budget-alerts');
+    assert(await alerts.isVisible(), 'alert card should show at 85%');
+    const first = await alerts.innerText();
+    assert(
+      /1 budget needs attention/.test(first) &&
+        /Dining: 85% used, USD 1\.50 left · \d+ days? left this month/.test(first),
+      `alert text: ${first}`
+    );
+    await page.click('#privacy');
+    assert(await alerts.isHidden(), 'privacy mode hides budget alerts');
+    await page.click('#privacy');
+
+    const csv = join(scratch, 'learn.csv');
+    const day = await today(page);
+    await writeFile(
+      csv,
+      `Date,Description,Amount\n${day},CORNER  CAFE,-3.00\n${day},Mystery Shop,-1.00\n`
+    );
+    await go(page, 'imports');
+    await page.setInputFiles('#import-form [name=file]', csv);
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /rows reviewed/);
+    assert(
+      /1 category filled in from your own history/.test(await text(page, '#import-summary')),
+      'learned summary missing'
+    );
+    const preview = await text(page, '#preview');
+    assert(/Dining · learned from 2 past/.test(preview), `learned category not shown: ${preview}`);
+    assert(/Mystery Shop[\s\S]*Uncategorized/.test(preview), 'unknown payee stays uncategorized');
+    await page.click('#commit-import');
+    await expectStatus(page, /2 rows imported/);
+
+    await go(page, 'transactions');
+    assert(
+      /Dining/.test(await page.locator('#entry-list tbody tr', { hasText: '-3.00' }).innerText()),
+      'imported row should keep the learned category'
+    );
+    await go(page, 'overview');
+    const over = await alerts.innerText();
+    assert(
+      /Dining: over budget by USD 1\.50 \(115% used\)/.test(over),
+      `over-budget alert text: ${over}`
+    );
+    await alerts.getByRole('button', { name: 'Open budget' }).click();
+    assert(await page.locator('#budget-list').isVisible(), 'Open budget should navigate');
+
+    // Opting out keeps the file's categories as they are.
+    await go(page, 'imports');
+    await page.setInputFiles('#import-form [name=file]', csv);
+    await page.uncheck('#import-form [name=learnCategories]');
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /rows reviewed/);
+    assert(!/learned from/.test(await text(page, '#preview')), 'opt-out ignored');
+  }
+);
+
 await finish();
