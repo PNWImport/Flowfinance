@@ -56,6 +56,14 @@ Regenerate them after UI changes with `npm run docs:screenshots` (writes `docs/s
 Deploy by publishing the contents of `v3/` to any static host. `v3/_headers` carries the security
 headers for hosts that support it (e.g. Cloudflare Pages, Netlify).
 
+### Use FlowFinance with a local AI model
+
+[`mcp/`](mcp/) is an [MCP](https://modelcontextprotocol.io) server that lets an AI model running on
+your own computer (LM Studio, or Ollama with an MCP front end) answer questions about your money and,
+if you allow it, record transactions. It reads an encrypted backup, uses the same validation as the app,
+makes no network requests, and saves any changes to a new backup file that you restore in the app.
+Setup and privacy notes: [`mcp/README.md`](mcp/README.md).
+
 ### Working on V3
 
 `v3/dist/` is the built output; the original source is not yet in this repository. After editing
@@ -338,7 +346,7 @@ python stress_test.py
 python redteam_test.py flowfinance-beast.html
 ```
 
-Or run everything: `npm test` (V2, V3 unit and worker tests), `npm run test:browser` (V2 + V3 browser
+Or run everything: `npm test` (V2, V3 unit, worker and MCP tests), `npm run test:browser` (V2 + V3 browser
 suites), `npm run lint`.
 
 ## AI Insights (Optional)

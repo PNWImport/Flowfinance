@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (local AI agents)
+
+- `mcp/`: an MCP server so a local AI model can use FlowFinance. Read tools: `list_accounts`,
+  `search_transactions`, `spending_report`, `budget_status`, `recurring_charges`, `cash_forecast`.
+  With `--allow-writes`: `add_transaction`, `update_transaction`, `set_budget`.
+- It runs the same V3 domain modules as the app, so agents get identical validation and exact
+  decimal-string money. It reads an encrypted backup with the passphrase from the environment (never
+  from the model), makes no network requests, and opens no ports.
+- Writes are validated, then saved atomically to a new timestamped encrypted file; the original backup
+  is never modified and existing files are never overwritten. The user applies changes by restoring
+  that file in the app.
+- The server instructions tell the model that record text (descriptions, notes, account names) is data,
+  not instructions.
+- Setup guide for LM Studio and Ollama (via ollmcp) leads with local models and states plainly that a
+  cloud model would receive the tool results.
+- 13 tests: every tool in memory, plus the real stdio program end to end (encrypted round trip, original
+  untouched, refusal without or with a wrong passphrase). `npm test` now includes them.
+
 ### Added (everyday use)
 
 - V3: edit a transaction in place. Each income, expense and refund row has an Edit button that loads it
