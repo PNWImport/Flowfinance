@@ -11,6 +11,7 @@ import {
   validate,
   createAccount,
   record,
+  updateEntry,
   transfer,
   removeEntries,
   balances,
@@ -36,7 +37,9 @@ import {
   forecast,
   monthlyHistory,
   balanceAt,
+  markCleared,
 } from '../../v3/dist/planning.js';
+import { reviewTax, latestReviews, taxBasis } from '../../v3/dist/tax.js';
 import { recurringCandidates } from '../../v3/dist/intelligence.js';
 import { bigWorkspace } from './fixture.mjs';
 import { encryptBackup, decryptBackup } from '../../v3/dist/backup.js';
@@ -168,6 +171,133 @@ describe('ledger', () => {
     overflow.entries[0].deltaMinor = 10;
     overflow.entries[0].category = 'Income';
     assert.throws(() => validate(overflow), /Unsafe/);
+  });
+  test('updateEntry edits in place and keeps the id', () => {
+    const { w } = ws();
+    const e = record(
+      w,
+      {
+        accountId: 'chk',
+        kind: 'expense',
+        date: '2024-03-02',
+        description: 'Coffe',
+        amountMinor: 450,
+        category: 'Food',
+        note: '',
+      },
+      'e1'
+    );
+    const base = {
+      accountId: 'chk',
+      kind: 'expense',
+      date: '2024-03-02',
+      description: 'Coffee',
+      amountMinor: 525,
+      category: 'Dining',
+      note: 'fixed typo',
+    };
+    updateEntry(w, 'e1', base);
+    validate(w);
+    assert.equal(w.entries.length, 1);
+    assert.equal(w.entries[0], e);
+    assert.deepEqual(
+      {
+        id: e.id,
+        description: e.description,
+        deltaMinor: e.deltaMinor,
+        category: e.category,
+        note: e.note,
+      },
+      { id: 'e1', description: 'Coffee', deltaMinor: -525, category: 'Dining', note: 'fixed typo' }
+    );
+    updateEntry(w, 'e1', { ...base, kind: 'income' }); // a mis-typed expense can become income
+    assert.equal(w.entries[0].deltaMinor, 525);
+    updateEntry(w, 'e1', { ...base, accountId: 'sav' });
+    validate(w);
+    assert.equal(balances(w).get('sav'), -525);
+    updateEntry(w, 'e1', {
+      ...base,
+      splits: [
+        { category: 'A', amountMinor: 500 },
+        { category: 'B', amountMinor: 25 },
+      ],
+    });
+    validate(w);
+    updateEntry(w, 'e1', base);
+    assert.equal(w.entries[0].splits, undefined);
+  });
+  test('updateEntry guards transfers, refunds, currency and cleared entries', () => {
+    const { w } = ws();
+    createAccount(w, { name: 'Euro', kind: 'checking', currency: 'EUR', openingMinor: 0 }, 'eur');
+    const [t] = transfer(w, {
+      from: 'chk',
+      to: 'sav',
+      date: '2024-03-03',
+      description: 'Save',
+      amountMinor: 100,
+    });
+    record(
+      w,
+      {
+        accountId: 'chk',
+        kind: 'expense',
+        date: '2024-03-02',
+        description: 'Shop',
+        amountMinor: 1000,
+        category: 'Shop',
+        note: '',
+      },
+      'x'
+    );
+    const base = {
+      accountId: 'chk',
+      kind: 'expense',
+      date: '2024-03-02',
+      description: 'Shop',
+      amountMinor: 1000,
+      category: 'Shop',
+      note: '',
+    };
+    assert.throws(() => updateEntry(w, t.id, base), /Transfers cannot be edited/);
+    assert.throws(() => updateEntry(w, 'missing', base), /not found/);
+    assert.throws(() => updateEntry(w, 'x', { ...base, accountId: 'eur' }), /same currency/);
+    assert.throws(() => updateEntry(w, 'x', { ...base, kind: 'refund' }), /refund stays linked/);
+    assert.throws(() => updateEntry(w, 'x', { ...base, amountMinor: 0 }), /positive/);
+    markCleared(w, 'x', true);
+    updateEntry(w, 'x', { ...base, description: 'Shop (receipt)', category: 'Household' }); // labels stay editable
+    assert.equal(w.entries.find((e) => e.id === 'x').category, 'Household');
+    for (const change of [{ amountMinor: 999 }, { date: '2024-03-01' }, { accountId: 'sav' }])
+      assert.throws(() => updateEntry(w, 'x', { ...base, ...change }), /Mark it pending first/);
+    validate(w);
+  });
+  test('editing a tax-reviewed entry makes the review stale, not invalid', () => {
+    const { w } = ws();
+    record(
+      w,
+      {
+        accountId: 'chk',
+        kind: 'expense',
+        date: '2024-03-02',
+        description: 'Laptop',
+        amountMinor: 1000,
+        category: 'Office',
+        note: '',
+      },
+      'lap'
+    );
+    reviewTax(w, 'lap', 1000, 'Work laptop', '');
+    const before = latestReviews(w).get('lap').basis;
+    updateEntry(w, 'lap', {
+      accountId: 'chk',
+      kind: 'expense',
+      date: '2024-03-02',
+      description: 'Laptop',
+      amountMinor: 1200,
+      category: 'Office',
+      note: '',
+    });
+    validate(w);
+    assert.notEqual(taxBasis(w.entries[0]), before);
   });
   test('splits must sum to the amount', () => {
     const { w } = ws();

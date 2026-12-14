@@ -1017,4 +1017,103 @@ await scenario(
   { viewport: { width: 390, height: 844 } }
 );
 
+await scenario('edit a transaction in place; categories match existing spelling', async (page) => {
+  await go(page, 'accounts');
+  await open(page, 'account-editor');
+  await page.fill('#account-form [name=name]', 'Edit checking');
+  await page.fill('#account-form [name=opening]', '100');
+  await act(page, () => page.click('#account-form button[type=submit]'), /account created/);
+  await open(page, 'account-editor');
+  await page.fill('#account-form [name=name]', 'Edit savings');
+  await act(page, () => page.click('#account-form button[type=submit]'), /account created/);
+
+  await go(page, 'transactions');
+  const add = async (description, amount, category) => {
+    await page.click('button[data-toggle="entry-editor"]');
+    await page.fill('#entry-form [name=description]', description);
+    await page.fill('#entry-form [name=amount]', amount);
+    await page.fill('#entry-form [name=category]', category);
+    await act(page, () => page.click('#entry-form button[type=submit]'), /transaction saved/);
+  };
+  await add('Coffe', '4.50', 'Food');
+  await add('Bagel', '3.00', 'food'); // same category, different case
+  const row = (name) => page.locator('#entry-list tbody tr', { hasText: name });
+  assert(
+    /Food/.test(await row('Bagel').innerText()) && !/\bfood\b/.test(await row('Bagel').innerText()),
+    'category case not matched to the existing spelling'
+  );
+  const options = await page
+    .locator('#category-options option')
+    .evaluateAll((o) => o.map((x) => x.value));
+  assert(
+    options.includes('Food') && !options.includes('food'),
+    `category suggestions wrong: ${options}`
+  );
+
+  await row('Coffe').getByRole('button', { name: 'Edit Coffe' }).click();
+  assert(
+    (await page.locator('#entry-editor summary').innerText()) === 'Edit transaction',
+    'form not in edit mode'
+  );
+  assert((await page.inputValue('#entry-form [name=amount]')) === '4.50', 'amount not loaded');
+  await page.fill('#entry-form [name=description]', 'Coffee');
+  await page.fill('#entry-form [name=amount]', '5.25');
+  await act(page, () => page.click('#entry-form button[type=submit]'), /transaction updated/);
+  assert((await rows(page, '#entry-list')) === 2, 'edit added a row instead of updating');
+  assert(/USD -5\.25/.test(await row('Coffee').innerText()), 'edit not applied');
+  assert(
+    (await page.locator('#entry-editor summary').innerText()) === 'New transaction',
+    'form stayed in edit mode'
+  );
+  const totals = async () => {
+    await go(page, 'overview');
+    const t = await text(page, '#totals');
+    await go(page, 'transactions');
+    return t;
+  };
+  assert(/USD 8\.25/.test(await totals()), 'spending total not updated after edit');
+
+  // Cleared: account, date and amount lock; labels stay editable; cancel leaves the entry untouched.
+  await act(
+    page,
+    () => row('Coffee').getByRole('button', { name: 'Pending' }).click(),
+    /status updated/
+  );
+  await row('Coffee').getByRole('button', { name: 'Edit Coffee' }).click();
+  assert(await page.locator('#entry-edit-note').isVisible(), 'cleared lock not explained');
+  assert(
+    await page.locator('#entry-form [name=amount]').evaluate((i) => i.readOnly),
+    'amount editable on a cleared entry'
+  );
+  assert(
+    await page.locator('#entry-form [name=accountId]').isDisabled(),
+    'account editable on a cleared entry'
+  );
+  await page.fill('#entry-form [name=category]', 'Coffee shops');
+  await act(page, () => page.click('#entry-form button[type=submit]'), /transaction updated/);
+  assert(
+    /Coffee shops/.test(await row('Coffee').innerText()),
+    'label edit on cleared entry not saved'
+  );
+  await row('Coffee').getByRole('button', { name: 'Edit Coffee' }).click();
+  await page.fill('#entry-form [name=description]', 'Should not save');
+  await act(page, () => page.click('#cancel-edit'), /edit cancelled/);
+  assert((await row('Should not save').count()) === 0, 'cancel saved the change');
+  assert(
+    !(await page.locator('#entry-form [name=accountId]').isDisabled()),
+    'account stayed locked after cancel'
+  );
+
+  // Transfers are not editable in place.
+  await page.click('button[data-toggle="transfer-editor"]');
+  await page.selectOption('#transfer-form [name=to]', { label: 'Edit savings · USD' });
+  await page.fill('#transfer-form [name=amount]', '10');
+  await act(page, () => page.click('#transfer-form button[type=submit]'), /transfer saved/i);
+  const transferRow = page.locator('#entry-list tbody tr', { hasText: 'transfer' }).first();
+  assert(
+    (await transferRow.getByRole('button', { name: /^Edit/ }).count()) === 0,
+    'transfer offers in-place edit'
+  );
+});
+
 await finish();

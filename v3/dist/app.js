@@ -9,7 +9,7 @@ import { propose, prepareApproval, verifyReceipts, dueCandidates, decisionsAsOf 
 import { simulate, insights, recurringCandidates } from './intelligence.js';
 import { loadDemo } from './demo.js';
 import { addSchedule, upcoming, addGoal, contribute, goalProgress, balanceAt, markCleared, reconcile, forecast, monthlyHistory, planning } from './planning.js';
-import { CURRENCIES, account, assert, balances, budgetRows, createAccount, decimal, liability, minor as strictMinor, netWorth, record, removeEntries, report, restoreEntries, setBudget, transfer, emptyWorkspace } from './domain.js';
+import { CURRENCIES, account, assert, balances, budgetRows, createAccount, decimal, liability, minor as strictMinor, netWorth, record, updateEntry, removeEntries, report, restoreEntries, setBudget, transfer, emptyWorkspace } from './domain.js';
 import { WorkspaceStore } from './store.js';
 import { encryptBackup, decryptBackup } from './backup.js';
 import { migrateLegacy } from './migration.js';
@@ -32,6 +32,9 @@ const grouped = (text) => text.replace(/^(-?)(\d+)/, (_, sign, whole) => sign + 
 function axis(lo, hi, target) { const raw = Math.max(1, (hi - lo) / target), p = 10 ** Math.floor(Math.log10(raw)), f = raw / p, step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; const top = Math.ceil(hi / step) * step, bottom = Math.floor(lo / step) * step, ticks = []; for (let v = top; v >= bottom - step / 2; v -= step)
     ticks.push(Math.round(v)); return { hi: top, lo: bottom, span: top - bottom, ticks }; }
 const money = (n, c) => masked ? '••••' : `${c} ${grouped(decimal(n, c))}`;
+/** Reuse an existing category's spelling so "groceries" and "Groceries" stay one category. */
+const category = (raw) => { const t = raw.trim(); return derived(w).categories.get(t.toLocaleLowerCase('en-US')) ?? t; };
+let editing; // id of the entry loaded into the entry form, if any
 const status = (s, error = false) => { el('status').textContent = s; el('status').className = error ? 'error' : ''; };
 /** WebCrypto reports a failed decryption as an OperationError with an empty message; never show a blank error. */
 function describeError(e) { // Engines word these differently (empty in Chromium, generic in Firefox/WebKit); key on the type.
@@ -100,9 +103,25 @@ function derived(x) {
         for (const e of x.entries)
             if (e.batchId)
                 batchCounts.set(e.batchId, (batchCounts.get(e.batchId) ?? 0) + 1);
-        let sorted, haystack;
+        let sorted, haystack, categories;
         d = {
             names, batchCounts,
+            /** Lower-cased category → the spelling first used, across entries, splits, budgets and schedules. */
+            get categories() { if (!categories) {
+                categories = new Map();
+                const see = (c) => { const k = typeof c === 'string' ? c.trim().toLocaleLowerCase('en-US') : ''; if (k && !categories.has(k))
+                    categories.set(k, c.trim()); };
+                for (const e of x.entries) {
+                    if (e.kind !== 'transfer')
+                        see(e.category);
+                    for (const sp of e.splits ?? [])
+                        see(sp.category);
+                }
+                for (const b of x.budgets)
+                    see(b.category);
+                for (const sc of x.planning?.schedules ?? [])
+                    see(sc.category);
+            } return categories; },
             /** Newest first. ISO dates order by code unit; the sort is stable, so ties keep ledger order. */
             get sorted() { return sorted ??= [...x.entries].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0); },
             get haystack() { return haystack ??= new Map(x.entries.map(e => [e, `${e.description} ${e.category} ${names.get(e.accountId)}`.toLowerCase()])); }
@@ -154,6 +173,7 @@ function renderShared() {
     fs.replaceChildren(new Option('All accounts', ''), ...w.accounts.map(a => new Option(a.name, a.id)));
     fs.value = oldFilter;
     el('welcome').hidden = !!w.accounts.length;
+    el('category-options').replaceChildren(...[...derived(w).categories.values()].sort((a, b) => a.localeCompare(b)).map(c => new Option(c)));
     el('undo').disabled = !undo.length;
     el('demo').disabled = !!(w.accounts.length || w.entries.length || w.budgets.length);
 }
@@ -234,12 +254,26 @@ function renderEntries() {
     prior.disabled = entryPage === 0;
     next.disabled = entryPage === pages - 1;
     txNav.replaceChildren(prior, make('span', `${tx.length} transactions · Page ${entryPage + 1} / ${pages}`), next);
-    table(el('entry-list'), ['Date', 'Description', 'Account', 'Type', 'Category', 'Amount', 'Status', 'Action'], tx.slice(entryPage * 100, (entryPage + 1) * 100).map(e => [e.date, e.description, d.names.get(e.accountId), e.kind, e.category, money(e.deltaMinor, e.currency), btn(e.cleared ? 'Cleared' : 'Pending', async () => { await mutate(x => markCleared(x, e.id, !e.cleared), 'Transaction status updated.'); }), btn('Delete', async () => { if (!confirm(e.kind === 'transfer' ? 'Delete both sides of this transfer?' : 'Delete this transaction?'))
-            return; undo = await mutate(x => removeEntries(x, [e.id]), 'Deleted. Undo is available until the next deletion or reload.'); el('undo').disabled = false; })]));
+    table(el('entry-list'), ['Date', 'Description', 'Account', 'Type', 'Category', 'Amount', 'Status', 'Action'], tx.slice(entryPage * 100, (entryPage + 1) * 100).map(e => [e.date, e.description, d.names.get(e.accountId), e.kind, e.category, money(e.deltaMinor, e.currency), btn(e.cleared ? 'Cleared' : 'Pending', async () => { await mutate(x => markCleared(x, e.id, !e.cleared), 'Transaction status updated.'); }), rowActions(e)]));
     if (!tx.length && (search || accountFilter || state))
         empty(el('entry-list'), 'No transactions match your search or filters.');
     el('undo').disabled = !undo.length;
 }
+function rowActions(e) { const cell = make('span', '', 'row-actions'); if (e.kind !== 'transfer') {
+    const edit = btn('Edit', () => startEdit(e.id));
+    edit.setAttribute('aria-label', `Edit ${e.description}`);
+    cell.append(edit);
+} const del = btn('Delete', async () => { if (!confirm(e.kind === 'transfer' ? 'Delete both sides of this transfer?' : 'Delete this transaction?'))
+    return; if (editing === e.id)
+    endEdit(); undo = await mutate(x => removeEntries(x, [e.id]), 'Deleted. Undo is available until the next deletion or reload.'); el('undo').disabled = false; }); del.setAttribute('aria-label', `Delete ${e.description}`); cell.append(del); return cell; }
+/** Load an entry into the entry form. Saving then updates it in place instead of adding a new one. */
+function startEdit(id) { const e = w.entries.find(x => x.id === id); assert(e && e.kind !== 'transfer', 'Transaction not found'); openEditor('entry-editor'); editing = id; const form = el('entry-form'), field = (n) => form.elements.namedItem(n), acct = field('accountId'); if (![...acct.options].some(o => o.value === e.accountId)) {
+    const a = account(w, e.accountId);
+    acct.append(new Option(`${a.name} · ${a.currency} (archived)`, a.id));
+} for (const [k, v] of Object.entries({ accountId: e.accountId, kind: e.kind, date: e.date, description: e.description, amount: decimal(Math.abs(e.deltaMinor), e.currency), category: e.category, splits: (e.splits ?? []).map(sp => `${sp.category}, ${decimal(sp.amountMinor, e.currency)}`).join('\n'), note: e.note ?? '' }))
+    field(k).value = v; const locked = !!e.cleared; acct.disabled = locked; field('date').readOnly = locked; field('amount').readOnly = locked; el('entry-editor').querySelector('summary').textContent = 'Edit transaction'; form.querySelector('button[type=submit]').textContent = 'Save changes'; el('entry-edit-note').hidden = !locked; el('cancel-edit').hidden = false; el('entry-editor').scrollIntoView({ block: 'nearest' }); field('description').focus(); }
+function endEdit() { editing = undefined; const form = el('entry-form'), field = (n) => form.elements.namedItem(n); form.elements.namedItem('accountId').disabled = false; field('date').readOnly = false; field('amount').readOnly = false; for (const n of ['description', 'amount', 'splits', 'note'])
+    field(n).value = ''; field('category').value = 'Uncategorized'; field('kind').value = 'expense'; field('date').value = localDay(); el('entry-editor').querySelector('summary').textContent = 'New transaction'; form.querySelector('button[type=submit]').textContent = 'Save transaction'; el('entry-edit-note').hidden = true; el('cancel-edit').hidden = true; renderShared(); }
 function renderBudget() {
     table(el('budget-list'), ['Category', 'Currency', 'Planned', 'Actual', 'Remaining'], budgetRows(w, el('budget-month').value || localDay().slice(0, 7)).map(b => [b.category, b.currency, money(b.limitMinor, b.currency), money(b.spentMinor, b.currency), money(b.remainingMinor, b.currency)]));
 }
@@ -354,13 +388,24 @@ async function init() {
         el(id).addEventListener('change', () => { entryPage = 0; renderEntries(); });
     bindForm('account-form', async (f, form) => { const kind = value(f, 'kind'), c = value(f, 'currency'); let openingMinor = minor(value(f, 'opening'), c); if (liability(kind))
         openingMinor = -Math.abs(openingMinor); await mutate(x => createAccount(x, { name: value(f, 'name').trim(), kind, currency: c, openingMinor }), 'Account created.'); form.reset(); el('account-editor').open = false; });
-    bindForm('entry-form', async (f, form) => { const a = account(w, value(f, 'accountId')), kind = value(f, 'kind'); const lines = value(f, 'splits').trim(); const splits = lines ? lines.split('\n').map(l => { const i = l.lastIndexOf(','); assert(i > 0, 'Use category, amount for each split'); return { category: l.slice(0, i).trim(), amountMinor: minor(l.slice(i + 1), a.currency) }; }) : undefined; await mutate(x => record(x, { accountId: a.id, kind, date: value(f, 'date'), description: value(f, 'description').trim(), amountMinor: minor(value(f, 'amount'), a.currency), category: value(f, 'category').trim(), note: value(f, 'note'), ...(splits ? { splits } : {}) }), 'Transaction saved.'); for (const name of ['description', 'amount', 'splits', 'note']) {
-        const input = form.elements.namedItem(name);
-        input.value = '';
-    } form.elements.namedItem('category').value = 'Uncategorized'; el('entry-editor').open = false; });
+    bindForm('entry-form', async (f, form) => { const current = editing && w.entries.find(e => e.id === editing), a = account(w, value(f, 'accountId') || current?.accountId), kind = value(f, 'kind'); const lines = value(f, 'splits').trim(); const splits = lines ? lines.split('\n').map(l => { const i = l.lastIndexOf(','); assert(i > 0, 'Use category, amount for each split'); return { category: category(l.slice(0, i)), amountMinor: minor(l.slice(i + 1), a.currency) }; }) : undefined; const input = { accountId: a.id, kind, date: value(f, 'date'), description: value(f, 'description').trim(), amountMinor: minor(value(f, 'amount'), a.currency), category: category(value(f, 'category')), note: value(f, 'note'), ...(splits ? { splits } : {}) }; if (editing) {
+        assert(current, 'This transaction no longer exists. Nothing was changed.');
+        const id = editing;
+        await mutate(x => updateEntry(x, id, input), 'Transaction updated.');
+        endEdit();
+    }
+    else {
+        await mutate(x => record(x, input), 'Transaction saved.');
+        for (const name of ['description', 'amount', 'splits', 'note']) {
+            const field = form.elements.namedItem(name);
+            field.value = '';
+        }
+        form.elements.namedItem('category').value = 'Uncategorized';
+    } el('entry-editor').open = false; });
+    el('cancel-edit').addEventListener('click', () => { endEdit(); el('entry-editor').open = false; status('Edit cancelled. Nothing was changed.'); });
     bindForm('transfer-form', async (f, form) => { const from = value(f, 'from'); await mutate(x => transfer(x, { from, to: value(f, 'to'), date: value(f, 'date'), description: value(f, 'description').trim(), amountMinor: minor(value(f, 'amount'), account(w, from).currency) }), 'Transfer saved atomically.'); form.elements.namedItem('amount').value = ''; el('transfer-editor').open = false; });
     el('undo').addEventListener('click', () => void run(async () => { const rows = undo; await mutate(x => restoreEntries(x, rows), 'Deletion undone.'); undo = []; render(); }));
-    bindForm('budget-form', async (f) => { const c = value(f, 'currency'); await mutate(x => setBudget(x, { month: value(f, 'month'), currency: c, category: value(f, 'category').trim(), limitMinor: minor(value(f, 'limit'), c) }), 'Budget saved.'); el('budget-month').value = value(f, 'month'); render(); });
+    bindForm('budget-form', async (f) => { const c = value(f, 'currency'); await mutate(x => setBudget(x, { month: value(f, 'month'), currency: c, category: category(value(f, 'category')), limitMinor: minor(value(f, 'limit'), c) }), 'Budget saved.'); el('budget-month').value = value(f, 'month'); render(); });
     const intakeForm = el('import-form');
     el('coverage-year').value = String(new Date().getFullYear());
     el('coverage-year').addEventListener('change', renderStatementRegistry);
@@ -429,7 +474,8 @@ function navigate(page) { if (page !== 'credit')
     p.hidden = p.id !== page; currentPage = page; for (const s of sections)
     if (s[0] === page && (page === 'tax' || page === 'credit' || page === 'opportunities'))
         dirty.add(s); flush(); window.scrollTo(0, 0); }
-function openEditor(id) { const d = el(id); d.open = true; d.querySelector('input,select')?.focus(); }
+function openEditor(id) { if (id === 'entry-editor' && editing)
+    endEdit(); const d = el(id); d.open = true; d.querySelector('input,select')?.focus(); }
 const svgNS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs = {}) { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs))
     e.setAttribute(k, String(v)); return e; }
@@ -554,7 +600,7 @@ function renderPlanning() {
     table(el('report-history'), ['Month', 'Currency', 'Income', 'Net spending', 'Cash flow'], monthlyHistory(w, month, 12).flatMap(r => [...r.totals].map(([c, v]) => [r.month, c, money(v.income, c), money(v.expense, c), money(v.net, c)])));
 }
 function reconcilePreview() { const form = el('reconcile-form'), f = new FormData(form), a = w.accounts.find(a => a.id === value(f, 'accountId')), d = value(f, 'date'); el('reconcile-preview').textContent = a && d ? `Cleared ledger balance: ${money(balanceAt(w, a.id, d, true), a.currency)}` : ''; }
-function bindPlanning() { el('reconcile-form').addEventListener('input', reconcilePreview); bindForm('reconcile-form', async (f) => { const a = account(w, value(f, 'accountId')); await mutate(x => reconcile(x, a.id, value(f, 'date'), minor(value(f, 'amount'), a.currency)), 'Statement reconciled.'); }); bindForm('schedule-form', async (f) => { const a = account(w, value(f, 'accountId')); await mutate(x => addSchedule(x, { accountId: a.id, description: value(f, 'description').trim(), category: value(f, 'category').trim(), kind: value(f, 'kind'), amountMinor: minor(value(f, 'amount'), a.currency), start: value(f, 'start'), end: value(f, 'end') || undefined, frequency: value(f, 'frequency') }), 'Schedule created.'); el('schedule-editor').open = false; }); bindForm('goal-form', async (f) => { const c = value(f, 'currency'); await mutate(x => addGoal(x, { name: value(f, 'name').trim(), currency: c, targetMinor: minor(value(f, 'amount'), c), targetDate: value(f, 'date') }), 'Goal created.'); el('goal-editor').open = false; }); bindForm('contribution-form', async (f) => { const g = w.planning?.goals.find(g => g.id === value(f, 'goalId')); assert(g, 'Select a goal'); await mutate(x => contribute(x, g.id, value(f, 'date'), minor(value(f, 'amount'), g.currency)), 'Allocation recorded.'); }); el('export-report').addEventListener('click', () => void run(() => { assert(!masked, 'Turn off privacy mode before exporting amounts'); const month = el('report-month').value || localDay().slice(0, 7); const csv = ['Month,Currency,Income,Net spending,Cash flow', ...monthlyHistory(w, month, 12).flatMap(r => [...r.totals].map(([c, v]) => [r.month, c, decimal(v.income, c), decimal(v.expense, c), decimal(v.net, c)].join(',')))].join('\n'); const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); const a = make('a'); a.href = url; a.download = 'flowfinance-monthly-report.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); })); }
+function bindPlanning() { el('reconcile-form').addEventListener('input', reconcilePreview); bindForm('reconcile-form', async (f) => { const a = account(w, value(f, 'accountId')); await mutate(x => reconcile(x, a.id, value(f, 'date'), minor(value(f, 'amount'), a.currency)), 'Statement reconciled.'); }); bindForm('schedule-form', async (f) => { const a = account(w, value(f, 'accountId')); await mutate(x => addSchedule(x, { accountId: a.id, description: value(f, 'description').trim(), category: category(value(f, 'category')), kind: value(f, 'kind'), amountMinor: minor(value(f, 'amount'), a.currency), start: value(f, 'start'), end: value(f, 'end') || undefined, frequency: value(f, 'frequency') }), 'Schedule created.'); el('schedule-editor').open = false; }); bindForm('goal-form', async (f) => { const c = value(f, 'currency'); await mutate(x => addGoal(x, { name: value(f, 'name').trim(), currency: c, targetMinor: minor(value(f, 'amount'), c), targetDate: value(f, 'date') }), 'Goal created.'); el('goal-editor').open = false; }); bindForm('contribution-form', async (f) => { const g = w.planning?.goals.find(g => g.id === value(f, 'goalId')); assert(g, 'Select a goal'); await mutate(x => contribute(x, g.id, value(f, 'date'), minor(value(f, 'amount'), g.currency)), 'Allocation recorded.'); }); el('export-report').addEventListener('click', () => void run(() => { assert(!masked, 'Turn off privacy mode before exporting amounts'); const month = el('report-month').value || localDay().slice(0, 7); const csv = ['Month,Currency,Income,Net spending,Cash flow', ...monthlyHistory(w, month, 12).flatMap(r => [...r.totals].map(([c, v]) => [r.month, c, decimal(v.income, c), decimal(v.expense, c), decimal(v.net, c)].join(',')))].join('\n'); const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); const a = make('a'); a.href = url; a.download = 'flowfinance-monthly-report.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); })); }
 void init().catch(e => status(`Startup failed: ${describeError(e)}`, true));
 function bindIntelligence() { for (const id of ['future-days', 'future-income', 'future-expense', 'future-shock', 'future-account', 'future-shock-day', 'future-currency'])
     el(id).addEventListener('input', () => { if (id === 'future-days') {
@@ -617,7 +663,7 @@ function renderCandidates() { const root = el('future-candidates'); root.replace
     return;
 } for (const r of rows) {
     const item = make('div', '', 'insight');
-    item.append(make('small', `${r.cadence.toUpperCase()} · ${r.count} OBSERVATIONS`), make('h3', r.merchant), make('p', `${account(w, r.accountId).name} · estimated next ${r.nextDate} · ${money(r.lastAmountMinor, r.currency)}`));
+    item.append(make('small', `${r.cadence.toUpperCase()} · ${r.count} OBSERVATIONS`), make('h3', r.merchant), make('p', `${account(w, r.accountId).name} · ${r.nextDate < localDay() ? `expected ${r.nextDate}, not seen yet` : `estimated next ${r.nextDate}`} · ${money(r.lastAmountMinor, r.currency)}`));
     if (r.priceChangeMinor > 0)
         item.append(make('p', `Latest charge is ${money(r.priceChangeMinor, r.currency)} above the earlier lower median. Review before assuming a price change.`));
     const evidence = make('details');

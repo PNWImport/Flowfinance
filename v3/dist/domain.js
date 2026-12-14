@@ -177,6 +177,32 @@ export function transfer(w, input, ids = [uid(), uid(), uid()]) {
     w.entries.push(...rows);
     return rows;
 }
+/** Edit one income, expense or refund in place, keeping its ID so tax reviews, refunds and import batches
+ * still point at it. Transfers are edited by deleting and re-entering both legs. A cleared entry keeps its
+ * account, date and amount (they are part of a reconciled balance) until it is marked pending again.
+ * The store re-validates the whole workspace, so refunds above the original, broken splits and similar
+ * inconsistencies are rejected before anything is written. */
+export function updateEntry(w, entryId, input) {
+    const e = w.entries.find(e => e.id === entryId);
+    assert(e, 'Transaction not found');
+    assert(e.kind !== 'transfer', 'Transfers cannot be edited; delete and re-enter both sides');
+    const a = account(w, input.accountId);
+    assert(!a.archived || a.id === e.accountId, 'Account archived');
+    assert(a.currency === e.currency, 'Move a transaction only between accounts with the same currency');
+    assert(['income', 'expense', 'refund'].includes(input.kind), 'Unknown transaction kind');
+    assert(e.kind === 'refund' ? input.kind === 'refund' : input.kind !== 'refund', 'A refund stays linked to its original expense; delete and re-enter to change it');
+    int(input.amountMinor);
+    assert(input.amountMinor > 0, 'Amount must be positive');
+    const deltaMinor = input.kind === 'expense' ? -input.amountMinor : input.amountMinor;
+    if (e.cleared)
+        assert(a.id === e.accountId && input.date === e.date && deltaMinor === e.deltaMinor, 'Cleared transactions keep their account, date and amount. Mark it pending first.');
+    Object.assign(e, { accountId: a.id, kind: input.kind, date: input.date, description: input.description, category: input.category, note: input.note, deltaMinor });
+    if (input.splits)
+        e.splits = input.splits;
+    else
+        delete e.splits;
+    return e;
+}
 /** Removing either transfer leg removes both; linked refunds protect original expenses. */
 export function removeEntries(w, ids) { const selected = new Set(ids); const pairIds = new Set(w.entries.filter(e => selected.has(e.id) && e.pairId).map(e => e.pairId)); const removed = w.entries.filter(e => selected.has(e.id) || (e.pairId && pairIds.has(e.pairId))); const allIds = new Set(removed.map(e => e.id)); assert(!w.entries.some(e => e.refundOf && allIds.has(e.refundOf) && !allIds.has(e.id)), 'Remove linked refunds before deleting their original expense'); w.entries = w.entries.filter(e => !allIds.has(e.id)); return removed; }
 export function restoreEntries(w, rows) { w.entries.push(...structuredClone(rows)); }

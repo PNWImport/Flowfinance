@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (everyday use)
+
+- V3: edit a transaction in place. Each income, expense and refund row has an Edit button that loads it
+  into the form; saving updates it under the same ID, so refunds, import batches and tax reviews still
+  point at it (an edited tax-reviewed entry shows as needing review again). A cleared entry keeps its
+  account, date and amount until it is marked pending. Transfers stay delete-and-re-enter, so both legs
+  always change together. Cancel edit leaves the entry untouched.
+- V3: category suggestions. Category fields on transactions, budgets and schedules suggest categories
+  already in use, and a category typed in a different case ("food") is saved with the existing spelling
+  ("Food"), so one category never splits into two.
+- V3 Flow Intelligence: a recurring charge whose expected date has passed now reads "expected
+  2026-12-02, not seen yet" instead of "estimated next" with a past date.
+
 ### Security
 
 - **V2: AI insights could execute script (XSS).** The reply was inserted as HTML, and it is shaped by
@@ -79,7 +92,7 @@ Found by going through V3 as a brand-new user:
 - Chart axes use round steps ("1,000.00 / 2,000.00") instead of arbitrary fractions of the maximum.
 - Desktop sidebar: the menu fades at its bottom edge when more items are below, and the last item is
   never left faded once scrolled into view.
-- Two regression scenarios cover all of the above (27 browser scenarios in total).
+- Two regression scenarios cover all of the above (27 browser scenarios at the time; 28 with in-place editing).
 
 ### Fixed (cross-browser)
 
