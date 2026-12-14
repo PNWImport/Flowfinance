@@ -40,7 +40,13 @@ import {
   markCleared,
 } from '../../v3/dist/planning.js';
 import { reviewTax, latestReviews, taxBasis } from '../../v3/dist/tax.js';
-import { recurringCandidates } from '../../v3/dist/intelligence.js';
+import {
+  recurringCandidates,
+  learnedCategories,
+  suggestCategories,
+  budgetAlerts,
+  insights,
+} from '../../v3/dist/intelligence.js';
 import { bigWorkspace } from './fixture.mjs';
 import { encryptBackup, decryptBackup } from '../../v3/dist/backup.js';
 import { migrateLegacy } from '../../v3/dist/migration.js';
@@ -681,6 +687,80 @@ describe('planning + review queries', () => {
     const c = recurringCandidates(w, '2024-07-20');
     assert.equal(c.length, 1);
     assert.equal(c[0].cadence, 'monthly');
+  });
+  test('suggestCategories fills defaults from a clear majority of own history', () => {
+    const { w, add } = seeded();
+    add('chk', 'expense', '2024-03-01', 'Corner Cafe', 500, { category: 'Dining' });
+    add('chk', 'expense', '2024-03-08', 'corner  cafe', 600, { category: 'Dining' });
+    add('chk', 'expense', '2024-03-09', 'Corner Cafe', 700, { category: 'Groceries' });
+    add('chk', 'expense', '2024-03-10', 'Once Shop', 700, { category: 'Gifts' });
+    add('chk', 'expense', '2024-03-11', 'Tie Shop', 700, { category: 'A' });
+    add('chk', 'expense', '2024-03-12', 'Tie Shop', 700, { category: 'B' });
+    const learned = learnedCategories(w);
+    assert.equal(learned.get(JSON.stringify(['expense', 'corner cafe'])).category, 'Dining');
+    assert.equal(
+      learned.has(JSON.stringify(['expense', 'once shop'])),
+      false,
+      'one observation is not enough'
+    );
+    assert.equal(
+      learned.has(JSON.stringify(['expense', 'tie shop'])),
+      false,
+      'a tie is not a majority'
+    );
+    const csv =
+      'Date,Description,Amount,Category\n2024-04-01,CORNER CAFE,-5.00,\n2024-04-02,Corner Cafe,-6.00,Travel\n2024-04-03,Once Shop,-1.00,\n2024-04-04,Corner Cafe,7.00,\n';
+    const map = {
+      date: 'Date',
+      description: 'Description',
+      amount: 'Amount',
+      category: 'Category',
+      dateFormat: 'iso',
+      positive: 'income',
+    };
+    const p = previewCSV(w, csv, 'chk', map);
+    const rows = suggestCategories(w, p.rows);
+    assert.equal(rows[0].entry.category, 'Dining');
+    assert.deepEqual(rows[0].learned, { from: 'Uncategorized', count: 2, total: 3 });
+    assert.equal(p.rows[0].entry.category, 'Uncategorized', 'original preview untouched');
+    assert.equal(rows[1].entry.category, 'Travel', 'explicit file category wins');
+    assert.equal(rows[2].learned, undefined);
+    assert.equal(rows[3].entry.kind, 'income');
+    assert.equal(rows[3].learned, undefined, 'expense history never categorizes income');
+    const batch = commitPreview(w, { ...p, rows }, [rows[0].line]);
+    assert.ok(batch);
+    assert.equal(w.entries.at(-1).category, 'Dining');
+    validate(w);
+  });
+  test('budgetAlerts flags budgets at 80% or more with days left', () => {
+    const { w, add } = seeded();
+    setBudget(w, { month: '2024-03', currency: 'USD', category: 'Dining', limitMinor: 10000 });
+    setBudget(w, { month: '2024-03', currency: 'USD', category: 'Fuel', limitMinor: 10000 });
+    setBudget(w, { month: '2024-03', currency: 'USD', category: 'Fun', limitMinor: 10000 });
+    setBudget(w, { month: '2024-03', currency: 'USD', category: 'Zero', limitMinor: 0 });
+    add('chk', 'expense', '2024-03-02', 'Cafe', 8000, { category: 'Dining' });
+    add('chk', 'expense', '2024-03-03', 'Pump', 12000, { category: 'Fuel' });
+    add('chk', 'expense', '2024-03-04', 'Show', 7999, { category: 'Fun' });
+    add('chk', 'expense', '2024-03-05', 'Thing', 100, { category: 'Zero' });
+    const a = budgetAlerts(w, '2024-03-19');
+    assert.deepEqual(
+      a.map((b) => [b.category, b.percent, b.daysLeft, b.over]),
+      [
+        ['Fuel', 120, 12, true],
+        ['Dining', 80, 12, false],
+      ]
+    );
+    assert.equal(budgetAlerts(w, '2024-03-19', 79).length, 3);
+    const signals = insights(w, '2024-03-19');
+    assert.ok(
+      signals.some(
+        (s) => s.id.startsWith('budget-near-') && s.title === 'Dining: 80% of budget used'
+      )
+    );
+    assert.ok(
+      !signals.some((s) => s.id.startsWith('budget-near-') && s.title.startsWith('Fuel')),
+      'over-budget is reported once'
+    );
   });
   test('coverage accepts shared batch counts', async () => {
     const { w } = ws();
