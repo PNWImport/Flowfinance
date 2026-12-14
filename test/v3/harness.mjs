@@ -42,6 +42,7 @@ export async function createSuite() {
       viewport: opts.viewport ?? { width: 1280, height: 860 },
       acceptDownloads: true,
       serviceWorkers: opts.serviceWorkers ?? 'block',
+      colorScheme: opts.colorScheme ?? 'light',
     });
     const page = await ctx.newPage();
     const errors = [],

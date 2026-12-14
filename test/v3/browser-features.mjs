@@ -1198,4 +1198,41 @@ await scenario(
   }
 );
 
+await scenario(
+  'dark mode: follows the system, neutral surfaces, toggle is remembered',
+  async (page) => {
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    assert((await theme()) === 'dark', 'system dark preference not followed');
+    // theme.js runs before the stylesheet, so the first paint is already dark.
+    const order = await page.evaluate(() =>
+      [...document.head.children].map((e) => e.getAttribute('src') ?? e.getAttribute('href'))
+    );
+    assert(
+      order.indexOf('dist/theme.js') !== -1 &&
+        order.indexOf('dist/theme.js') < order.indexOf('style.css'),
+      `theme script must precede the stylesheet: ${order}`
+    );
+    const rgb = (sel) =>
+      page.$eval(sel, (e) =>
+        getComputedStyle(e).backgroundColor.match(/\d+/g).slice(0, 3).map(Number)
+      );
+    for (const sel of ['body', 'aside', 'main article']) {
+      const [r, g, b] = await rgb(sel);
+      assert(
+        Math.max(r, g, b) - Math.min(r, g, b) <= 8,
+        `${sel} background is tinted: ${[r, g, b]}`
+      );
+      assert(Math.max(r, g, b) < 60, `${sel} background is not dark: ${[r, g, b]}`);
+    }
+    await page.click('#theme');
+    assert((await theme()) === 'light', 'toggle did not switch to light');
+    await page.reload();
+    assert((await theme()) === 'light', 'explicit light choice should beat the system setting');
+    await page.click('#theme');
+    await page.reload();
+    assert((await theme()) === 'dark', 'explicit dark choice not remembered');
+  },
+  { colorScheme: 'dark' }
+);
+
 await finish();
