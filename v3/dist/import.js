@@ -58,6 +58,9 @@ const fingerprint = (e) => JSON.stringify([e.accountId, e.currency, e.date, e.de
 export function previewCSV(w, text, accountId, mapping, delimiter = ',') {
     const rows = parseCSV(text, delimiter);
     const headers = rows.shift();
+    // Exports such as Robinhood's end with a one-cell disclaimer line; it is not a transaction.
+    while (headers && headers.length > 1 && rows.length && rows[rows.length - 1].filter(v => v.trim()).length < 2)
+        rows.pop();
     return previewTable(w, headers, rows, accountId, mapping, 2);
 }
 /** Shared by CSV and OFX intake. A row may be `{ error }` for a record its reader already rejected; `firstLine` numbers rows for review. */
@@ -75,9 +78,9 @@ export function previewTable(w, headers, rows, accountId, mapping, firstLine = 2
         try {
             assert(Array.isArray(r), r?.error ?? 'Invalid record');
             assert(r.length === headers.length, 'Column count differs from header');
-            const description = r[desc].trim();
+            const description = r[desc].trim().replace(/\s*[\r\n]+\s*/g, ' · ');
             assert(description && description.length <= 200, 'Invalid description');
-            const read = (raw) => minor(raw.trim().replace(/^\(([^()]+)\)$/, '-$1').replace(/^([+-]?)\$/, '$1').replace(/^([+-]?\d{1,3}(?:,\d{3})+)(\.\d+)?$/, (_, whole, frac) => whole.replace(/,/g, '') + (frac ?? '')), a.currency);
+            const read = (raw) => (assert(raw.trim() !== '', 'No amount on this row (not a cash transaction)'), minor(raw.trim().replace(/^\(([^()]+)\)$/, '-$1').replace(/^([+-]?)\$/, '$1').replace(/^([+-]?\d{1,3}(?:,\d{3})+)(\.\d+)?$/, (_, whole, frac) => whole.replace(/,/g, '') + (frac ?? '')), a.currency));
             let n;
             let splitKind;
             if (amt !== undefined)

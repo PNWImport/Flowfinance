@@ -1,7 +1,7 @@
 import { account, assert, dateISO, add, uid, validate } from './domain.js';
 import { parseCSV, previewCSV, previewTable, commitPreview, rollbackImport } from './import.js';
 import { isOFX, decodeOFX, parseOFX } from './ofx.js';
-const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint', 'ofx'];
+const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint', 'robinhood', 'ofx'];
 const normalized = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 export function validateStatements(w) { if (w.statements === undefined)
     return; assert(Array.isArray(w.statements) && w.statements.length <= 10000, 'Invalid statement registry'); const ids = new Set(); for (const b of w.statements) {
@@ -25,7 +25,70 @@ export function detectMapping(headers, profile) { assert(profiles.includes(profi
     const x = h.get(n);
     if (x !== undefined)
         return x;
-} assert(!required, 'No matching column: ' + names.join(' / ')); return ''; }; const date = pick(profile === 'chase-checking' ? ['posting date'] : profile === 'chase-card' ? ['transaction date'] : ['date', 'transaction date', 'posting date', 'posted date']); const description = pick(['description', 'merchant', 'payee', 'name', 'original description']); const amount = pick(['amount', 'transaction amount', 'value'], false); const debit = pick(['debit', 'withdrawal', 'withdrawals', 'money out'], false), credit = pick(['credit', 'deposit', 'deposits', 'money in'], false); assert(amount || debit || credit, 'No matching amount or debit/credit column'); const direction = profile === 'mint' ? pick(['transaction type', 'type']) : ''; return { date, description, amount, ...(!amount ? { debit: debit || undefined, credit: credit || undefined } : {}), direction: direction || undefined, category: pick(['category'], false) || undefined, sourceId: pick(['transaction id', 'reference number', 'fitid'], false) || undefined, dateFormat: profile === 'generic' ? 'iso' : 'mdy', positive: 'income' }; }
+} assert(!required, 'No matching column: ' + names.join(' / ')); return ''; }; const date = pick(profile === 'chase-checking' ? ['posting date'] : profile === 'chase-card' ? ['transaction date'] : profile === 'robinhood' ? ['activity date'] : ['date', 'transaction date', 'posting date', 'posted date', 'post date', 'activity date', 'booking date', 'trans date']); const description = pick(['description', 'merchant', 'payee', 'name', 'original description']); const amount = pick(['amount', 'transaction amount', 'value'], false); const debit = pick(['debit', 'withdrawal', 'withdrawals', 'money out'], false), credit = pick(['credit', 'deposit', 'deposits', 'money in'], false); assert(amount || debit || credit, 'No matching amount or debit/credit column'); const direction = profile === 'mint' ? pick(['transaction type', 'type']) : ''; return { date, description, amount, ...(!amount ? { debit: debit || undefined, credit: credit || undefined } : {}), direction: direction || undefined, category: (profile === 'robinhood' ? pick(['trans code']) : pick(['category'], false)) || undefined, sourceId: pick(['transaction id', 'reference number', 'fitid'], false) || undefined, dateFormat: profile === 'generic' ? 'iso' : 'mdy', positive: 'income' }; }
+/**
+ * Known export layouts, matched by their full header set (case and spacing ignored). A preset is picked
+ * only when every listed header is present; the largest matching signature wins. Robinhood's layout is
+ * the community-documented account activity report.
+ */
+const SIGNATURES = [
+    ['chase-checking', 'Chase checking', ['details', 'posting date', 'description', 'amount', 'type', 'balance']],
+    ['chase-card', 'Chase credit card', ['transaction date', 'post date', 'description', 'category', 'type', 'amount']],
+    ['bofa-checking', 'Bank of America checking', ['date', 'description', 'amount', 'running bal.']],
+    ['bofa-card', 'Bank of America credit card', ['posted date', 'reference number', 'payee', 'address', 'amount']],
+    ['mint', 'Mint', ['date', 'description', 'original description', 'amount', 'transaction type', 'category']],
+    ['robinhood', 'Robinhood account activity', ['activity date', 'process date', 'settle date', 'instrument', 'description', 'trans code', 'quantity', 'price', 'amount']],
+];
+export function detectProfile(headers) {
+    const have = new Set(headers.map(normalized));
+    let best;
+    for (const [profile, label, need] of SIGNATURES)
+        if (need.every(n => have.has(n)) && (!best || need.length > best.need.length))
+            best = { profile, label, need };
+    return best ? { profile: best.profile, label: best.label } : { profile: 'generic', label: undefined };
+}
+/** Reads the date column's actual values: ISO, or day/month order when a value proves it (a part above 12). Ambiguous files keep `fallback` and say so. */
+export function sniffDateFormat(rows, column, fallback = 'mdy') {
+    let iso = 0, slash = 0, mdy = false, dmy = false;
+    for (const r of rows.slice(0, 500)) {
+        const v = (r[column] ?? '').trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(v))
+            iso++;
+        const m = /^(\d{1,2})[/-](\d{1,2})[/-]\d{4}$/.exec(v);
+        if (m) {
+            slash++;
+            if (Number(m[1]) > 12)
+                dmy = true;
+            if (Number(m[2]) > 12)
+                mdy = true;
+        }
+    }
+    if (iso && !slash)
+        return { dateFormat: 'iso', certain: true };
+    if (slash && !iso && mdy !== dmy)
+        return { dateFormat: mdy ? 'mdy' : 'dmy', certain: true };
+    return { dateFormat: fallback, certain: false };
+}
+/** Header row plus sample rows → preset, column mapping and date format, for the user to check before preview. */
+export function suggestImport(rows) {
+    assert(rows[0], 'File has no header');
+    const headers = rows[0];
+    const { profile, label } = detectProfile(headers);
+    const mapping = detectMapping(headers, profile);
+    const dates = sniffDateFormat(rows.slice(1), headers.indexOf(mapping.date), mapping.dateFormat === 'iso' ? 'mdy' : mapping.dateFormat);
+    return { profile, label, mapping: { ...mapping, dateFormat: dates.dateFormat }, datesCertain: dates.certain };
+}
+const ROBINHOOD_CATEGORIES = { BUY: 'Investments', SELL: 'Investments', INT: 'Interest', ACH: 'Bank transfer', GOLD: 'Fees' };
+/** Robinhood: Trans Code becomes a readable category; buys and sells are flagged so they are not imported as spending or income by default. */
+function robinhoodRows(rows) {
+    return rows.map(row => {
+        if (!row.entry)
+            return row;
+        const code = row.entry.category.trim().toUpperCase();
+        const category = ROBINHOOD_CATEGORIES[code] ?? (/DIV$/.test(code) ? 'Dividends' : row.entry.category);
+        return { ...row, entry: { ...row.entry, category }, ...(code === 'BUY' || code === 'SELL' ? { trade: true } : {}) };
+    });
+}
 /** OFX/QFX by extension, or by content for files saved without one. */
 export function isOFXFile(fileName, bytes) {
     if (/\.(ofx|qfx)$/i.test(fileName))
@@ -57,6 +120,8 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
         assert(profile !== 'ofx', 'Not an OFX/QFX file');
         const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         preview = previewCSV(w, text, accountId, mapping, delimiter);
+        if (profile === 'robinhood')
+            preview = { ...preview, rows: robinhoodRows(preview.rows) };
     }
     if (period)
         for (const row of preview.rows) {

@@ -23,6 +23,8 @@ import {
 import { parseCSV, previewCSV, commitPreview, rollbackImport } from '../../v3/dist/import.js';
 import {
   detectMapping,
+  detectProfile,
+  suggestImport,
   prepareStatement,
   commitStatement,
   undoStatement,
@@ -925,5 +927,136 @@ describe('OFX / QFX intake', () => {
     // A file without an extension is still recognized by its header.
     const sniffed = await prepareStatement(w, bytes, 'download', 'generic', 'chk', {}, undefined);
     assert.equal(sniffed.meta.profile, 'ofx');
+  });
+});
+
+describe('import auto-detection', () => {
+  test('detectProfile recognises known exports by their header set', () => {
+    const p = (h) => detectProfile(h).profile;
+    assert.equal(
+      p(['Details', 'Posting Date', 'Description', 'Amount', 'Type', 'Balance', 'Check or Slip #']),
+      'chase-checking'
+    );
+    assert.equal(
+      p(['Transaction Date', 'Post Date', 'Description', 'Category', 'Type', 'Amount', 'Memo']),
+      'chase-card'
+    );
+    assert.equal(p(['Date', 'Description', 'Amount', 'Running Bal.']), 'bofa-checking');
+    assert.equal(p(['Posted Date', 'Reference Number', 'Payee', 'Address', 'Amount']), 'bofa-card');
+    assert.equal(
+      p([
+        'Date',
+        'Description',
+        'Original Description',
+        'Amount',
+        'Transaction Type',
+        'Category',
+        'Account Name',
+      ]),
+      'mint'
+    );
+    assert.equal(
+      p([
+        'Activity Date',
+        'Process Date',
+        'Settle Date',
+        'Account Type',
+        'Instrument',
+        'Description',
+        'Trans Code',
+        'Quantity',
+        'Price',
+        'Amount',
+        'Suppressed',
+      ]),
+      'robinhood',
+      'extra columns in newer exports still match'
+    );
+    assert.equal(p(['Date', 'Description', 'Amount']), 'generic');
+    assert.equal(
+      p([' DATE ', 'description', 'AMOUNT', 'running  bal.']),
+      'bofa-checking',
+      'case and spacing ignored'
+    );
+  });
+  test('suggestImport reads the date format from the values', () => {
+    const fmt = (dates) => {
+      const s = suggestImport([
+        ['Date', 'Description', 'Amount'],
+        ...dates.map((d) => [d, 'x', '-1']),
+      ]);
+      return [s.mapping.dateFormat, s.datesCertain];
+    };
+    assert.deepEqual(fmt(['2024-01-05', '2024-01-06']), ['iso', true]);
+    assert.deepEqual(fmt(['01/05/2024', '01/25/2024']), ['mdy', true]);
+    assert.deepEqual(fmt(['25/01/2024', '05/01/2024']), ['dmy', true]);
+    assert.deepEqual(
+      fmt(['01/05/2024', '02/06/2024']),
+      ['mdy', false],
+      'ambiguous dates are flagged'
+    );
+    assert.deepEqual(
+      fmt(['2024-01-05', '01/25/2024']),
+      ['mdy', false],
+      'mixed formats are flagged'
+    );
+    const generic = suggestImport([
+      ['Booking Date', 'Payee', 'Debit', 'Credit'],
+      ['2024-01-05', 'x', '1.00', ''],
+    ]);
+    assert.deepEqual(
+      [
+        generic.profile,
+        generic.mapping.date,
+        generic.mapping.description,
+        generic.mapping.debit,
+        generic.mapping.credit,
+      ],
+      ['generic', 'Booking Date', 'Payee', 'Debit', 'Credit']
+    );
+  });
+  test('Robinhood: readable categories, trades flagged, multi-line descriptions and footer handled', async () => {
+    const { w } = ws();
+    const csv = [
+      '"Activity Date","Process Date","Settle Date","Instrument","Description","Trans Code","Quantity","Price","Amount"',
+      '"1/16/2024","1/16/2024","1/18/2024","AAPL","Apple',
+      'CUSIP: 037833100","Buy","2","$185.00","($370.00)"',
+      '"1/12/2024","1/12/2024","1/12/2024","","ACH Deposit","ACH","","","$1,000.00"',
+      '"1/10/2024","1/10/2024","1/10/2024","MSFT","Cash Div: R/D 2024-01-01 P/D 2024-01-10","CDIV","","","$7.50"',
+      '"1/9/2024","1/9/2024","1/9/2024","","Interest Payment","INT","","","$0.42"',
+      '"1/8/2024","1/8/2024","1/8/2024","TSLA","Stock split","SPL","2","",""',
+      '',
+      '"","","","","","","","","","The data provided is for informational purposes only."',
+    ].join('\n');
+    const rows = parseCSV(csv);
+    const s = suggestImport(rows);
+    assert.equal(s.profile, 'robinhood');
+    assert.deepEqual(
+      [s.mapping.date, s.mapping.category, s.mapping.dateFormat],
+      ['Activity Date', 'Trans Code', 'mdy']
+    );
+    const p = await prepareStatement(
+      w,
+      new TextEncoder().encode(csv),
+      'rh.csv',
+      'robinhood',
+      'chk',
+      s.mapping,
+      undefined
+    );
+    const r = p.preview.rows;
+    assert.equal(r.length, 5, 'disclaimer footer dropped');
+    assert.deepEqual(
+      r
+        .filter((x) => x.entry)
+        .map((x) => [x.entry.description, x.entry.category, x.entry.deltaMinor, !!x.trade]),
+      [
+        ['Apple · CUSIP: 037833100', 'Investments', -37000, true],
+        ['ACH Deposit', 'Bank transfer', 100000, false],
+        ['Cash Div: R/D 2024-01-01 P/D 2024-01-10', 'Dividends', 750, false],
+        ['Interest Payment', 'Interest', 42, false],
+      ]
+    );
+    assert.match(r[4].error, /No amount on this row/);
   });
 });

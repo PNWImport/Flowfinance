@@ -1254,7 +1254,7 @@ await scenario(
     // Stand-in for the browser folder picker: a read-only folder with two statements and a stray file.
     await page.addInitScript(
       ({ ofx, csv }) => {
-        const file = (name, text, t) => new File([text], name, { lastModified: t });
+        const file = (name, text, t) => new window.File([text], name, { lastModified: t });
         const files = [
           file('march.ofx', ofx, Date.UTC(2024, 3, 2)),
           file('feb.csv', csv, Date.UTC(2024, 2, 2)),
@@ -1300,7 +1300,7 @@ await scenario(
     );
 
     await page.getByRole('button', { name: 'Review march.ofx' }).click();
-    await expectStatus(page, /march\.ofx is ready in the import form/);
+    await expectStatus(page, /march\.ofx: OFX\/QFX statement detected/);
     await act(page, () => page.click('#detect-columns'), /need no column mapping/);
     await page.click('#import-form button[type=submit]');
     await expectStatus(page, /2 rows reviewed/);
@@ -1351,6 +1351,69 @@ await scenario(
       /No folder chosen yet/.test(await text(page, '#inbox-where')),
       'forget resets the inbox'
     );
+  }
+);
+
+await scenario(
+  'import auto-detects the bank layout and date format from the file',
+  async (page, { scratch }) => {
+    await go(page, 'accounts');
+    await open(page, 'account-editor');
+    await page.fill('#account-form [name=name]', 'Brokerage cash');
+    await act(page, () => page.click('#account-form button[type=submit]'), /account created/);
+    await go(page, 'imports');
+
+    const rh = join(scratch, 'robinhood.csv');
+    await writeFile(
+      rh,
+      [
+        '"Activity Date","Process Date","Settle Date","Instrument","Description","Trans Code","Quantity","Price","Amount"',
+        '"1/16/2024","1/16/2024","1/18/2024","AAPL","Apple\nCUSIP: 037833100","Buy","2","$185.00","($370.00)"',
+        '"1/12/2024","1/12/2024","1/12/2024","","ACH Deposit","ACH","","","$1,000.00"',
+        '"1/10/2024","1/10/2024","1/10/2024","MSFT","Cash Div","CDIV","","","$7.50"',
+        '',
+        '"","","","","","","","","","The data provided is for informational purposes only."',
+      ].join('\n')
+    );
+    await page.setInputFiles('#import-form [name=file]', rh);
+    await expectStatus(page, /robinhood\.csv: looks like a Robinhood account activity export/);
+    const field = (n) => page.inputValue(`#import-form [name=${n}]`);
+    assert(
+      (await field('profile')) === 'robinhood' &&
+        (await field('date')) === 'Activity Date' &&
+        (await field('category')) === 'Trans Code' &&
+        (await field('dateFormat')) === 'mdy',
+      `form not filled: ${[await field('profile'), await field('date'), await field('category'), await field('dateFormat')]}`
+    );
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /3 rows reviewed/);
+    const preview = await text(page, '#preview');
+    assert(/Trade: not selected by default/.test(preview), `trade not flagged: ${preview}`);
+    assert(
+      /2 selected/.test(await text(page, '#import-summary')),
+      'only cash movements preselected'
+    );
+    await page.click('#commit-import');
+    await expectStatus(page, /2 rows imported/);
+
+    // A day-first generic export: the date format is read from the values.
+    const eu = join(scratch, 'bank.csv');
+    await writeFile(
+      eu,
+      'Booking Date,Payee,Amount\n25/01/2024,Bakery,-3.20\n03/02/2024,Salary,2000\n'
+    );
+    await page.setInputFiles('#import-form [name=file]', eu);
+    await expectStatus(page, /bank\.csv: columns recognised/);
+    assert(
+      (await field('profile')) === 'generic' &&
+        (await field('date')) === 'Booking Date' &&
+        (await field('description')) === 'Payee' &&
+        (await field('dateFormat')) === 'dmy',
+      'generic columns or day-first dates not detected'
+    );
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /2 rows reviewed/);
+    assert(/2024-02-03/.test(await text(page, '#preview')), '03/02/2024 should read as 3 February');
   }
 );
 

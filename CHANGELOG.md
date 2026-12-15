@@ -27,6 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: import auto-detection. Picking a CSV or TSV (directly or from the statement inbox) reads its
+  header row and fills in the bank preset, the column mapping and the date format; it says which
+  layout it recognised and flags dates that could be month-first or day-first. Nothing is imported
+  until you preview and confirm. Recognised layouts: Chase checking and credit card, Bank of America
+  checking and credit card, Mint, and Robinhood; other files get a best-effort column guess.
+- V3: Robinhood account activity preset. Trans codes become readable categories (Dividends,
+  Interest, Bank transfer, Fees), multi-line descriptions are joined, the closing disclaimer line is
+  skipped, and buys and sells are listed but not selected, since they are investments rather than
+  spending or income. Rows with no cash amount (such as stock splits) are shown as not importable.
 - V3: statement inbox. Choose the folder your bank downloads land in (Chrome and Edge) and the Import
   page lists its CSV, TSV, OFX and QFX files, marks the ones already imported by file fingerprint,
   and loads a new one into the import form in one click. The folder is remembered and checked when
@@ -110,6 +119,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reformatted once to match (no logic changes).
 - `npm run test:browser` runs every browser suite (V2 and V3); it previously pointed at a script
   that was never committed.
+
+### Fixed (tooling)
+
+- The statement inbox browser test used a browser-only global without `window.`, which failed lint
+  on main. Lint results in local checks are now read from the exit code.
 
 ### Fixed (dark mode)
 

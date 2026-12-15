@@ -2,7 +2,7 @@ import { isPristine } from './lifecycle.js';
 import { emptyOpportunities, compareOffer, saveOffer, removeOffer, toggleSaved, loadSampleOffers, readSEC, readTreasury } from './opportunities.js';
 import { emptyCredit, newCreditSession, sealCredit, openCredit, archivePDF, recoverPDF, addReport, addObservation, addInquiry, removeReport, removeObservation, removeInquiry, utilization, compareReports, refreshStatus, addCase, updateCase, disputeDraft } from './credit.js';
 import { taxReport, taxBasis, reviewTax, taxCSV, taxSummaryCSV, taxCoverageCSV, acceptTaxSuggestions } from './tax.js';
-import { detectMapping, readStatement, isOFXFile, prepareStatement, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
+import { detectMapping, suggestImport, readStatement, isOFXFile, prepareStatement, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
 import { annualComparison, annualCSV, annualTimeline, suggestCategory, addAnnualSample } from './annual.js';
 import { EvidenceIndex } from './evidence.js';
 import { propose, prepareApproval, verifyReceipts, dueCandidates, decisionsAsOf } from './decisions.js';
@@ -335,8 +335,7 @@ function loadIntoImport(file) {
     input.files = dt.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
     el('import-form').scrollIntoView({ block: 'start' });
-    document.querySelector('#import-form [name=accountId]').focus();
-    status(`${file.name} is ready in the import form. Check the destination account, then select Preview import.`);
+    document.querySelector('#import-form [name=accountId]').focus(); // the file's change handler reports what was detected
 }
 function renderImports() {
     const batches = el('batches');
@@ -394,7 +393,7 @@ function renderPreview() { const root = el('preview'); const summary = el('impor
     summary.append(make('p', `${learned} ${learned === 1 ? 'category' : 'categories'} filled in from your own history. Review them below; nothing leaves this device.`)); const totalPages = Math.max(1, Math.ceil(rows.length / 100)); previewPage = Math.min(previewPage, totalPages - 1); const refresh = () => { el('commit-import').disabled = !chosen.size; summary.querySelector('p').textContent = `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`; }; table(root, ['Select', 'Row', 'Date', 'Description', 'Category', 'Amount', 'Review'], rows.slice(previewPage * 100, (previewPage + 1) * 100).map(row => { const check = make('input'); check.type = 'checkbox'; check.dataset.line = String(row.line); check.checked = !!row.entry && chosen.has(row.line); check.addEventListener('change', () => { if (check.checked)
     chosen.add(row.line);
 else
-    chosen.delete(row.line); refresh(); }); check.disabled = !row.entry || row.duplicateReason === 'source-conflict' || row.duplicateReason === 'source-match'; check.setAttribute('aria-label', `Import row ${row.line}`); return [check, String(row.line), row.entry?.date ?? '', row.entry?.description ?? '', row.learned ? `${row.entry.category} · learned from ${row.learned.count} past` : row.entry?.category ?? '', row.entry ? money(row.entry.deltaMinor, row.entry.currency) : '', row.error ?? (row.duplicateReason === 'source-conflict' ? 'Source ID conflict' : row.duplicateReason === 'source-match' ? 'Source ID already imported' : row.duplicate ? 'Possible duplicate' : 'Ready')]; })); const prev = btn('Previous', () => { previewPage--; renderPreview(); }), next = btn('Next', () => { previewPage++; renderPreview(); }); prev.disabled = previewPage === 0; next.disabled = previewPage === totalPages - 1; nav.append(prev, make('span', `Page ${previewPage + 1} / ${totalPages}`), next, btn('Select ready rows', () => { chosen = new Set(rows.filter(r => r.entry && !r.duplicate).map(r => r.line)); renderPreview(); }), btn('Clear selection', () => { chosen.clear(); renderPreview(); })); }
+    chosen.delete(row.line); refresh(); }); check.disabled = !row.entry || row.duplicateReason === 'source-conflict' || row.duplicateReason === 'source-match'; check.setAttribute('aria-label', `Import row ${row.line}`); return [check, String(row.line), row.entry?.date ?? '', row.entry?.description ?? '', row.learned ? `${row.entry.category} · learned from ${row.learned.count} past` : row.entry?.category ?? '', row.entry ? money(row.entry.deltaMinor, row.entry.currency) : '', row.error ?? (row.duplicateReason === 'source-conflict' ? 'Source ID conflict' : row.duplicateReason === 'source-match' ? 'Source ID already imported' : row.duplicate ? 'Possible duplicate' : row.trade ? 'Trade: not selected by default' : 'Ready')]; })); const prev = btn('Previous', () => { previewPage--; renderPreview(); }), next = btn('Next', () => { previewPage++; renderPreview(); }); prev.disabled = previewPage === 0; next.disabled = previewPage === totalPages - 1; nav.append(prev, make('span', `Page ${previewPage + 1} / ${totalPages}`), next, btn('Select ready rows', () => { chosen = new Set(rows.filter(r => r.entry && !r.duplicate && !r.trade).map(r => r.line)); renderPreview(); }), btn('Clear selection', () => { chosen.clear(); renderPreview(); })); }
 function renderStatementRegistry() { const root = el('statement-registry'); const year = Number(el('coverage-year').value) || new Date().getFullYear(); root.replaceChildren(); if (!Number.isInteger(year) || year < 2 || year > 9999) {
     empty(root, 'Enter a valid year.');
     return;
@@ -490,6 +489,8 @@ async function init() {
     const intakeForm = el('import-form');
     el('coverage-year').value = String(new Date().getFullYear());
     el('coverage-year').addEventListener('change', renderStatementRegistry);
+    const applyMapping = (mapping) => { for (const name of ['date', 'description', 'amount', 'debit', 'credit', 'direction', 'category', 'sourceId', 'dateFormat', 'positive'])
+        intakeForm.elements.namedItem(name).value = mapping[name] ?? ''; };
     const fileAndFormat = (f) => { const file = f.get('file'); assert(file instanceof File && file.size > 0 && file.size <= 5_000_000, 'Choose a CSV, TSV, OFX or QFX file under 5 MB'); return { file, delimiter: (file.name.toLowerCase().endsWith('.tsv') ? '\t' : ',') }; };
     el('inbox-choose').addEventListener('click', () => void run(async () => {
         let handle;
@@ -534,13 +535,34 @@ async function init() {
     el('detect-columns').addEventListener('click', () => void run(async () => { const f = new FormData(intakeForm), { file, delimiter } = fileAndFormat(f); if (isOFXFile(file.name, new Uint8Array(await file.slice(0, 4096).arrayBuffer()))) {
         status('OFX and QFX files need no column mapping. Select Preview import.');
         return;
-    } const rows = readStatement(await file.text(), delimiter); assert(rows[0], 'File has no header'); const mapping = detectMapping(rows[0], value(f, 'profile')); preview = undefined; intake = undefined; chosen.clear(); renderPreview(); for (const name of ['date', 'description', 'amount', 'debit', 'credit', 'direction', 'category', 'sourceId', 'dateFormat', 'positive']) {
-        const field = intakeForm.elements.namedItem(name);
-        field.value = mapping[name] ?? '';
-    } status('Columns suggested. Verify mapping, sign convention and date format before preview.'); }));
+    } const rows = readStatement(await file.text(), delimiter); assert(rows[0], 'File has no header'); const mapping = detectMapping(rows[0], value(f, 'profile')); preview = undefined; intake = undefined; chosen.clear(); renderPreview(); applyMapping(mapping); status('Columns suggested. Verify mapping, sign convention and date format before preview.'); }));
+    // Picking a file (directly or from the statement inbox) reads its header row and fills in the preset and columns.
+    // Nothing is imported: the user still checks the form and the preview.
+    intakeForm.elements.namedItem('file').addEventListener('change', () => void run(async () => {
+        const file = intakeForm.elements.namedItem('file').files?.[0];
+        if (!file || file.size === 0 || file.size > 5_000_000)
+            return;
+        if (isOFXFile(file.name, new Uint8Array(await file.slice(0, 4096).arrayBuffer()))) {
+            status(`${file.name}: OFX/QFX statement detected. No column mapping needed; check the destination account, then select Preview import.`);
+            return;
+        }
+        let s;
+        try {
+            s = suggestImport(readStatement(await file.text(), file.name.toLowerCase().endsWith('.tsv') ? '\t' : ','));
+        }
+        catch {
+            status(`${file.name}: could not recognise the columns automatically. Fill in the column names below.`);
+            return;
+        }
+        intakeForm.elements.namedItem('profile').value = s.profile;
+        applyMapping(s.mapping);
+        const dates = s.datesCertain ? '' : ` Dates could be month-first or day-first; check Date format (set to ${s.mapping.dateFormat === 'dmy' ? 'DD/MM/YYYY' : s.mapping.dateFormat === 'iso' ? 'YYYY-MM-DD' : 'MM/DD/YYYY'}).`;
+        const trades = s.profile === 'robinhood' ? ' Buys and sells will be listed but not selected, because they are not spending or income.' : '';
+        status(`${file.name}: ${s.label ? `looks like a ${s.label} export` : 'columns recognised'}. Preset, columns and date format filled in; check them, then select Preview import.${dates}${trades}`);
+    }));
     intakeForm.addEventListener('change', () => { preview = undefined; intake = undefined; chosen.clear(); renderPreview(); });
     bindForm('import-form', async (f) => { const { file, delimiter } = fileAndFormat(f); const mapping = { date: value(f, 'date'), description: value(f, 'description'), amount: value(f, 'amount'), debit: value(f, 'debit') || undefined, credit: value(f, 'credit') || undefined, direction: value(f, 'direction') || undefined, category: value(f, 'category') || undefined, sourceId: value(f, 'sourceId') || undefined, dateFormat: value(f, 'dateFormat'), positive: value(f, 'positive') }; const from = value(f, 'coverageFrom'), to = value(f, 'coverageTo'); assert(!!from === !!to, 'Enter both statement dates or neither'); intake = await prepareStatement(w, new Uint8Array(await file.arrayBuffer()), file.name, value(f, 'profile'), value(f, 'accountId'), mapping, from ? { from, to } : undefined, f.has('coverageConfirmed'), delimiter); if (f.has('learnCategories'))
-        intake = { ...intake, preview: { ...intake.preview, rows: suggestCategories(w, intake.preview.rows) } }; preview = intake.preview; previewPage = 0; chosen = new Set(preview.rows.filter(r => r.entry && !r.duplicate).map(r => r.line)); renderPreview(); status(`${preview.rows.length} rows reviewed. Select the rows you want to import.`); });
+        intake = { ...intake, preview: { ...intake.preview, rows: suggestCategories(w, intake.preview.rows) } }; preview = intake.preview; previewPage = 0; chosen = new Set(preview.rows.filter(r => r.entry && !r.duplicate && !r.trade).map(r => r.line)); renderPreview(); status(`${preview.rows.length} rows reviewed. Select the rows you want to import.`); });
     el('commit-import').addEventListener('click', () => void run(async () => { assert(intake, 'Preview missing'); const p = intake, selected = [...chosen]; await mutate(x => commitStatement(x, p, selected), `${selected.length} rows imported.`); }, el('commit-import')).finally(() => renderPreview()));
     bindForm('migration-form', async (f) => { assert(isPristine(w), 'Migration requires an empty V3 workspace including no ancillary records'); const file = f.get('file'); assert(file instanceof File && file.size <= 20_000_000, 'Choose a legacy JSON export under 20 MB'); const revision = w.revision; const data = migrateLegacy(await file.text(), { currency: value(f, 'currency'), balanceMode: value(f, 'balanceMode') }); migration = { data, revision }; renderMigration(); status('Review the migrated balances and limitations before importing.'); });
     el('commit-migration').addEventListener('click', () => void run(async () => { assert(migration, 'Migration preview missing'); assert(isPristine(w), 'Migration requires an empty V3 workspace including no ancillary records'); if (!confirm('Import these core records into the separate V3 database? Keep the original export.'))
