@@ -23,6 +23,11 @@ import {
 import { parseCSV, previewCSV, commitPreview, rollbackImport } from '../../v3/dist/import.js';
 import {
   detectMapping,
+  detectProfile,
+  suggestImport,
+  prepareDocument,
+  suggestAccount,
+  fileNameKey,
   prepareStatement,
   commitStatement,
   undoStatement,
@@ -41,6 +46,7 @@ import {
 } from '../../v3/dist/planning.js';
 import { reviewTax, latestReviews, taxBasis } from '../../v3/dist/tax.js';
 import { parseOFX, isOFX, decodeOFX } from '../../v3/dist/ofx.js';
+import { parseStatement, findPeriod, money } from '../../v3/dist/statementtext.js';
 import {
   recurringCandidates,
   learnedCategories,
@@ -925,5 +931,402 @@ describe('OFX / QFX intake', () => {
     // A file without an extension is still recognized by its header.
     const sniffed = await prepareStatement(w, bytes, 'download', 'generic', 'chk', {}, undefined);
     assert.equal(sniffed.meta.profile, 'ofx');
+  });
+});
+
+describe('import auto-detection', () => {
+  test('detectProfile recognises known exports by their header set', () => {
+    const p = (h) => detectProfile(h).profile;
+    assert.equal(
+      p(['Details', 'Posting Date', 'Description', 'Amount', 'Type', 'Balance', 'Check or Slip #']),
+      'chase-checking'
+    );
+    assert.equal(
+      p(['Transaction Date', 'Post Date', 'Description', 'Category', 'Type', 'Amount', 'Memo']),
+      'chase-card'
+    );
+    assert.equal(p(['Date', 'Description', 'Amount', 'Running Bal.']), 'bofa-checking');
+    assert.equal(p(['Posted Date', 'Reference Number', 'Payee', 'Address', 'Amount']), 'bofa-card');
+    assert.equal(
+      p([
+        'Date',
+        'Description',
+        'Original Description',
+        'Amount',
+        'Transaction Type',
+        'Category',
+        'Account Name',
+      ]),
+      'mint'
+    );
+    assert.equal(
+      p([
+        'Activity Date',
+        'Process Date',
+        'Settle Date',
+        'Account Type',
+        'Instrument',
+        'Description',
+        'Trans Code',
+        'Quantity',
+        'Price',
+        'Amount',
+        'Suppressed',
+      ]),
+      'robinhood',
+      'extra columns in newer exports still match'
+    );
+    assert.equal(p(['Date', 'Description', 'Amount']), 'generic');
+    assert.equal(
+      p([' DATE ', 'description', 'AMOUNT', 'running  bal.']),
+      'bofa-checking',
+      'case and spacing ignored'
+    );
+  });
+  test('suggestImport reads the date format from the values', () => {
+    const fmt = (dates) => {
+      const s = suggestImport([
+        ['Date', 'Description', 'Amount'],
+        ...dates.map((d) => [d, 'x', '-1']),
+      ]);
+      return [s.mapping.dateFormat, s.datesCertain];
+    };
+    assert.deepEqual(fmt(['2024-01-05', '2024-01-06']), ['iso', true]);
+    assert.deepEqual(fmt(['01/05/2024', '01/25/2024']), ['mdy', true]);
+    assert.deepEqual(fmt(['25/01/2024', '05/01/2024']), ['dmy', true]);
+    assert.deepEqual(
+      fmt(['01/05/2024', '02/06/2024']),
+      ['mdy', false],
+      'ambiguous dates are flagged'
+    );
+    assert.deepEqual(
+      fmt(['2024-01-05', '01/25/2024']),
+      ['mdy', false],
+      'mixed formats are flagged'
+    );
+    const generic = suggestImport([
+      ['Booking Date', 'Payee', 'Debit', 'Credit'],
+      ['2024-01-05', 'x', '1.00', ''],
+    ]);
+    assert.deepEqual(
+      [
+        generic.profile,
+        generic.mapping.date,
+        generic.mapping.description,
+        generic.mapping.debit,
+        generic.mapping.credit,
+      ],
+      ['generic', 'Booking Date', 'Payee', 'Debit', 'Credit']
+    );
+  });
+  test('Robinhood: readable categories, trades flagged, multi-line descriptions and footer handled', async () => {
+    const { w } = ws();
+    const csv = [
+      '"Activity Date","Process Date","Settle Date","Instrument","Description","Trans Code","Quantity","Price","Amount"',
+      '"1/16/2024","1/16/2024","1/18/2024","AAPL","Apple',
+      'CUSIP: 037833100","Buy","2","$185.00","($370.00)"',
+      '"1/12/2024","1/12/2024","1/12/2024","","ACH Deposit","ACH","","","$1,000.00"',
+      '"1/10/2024","1/10/2024","1/10/2024","MSFT","Cash Div: R/D 2024-01-01 P/D 2024-01-10","CDIV","","","$7.50"',
+      '"1/9/2024","1/9/2024","1/9/2024","","Interest Payment","INT","","","$0.42"',
+      '"1/8/2024","1/8/2024","1/8/2024","TSLA","Stock split","SPL","2","",""',
+      '',
+      '"","","","","","","","","","The data provided is for informational purposes only."',
+    ].join('\n');
+    const rows = parseCSV(csv);
+    const s = suggestImport(rows);
+    assert.equal(s.profile, 'robinhood');
+    assert.deepEqual(
+      [s.mapping.date, s.mapping.category, s.mapping.dateFormat],
+      ['Activity Date', 'Trans Code', 'mdy']
+    );
+    const p = await prepareStatement(
+      w,
+      new TextEncoder().encode(csv),
+      'rh.csv',
+      'robinhood',
+      'chk',
+      s.mapping,
+      undefined
+    );
+    const r = p.preview.rows;
+    assert.equal(r.length, 5, 'disclaimer footer dropped');
+    assert.deepEqual(
+      r
+        .filter((x) => x.entry)
+        .map((x) => [x.entry.description, x.entry.category, x.entry.deltaMinor, !!x.trade]),
+      [
+        ['Apple · CUSIP: 037833100', 'Investments', -37000, true],
+        ['ACH Deposit', 'Bank transfer', 100000, false],
+        ['Cash Div: R/D 2024-01-01 P/D 2024-01-10', 'Dividends', 750, false],
+        ['Interest Payment', 'Interest', 42, false],
+      ]
+    );
+    assert.match(r[4].error, /No amount on this row/);
+  });
+});
+
+// Synthetic pdf.js pages: each line is [y, [x, text], [x, text], ...]; words are ~5 units per character.
+const pdfPage = (...lines) => ({
+  items: lines.flatMap(([y, ...cells]) =>
+    cells.map(([x, str]) => ({ str, x, y, w: str.length * 5, h: 10 }))
+  ),
+});
+const rows = (r) => r.transactions.map((t) => [t.date, t.description, t.amount, t.sign]);
+
+describe('PDF / OCR statement text', () => {
+  test('money tokens need two decimals and read signs and CR/DR markers', () => {
+    assert.deepEqual(money('$1,234.56'), {
+      value: '1234.56',
+      negative: false,
+      credit: false,
+      debit: false,
+    });
+    assert.equal(money('(12.00)').negative, true);
+    assert.equal(money('12.00-').negative, true);
+    assert.equal(money('12.00CR').credit, true);
+    for (const bad of ['12', '12.5', '1,23.45', '(12.00', '2024', '01/05'])
+      assert.equal(money(bad), undefined, bad);
+  });
+  test('statement periods: numeric, named, and across a year end', () => {
+    assert.deepEqual(findPeriod('Statement period 01/01/2024 - 01/31/2024'), {
+      from: '2024-01-01',
+      to: '2024-01-31',
+    });
+    assert.deepEqual(findPeriod('January 1, 2024 through January 31, 2024'), {
+      from: '2024-01-01',
+      to: '2024-01-31',
+    });
+    assert.deepEqual(findPeriod('Dec 15 - Jan 14, 2025'), { from: '2024-12-15', to: '2025-01-14' });
+    assert.equal(findPeriod('no dates here'), undefined);
+  });
+  test('column layout: withdrawals, deposits and balance columns decide the sign', () => {
+    const r = parseStatement([
+      pdfPage(
+        [10, [20, 'Statement period January 1, 2024 through January 31, 2024']],
+        [
+          40,
+          [20, 'Date'],
+          [80, 'Description'],
+          [300, 'Withdrawals'],
+          [380, 'Deposits'],
+          [460, 'Balance'],
+        ],
+        [60, [20, '01/02'], [80, 'Beginning balance'], [460, '1,000.00']],
+        [80, [20, '01/03'], [80, 'CORNER CAFE #12'], [305, '4.50'], [460, '995.50']],
+        [100, [20, '01/15'], [80, 'PAYROLL ACME INC'], [385, '2,000.00'], [460, '2,995.50']],
+        [120, [20, '01/31'], [80, 'Ending balance'], [460, '2,995.50']],
+        [140, [20, 'Total withdrawals'], [305, '4.50']]
+      ),
+    ]);
+    assert.deepEqual(r.period, { from: '2024-01-01', to: '2024-01-31' });
+    assert.deepEqual(rows(r), [
+      ['2024-01-03', 'CORNER CAFE #12', '-4.50', 'column'],
+      ['2024-01-15', 'PAYROLL ACME INC', '2000.00', 'column'],
+    ]);
+  });
+  test('running balance decides the sign when there are no column headers', () => {
+    const r = parseStatement([
+      pdfPage(
+        [10, [20, 'Account activity 03/01/2024 - 03/31/2024']],
+        [30, [20, 'Beginning balance'], [400, '500.00']],
+        [50, [20, '03/04/2024'], [80, 'Grocery Mart'], [330, '45.10'], [400, '454.90']],
+        [70, [20, '03/09/2024'], [80, 'Refund from Shop'], [330, '10.00'], [400, '464.90']]
+      ),
+    ]);
+    assert.deepEqual(rows(r), [
+      ['2024-03-04', 'Grocery Mart', '-45.10', 'balance'],
+      ['2024-03-09', 'Refund from Shop', '10.00', 'balance'],
+    ]);
+  });
+  test('credit card: section headings and printed positive purchases', () => {
+    const r = parseStatement(
+      [
+        pdfPage(
+          [10, [20, 'Opening/Closing Date Dec 15 - Jan 14, 2025']],
+          [30, [20, 'Payments and Other Credits']],
+          [50, [20, 'Dec 20'], [80, 'PAYMENT THANK YOU'], [400, '-250.00']],
+          [70, [20, 'Purchases']],
+          [90, [20, 'Dec 28'], [80, 'BOOK STORE'], [400, '23.99']],
+          [110, [20, 'Jan 3'], [80, 'GAS STATION 55'], [400, '40.00']]
+        ),
+      ],
+      { liability: true }
+    );
+    assert.deepEqual(rows(r), [
+      ['2024-12-20', 'PAYMENT THANK YOU', '250.00', 'sign'],
+      ['2024-12-28', 'BOOK STORE', '-23.99', 'section'],
+      ['2025-01-03', 'GAS STATION 55', '-40.00', 'section'],
+    ]);
+  });
+  test('two dates, CR markers, guesses, day-first dates and missing years', () => {
+    const r = parseStatement(
+      [
+        pdfPage(
+          [10, [20, 'Period 01/02/2024 - 29/02/2024']],
+          [
+            30,
+            [20, '05/02/2024'],
+            [80, '06/02/2024'],
+            [140, 'Interest'],
+            [400, '1.25'],
+            [440, 'CR'],
+          ],
+          [50, [20, '10/02/2024'], [80, 'Mystery'], [400, '9.99']]
+        ),
+      ],
+      { dateOrder: 'dmy' }
+    );
+    assert.deepEqual(rows(r), [
+      ['2024-02-05', 'Interest', '1.25', 'marker'],
+      ['2024-02-10', 'Mystery', '-9.99', 'guess'],
+    ]);
+    const noYear = parseStatement([pdfPage([10, [20, '01/05'], [80, 'Coffee'], [400, '3.00']])]);
+    assert.match(noYear.transactions[0].error, /Year not shown/);
+    const given = parseStatement([pdfPage([10, [20, '01/05'], [80, 'Coffee'], [400, '3.00']])], {
+      period: { from: '2024-01-01', to: '2024-01-31' },
+    });
+    assert.equal(given.transactions[0].date, '2024-01-05');
+  });
+  test('OCR lines carry confidence; unrecognised layouts are refused', () => {
+    const r = parseStatement([
+      {
+        lines: [
+          { y: 5, tokens: [{ t: '01/01/2024-01/31/2024', x0: 0, x1: 100, conf: 95 }] },
+          {
+            y: 10,
+            tokens: [
+              { t: '01/05/2024', x0: 0, x1: 50, conf: 96 },
+              { t: 'Bakery', x0: 60, x1: 100, conf: 90 },
+              { t: '(3.20)', x0: 300, x1: 330, conf: 62 },
+            ],
+          },
+        ],
+      },
+    ]);
+    assert.equal(r.transactions[0].amount, '-3.20');
+    assert.equal(r.transactions[0].lowConfidence, true);
+    assert.throws(
+      () => parseStatement([pdfPage([10, [20, 'Thank you for banking with us']])]),
+      /No transactions found/
+    );
+  });
+  test('prepareDocument flags guessed signs and dedupes against the ledger', async () => {
+    const { w } = ws();
+    const pages = [
+      pdfPage(
+        [10, [20, 'Statement 01/01/2024 - 01/31/2024']],
+        [30, [20, 'Date'], [80, 'Description'], [300, 'Withdrawals'], [380, 'Deposits']],
+        [50, [20, '01/03'], [80, 'Cafe'], [305, '4.50']],
+        [70, [20, 'Notes']],
+        [90, [20, '01/09'], [80, 'Unknown'], [600, '7.00']]
+      ),
+    ];
+    const bytes = new TextEncoder().encode('%PDF-1.7 synthetic');
+    const p = await prepareDocument(w, bytes, 'jan.pdf', 'chk', { pages, method: 'text' });
+    assert.equal(p.meta.profile, 'pdf');
+    assert.equal(p.preview.rows[0].entry.deltaMinor, -450);
+    assert.ok(p.preview.rows.every((r) => r.entry));
+    commitStatement(w, p, [p.preview.rows[0].line]);
+    validate(w);
+    w.revision++;
+    const again = await prepareDocument(w, bytes, 'jan.pdf', 'chk', { pages, method: 'text' });
+    assert.equal(again.preview.rows[0].duplicate, true);
+    assert.equal(again.priorFiles.length, 1);
+  });
+});
+
+describe('remembered destination account', () => {
+  const csv = (d) => new TextEncoder().encode(`Date,Description,Amount\n${d},Thing,-1.00\n`);
+  const map = {
+    date: 'Date',
+    description: 'Description',
+    amount: 'Amount',
+    dateFormat: 'iso',
+    positive: 'income',
+  };
+  const importCsv = async (w, name, accountId, date) => {
+    const p = await prepareStatement(w, csv(date), name, 'generic', accountId, map, undefined);
+    commitStatement(w, p, [2]);
+    w.revision++;
+  };
+  test('fileNameKey ignores dates, months and copy numbers but keeps account endings', () => {
+    assert.equal(fileNameKey('Chase1234_Activity_20240131.CSV'), 'chase1234-activity.csv');
+    assert.notEqual(
+      fileNameKey('Chase1234_Activity_20240131.CSV'),
+      fileNameKey('Chase5678_Activity_20240131.CSV')
+    );
+    assert.equal(
+      fileNameKey('SoFi Checking Jan 2024.csv'),
+      fileNameKey('SoFi Checking February 2025 (2).csv')
+    );
+  });
+  test('file-name history suggests the account; generic names and conflicts do not', async () => {
+    const { w } = ws();
+    assert.equal(
+      suggestAccount(w, { fileName: 'SoFi Checking Jan 2024.csv' }),
+      undefined,
+      'no history yet'
+    );
+    await importCsv(w, 'SoFi Checking Jan 2024.csv', 'chk', '2024-01-05');
+    assert.deepEqual(suggestAccount(w, { fileName: 'SoFi Checking Feb 2024.csv' }), {
+      accountId: 'chk',
+      reason: 'file-name',
+    });
+    assert.equal(suggestAccount(w, { fileName: 'SoFi Savings Feb 2024.csv' }), undefined);
+    await importCsv(w, 'transactions.csv', 'chk', '2024-01-06');
+    assert.equal(
+      suggestAccount(w, { fileName: 'transactions (3).csv' }),
+      undefined,
+      'generic names are never trusted'
+    );
+    await importCsv(w, 'SoFi Checking Mar 2024.csv', 'sav', '2024-03-05');
+    assert.equal(
+      suggestAccount(w, { fileName: 'SoFi Checking Apr 2024.csv' }),
+      undefined,
+      'history disagrees'
+    );
+  });
+  test('rolled-back imports and archived accounts are ignored', async () => {
+    const { w } = ws();
+    await importCsv(w, 'Credit Union Export 2024-01.csv', 'chk', '2024-01-05');
+    assert.ok(suggestAccount(w, { fileName: 'Credit Union Export 2024-02.csv' }));
+    undoStatement(w, w.statements[0].id);
+    assert.equal(suggestAccount(w, { fileName: 'Credit Union Export 2024-02.csv' }), undefined);
+    await importCsv(w, 'Credit Union Export 2024-03.csv', 'sav', '2024-03-05');
+    w.accounts.find((a) => a.id === 'sav').archived = true;
+    assert.equal(suggestAccount(w, { fileName: 'Credit Union Export 2024-04.csv' }), undefined);
+  });
+  test('OFX files are matched by the bank account number, not the file name', async () => {
+    const { w } = ws();
+    const p = await prepareStatement(
+      w,
+      new TextEncoder().encode(OFX1),
+      'download.qfx',
+      'generic',
+      'sav',
+      {},
+      undefined
+    );
+    assert.equal(p.meta.sourceAccount, '2333');
+    commitStatement(w, p, [1]);
+    validate(w);
+    w.revision++;
+    assert.deepEqual(
+      suggestAccount(w, { fileName: 'anything.qfx', sourceAccount: '2333', currency: 'USD' }),
+      {
+        accountId: 'sav',
+        reason: 'account-number',
+      }
+    );
+    assert.equal(
+      suggestAccount(w, { fileName: 'download.qfx', sourceAccount: '9999', currency: 'USD' }),
+      undefined
+    );
+    assert.equal(
+      suggestAccount(w, { fileName: 'anything.qfx', sourceAccount: '2333', currency: 'EUR' }),
+      undefined
+    );
+    w.statements[0].sourceAccount = '12345';
+    assert.throws(() => validate(w), /Invalid source account/);
   });
 });

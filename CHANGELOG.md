@@ -27,6 +27,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: remembered destination account. When a file is picked, FlowFinance looks at your own import
+  history and preselects the account that statements like it went to before: by the bank account
+  number for OFX/QFX (last 4 digits), otherwise by the file name with dates and counters ignored.
+  Generic names such as `transactions.csv`, a history that disagrees, archived accounts and currency
+  mismatches give no suggestion. From the statement inbox, a remembered file opens its preview
+  straight away, so a routine download is Review, check, Import. The preview now names the
+  destination account.
+- V3: PDF statements, screenshots and photos. Most bank PDFs are read exactly from their text; scanned
+  pages and images go through Tesseract OCR running in the browser. Both engines are bundled in
+  `v3/vendor/` and load only when such a file is imported, so nothing is uploaded and no CDN is
+  contacted. The reader finds "date … description … amount" lines, takes the year from the
+  statement period (or the dates you enter), skips balance and total lines, and decides money in or
+  out from Withdrawals/Deposits columns, the running balance, CR/DR markers, minus signs or section
+  headings, treating credit-card statements the right way round. Rows whose direction had to be
+  guessed or whose scan was unclear are listed but not selected. PDFs and the inbox accept files up
+  to 20 MB; 30 pages and 10 scanned pages per statement.
+- V3: import auto-detection. Picking a CSV or TSV (directly or from the statement inbox) reads its
+  header row and fills in the bank preset, the column mapping and the date format; it says which
+  layout it recognised and flags dates that could be month-first or day-first. Nothing is imported
+  until you preview and confirm. Recognised layouts: Chase checking and credit card, Bank of America
+  checking and credit card, Mint, and Robinhood; other files get a best-effort column guess.
+- V3: Robinhood account activity preset. Trans codes become readable categories (Dividends,
+  Interest, Bank transfer, Fees), multi-line descriptions are joined, the closing disclaimer line is
+  skipped, and buys and sells are listed but not selected, since they are investments rather than
+  spending or income. Rows with no cash amount (such as stock splits) are shown as not importable.
 - V3: statement inbox. Choose the folder your bank downloads land in (Chrome and Edge) and the Import
   page lists its CSV, TSV, OFX and QFX files, marks the ones already imported by file fingerprint,
   and loads a new one into the import form in one click. The folder is remembered and checked when
@@ -102,6 +127,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- CI uses fewer Actions minutes: pull requests run the Chromium job only; Firefox and WebKit run on
+  pushes to `main`, releases and manual runs. The MCP server tests, previously only in `npm test`,
+  now run in CI too.
+- Prettier 3.10.3. CI and release workflows move to Node 26 (current LTS; the full suite, browser
+  tests and MCP CLI were run on 26.15.0 first) and Python 3.13. `npm audit` and `pip-audit` (for the
+  V2 test dependencies) report no known vulnerabilities.
 - Dev tooling updated to the latest releases: eslint 10.17.0, playwright 1.66.0, prettier 3.10.2
   (exact pins, lockfile committed, `npm audit` clean). GitHub Actions bumped to current majors.
 - V2: lint is now warning-free. Removed the unused `ZeroBasedBudget` class, an unused `CryptoEngine`
@@ -110,6 +141,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reformatted once to match (no logic changes).
 - `npm run test:browser` runs every browser suite (V2 and V3); it previously pointed at a script
   that was never committed.
+
+### Fixed (tooling)
+
+- The V3 browser suites now run under the production headers from `v3/_headers` (the test server
+  previously sent none), so the security policy, including the OCR worker's narrower exception, is
+  exercised by every scenario.
+- The statement inbox browser test used a browser-only global without `window.`, which failed lint
+  on main. Lint results in local checks are now read from the exit code.
 
 ### Fixed (dark mode)
 

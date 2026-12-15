@@ -84,7 +84,7 @@ export async function createSuite() {
 
 export const go = (page, name) => page.click(`nav button[data-page="${name}"]`);
 
-export async function expectStatus(page, re, { error = false } = {}) {
+export async function expectStatus(page, re, { error = false, timeout = 20000 } = {}) {
   await page
     .waitForFunction(
       ([r, err]) => {
@@ -92,7 +92,7 @@ export async function expectStatus(page, re, { error = false } = {}) {
         return new RegExp(r, 'i').test(s.textContent) && (s.className === 'error') === err;
       },
       [re.source, error],
-      { timeout: 20000 }
+      { timeout }
     )
     .catch(async () => {
       const s = page.locator('#status');

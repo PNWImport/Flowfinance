@@ -7,3 +7,10 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   Cache-Control: no-cache
+
+# The OCR worker compiles the bundled Tesseract WebAssembly engine, which needs 'wasm-unsafe-eval'.
+# Only these worker files get it; the page itself keeps the strict policy above. Cloudflare Pages
+# `!` syntax: replace, rather than combine with, the site-wide policy.
+/vendor/tesseract/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'

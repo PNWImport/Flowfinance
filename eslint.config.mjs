@@ -11,6 +11,7 @@ const browserGlobals = {
   sessionStorage: 'readonly',
   indexedDB: 'readonly',
   DataTransfer: 'readonly',
+  createImageBitmap: 'readonly',
   DOMException: 'readonly',
   IDBKeyRange: 'readonly',
   Blob: 'readonly',
@@ -140,6 +141,7 @@ const nodeGlobals = {
   innerWidth: 'readonly',
   indexedDB: 'readonly',
   DataTransfer: 'readonly',
+  createImageBitmap: 'readonly',
   DOMException: 'readonly',
   performance: 'readonly',
   requestAnimationFrame: 'readonly',
@@ -158,6 +160,8 @@ const sharedRules = {
 };
 
 export default [
+  // Third-party engines vendored as published (minified); see v3/vendor/README.md.
+  { ignores: ['v3/vendor/**'] },
   {
     files: ['.app-extracted.js'],
     languageOptions: { ecmaVersion: 2023, sourceType: 'script', globals: browserGlobals },

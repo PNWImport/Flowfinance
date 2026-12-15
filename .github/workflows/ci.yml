@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,12 +24,12 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
 
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.13'
 
       - name: Install
         run: |
@@ -51,6 +52,9 @@ jobs:
       - name: Worker tests
         run: npm run test:worker
 
+      - name: MCP server tests
+        run: npm run test:mcp
+
       - name: V2 browser regression
         run: npm run test:v2:browser
 
@@ -68,10 +72,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Firefox and WebKit run on main, on releases and on manual runs, not on every pull request push:
+  # a PR gets the fast Chromium job above, and the full matrix runs once when it lands.
   browsers:
     name: V3 browser tests (${{ matrix.browser }})
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -81,7 +88,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
 
       - name: Install

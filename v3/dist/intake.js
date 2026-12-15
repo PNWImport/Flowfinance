@@ -1,7 +1,8 @@
-import { account, assert, dateISO, add, uid, validate } from './domain.js';
+import { account, assert, dateISO, add, uid, validate, liability } from './domain.js';
+import { parseStatement } from './statementtext.js';
 import { parseCSV, previewCSV, previewTable, commitPreview, rollbackImport } from './import.js';
 import { isOFX, decodeOFX, parseOFX } from './ofx.js';
-const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint', 'ofx'];
+const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint', 'robinhood', 'ofx', 'pdf', 'image'];
 const normalized = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 export function validateStatements(w) { if (w.statements === undefined)
     return; assert(Array.isArray(w.statements) && w.statements.length <= 10000, 'Invalid statement registry'); const ids = new Set(); for (const b of w.statements) {
@@ -20,12 +21,139 @@ export function validateStatements(w) { if (w.statements === undefined)
         assert(b.from <= b.to, 'Invalid statement period');
     }
     assert(!b.coverageConfirmed || !!b.from, 'Coverage requires statement dates');
+    assert(b.sourceAccount === undefined || (typeof b.sourceAccount === 'string' && b.sourceAccount.length >= 1 && b.sourceAccount.length <= 4), 'Invalid source account');
 } }
 export function detectMapping(headers, profile) { assert(profiles.includes(profile), 'Unknown bank profile'); const h = new Map(headers.map(v => [normalized(v), v])); assert(h.size === headers.length, 'Ambiguous headers'); const pick = (names, required = true) => { for (const n of names) {
     const x = h.get(n);
     if (x !== undefined)
         return x;
-} assert(!required, 'No matching column: ' + names.join(' / ')); return ''; }; const date = pick(profile === 'chase-checking' ? ['posting date'] : profile === 'chase-card' ? ['transaction date'] : ['date', 'transaction date', 'posting date', 'posted date']); const description = pick(['description', 'merchant', 'payee', 'name', 'original description']); const amount = pick(['amount', 'transaction amount', 'value'], false); const debit = pick(['debit', 'withdrawal', 'withdrawals', 'money out'], false), credit = pick(['credit', 'deposit', 'deposits', 'money in'], false); assert(amount || debit || credit, 'No matching amount or debit/credit column'); const direction = profile === 'mint' ? pick(['transaction type', 'type']) : ''; return { date, description, amount, ...(!amount ? { debit: debit || undefined, credit: credit || undefined } : {}), direction: direction || undefined, category: pick(['category'], false) || undefined, sourceId: pick(['transaction id', 'reference number', 'fitid'], false) || undefined, dateFormat: profile === 'generic' ? 'iso' : 'mdy', positive: 'income' }; }
+} assert(!required, 'No matching column: ' + names.join(' / ')); return ''; }; const date = pick(profile === 'chase-checking' ? ['posting date'] : profile === 'chase-card' ? ['transaction date'] : profile === 'robinhood' ? ['activity date'] : ['date', 'transaction date', 'posting date', 'posted date', 'post date', 'activity date', 'booking date', 'trans date']); const description = pick(['description', 'merchant', 'payee', 'name', 'original description']); const amount = pick(['amount', 'transaction amount', 'value'], false); const debit = pick(['debit', 'withdrawal', 'withdrawals', 'money out'], false), credit = pick(['credit', 'deposit', 'deposits', 'money in'], false); assert(amount || debit || credit, 'No matching amount or debit/credit column'); const direction = profile === 'mint' ? pick(['transaction type', 'type']) : ''; return { date, description, amount, ...(!amount ? { debit: debit || undefined, credit: credit || undefined } : {}), direction: direction || undefined, category: (profile === 'robinhood' ? pick(['trans code']) : pick(['category'], false)) || undefined, sourceId: pick(['transaction id', 'reference number', 'fitid'], false) || undefined, dateFormat: profile === 'generic' ? 'iso' : 'mdy', positive: 'income' }; }
+/**
+ * Known export layouts, matched by their full header set (case and spacing ignored). A preset is picked
+ * only when every listed header is present; the largest matching signature wins. Robinhood's layout is
+ * the community-documented account activity report.
+ */
+const SIGNATURES = [
+    ['chase-checking', 'Chase checking', ['details', 'posting date', 'description', 'amount', 'type', 'balance']],
+    ['chase-card', 'Chase credit card', ['transaction date', 'post date', 'description', 'category', 'type', 'amount']],
+    ['bofa-checking', 'Bank of America checking', ['date', 'description', 'amount', 'running bal.']],
+    ['bofa-card', 'Bank of America credit card', ['posted date', 'reference number', 'payee', 'address', 'amount']],
+    ['mint', 'Mint', ['date', 'description', 'original description', 'amount', 'transaction type', 'category']],
+    ['robinhood', 'Robinhood account activity', ['activity date', 'process date', 'settle date', 'instrument', 'description', 'trans code', 'quantity', 'price', 'amount']],
+];
+export function detectProfile(headers) {
+    const have = new Set(headers.map(normalized));
+    let best;
+    for (const [profile, label, need] of SIGNATURES)
+        if (need.every(n => have.has(n)) && (!best || need.length > best.need.length))
+            best = { profile, label, need };
+    return best ? { profile: best.profile, label: best.label } : { profile: 'generic', label: undefined };
+}
+/** Reads the date column's actual values: ISO, or day/month order when a value proves it (a part above 12). Ambiguous files keep `fallback` and say so. */
+export function sniffDateFormat(rows, column, fallback = 'mdy') {
+    let iso = 0, slash = 0, mdy = false, dmy = false;
+    for (const r of rows.slice(0, 500)) {
+        const v = (r[column] ?? '').trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(v))
+            iso++;
+        const m = /^(\d{1,2})[/-](\d{1,2})[/-]\d{4}$/.exec(v);
+        if (m) {
+            slash++;
+            if (Number(m[1]) > 12)
+                dmy = true;
+            if (Number(m[2]) > 12)
+                mdy = true;
+        }
+    }
+    if (iso && !slash)
+        return { dateFormat: 'iso', certain: true };
+    if (slash && !iso && mdy !== dmy)
+        return { dateFormat: mdy ? 'mdy' : 'dmy', certain: true };
+    return { dateFormat: fallback, certain: false };
+}
+/** Header row plus sample rows → preset, column mapping and date format, for the user to check before preview. */
+export function suggestImport(rows) {
+    assert(rows[0], 'File has no header');
+    const headers = rows[0];
+    const { profile, label } = detectProfile(headers);
+    const mapping = detectMapping(headers, profile);
+    const dates = sniffDateFormat(rows.slice(1), headers.indexOf(mapping.date), mapping.dateFormat === 'iso' ? 'mdy' : mapping.dateFormat);
+    return { profile, label, mapping: { ...mapping, dateFormat: dates.dateFormat }, datesCertain: dates.certain };
+}
+const ROBINHOOD_CATEGORIES = { BUY: 'Investments', SELL: 'Investments', INT: 'Interest', ACH: 'Bank transfer', GOLD: 'Fees' };
+/** Robinhood: Trans Code becomes a readable category; buys and sells are flagged so they are not imported as spending or income by default. */
+function robinhoodRows(rows) {
+    return rows.map(row => {
+        if (!row.entry)
+            return row;
+        const code = row.entry.category.trim().toUpperCase();
+        const category = ROBINHOOD_CATEGORIES[code] ?? (/DIV$/.test(code) ? 'Dividends' : row.entry.category);
+        return { ...row, entry: { ...row.entry, category }, ...(code === 'BUY' || code === 'SELL' ? { trade: true } : {}) };
+    });
+}
+/** File name with the parts that change between downloads (dates, counters, copy numbers) blanked out. */
+/**
+ * File name with the parts that change between downloads blanked out: dates, month names, counters and
+ * "(2)" copy numbers. A 4-digit run that is not a year is kept, since banks put account endings there.
+ */
+export const fileNameKey = (name) => name.toLowerCase()
+    .replace(/\s*\(\d+\)(?=\.[a-z0-9]+$)/, '')
+    .replace(/(?<![a-z])(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?)(?![a-z])/g, ' ')
+    .replace(/\d+/g, d => (d.length === 4 && !/^(19|20)\d\d$/.test(d) ? d : ' '))
+    .replace(/[\s_.-]+(?=.*\.)/g, '-')
+    .replace(/^-|-(?=\.[a-z0-9]+$)/g, '');
+/** Words many banks use in download names; on their own they say nothing about which account a file belongs to. */
+const GENERIC_WORDS = new Set(['statement', 'statements', 'estatement', 'stmt', 'estmt', 'download', 'export', 'transactions', 'transaction', 'activity', 'history', 'report', 'data', 'account', 'acct', 'document', 'scan', 'screenshot', 'image', 'img', 'photo', 'at', 'my', 'bank', 'copy']);
+/**
+ * Which account did files like this one go to before? Answers only from the user's own import history:
+ * the bank's account number (OFX, last 4 digits) first, then the file-name pattern. Any disagreement
+ * in the history, an archived account or a currency mismatch means no suggestion.
+ */
+export function suggestAccount(w, file) {
+    const open = new Map(w.accounts.filter(a => !a.archived).map(a => [a.id, a]));
+    const history = (w.statements ?? []).filter(b => !b.rolledBack && open.has(b.accountId) && (!file.currency || open.get(b.accountId).currency === file.currency));
+    const agreed = (matches) => (matches.length && matches.every(b => b.accountId === matches[0].accountId) ? matches[0].accountId : undefined);
+    if (file.sourceAccount) {
+        const byNumber = history.filter(b => b.sourceAccount === file.sourceAccount);
+        // A different account number seen under this file name must not fall through to the name match.
+        return byNumber.length ? (agreed(byNumber) ? { accountId: agreed(byNumber), reason: 'account-number' } : undefined) : undefined;
+    }
+    const key = fileNameKey(file.fileName);
+    const telling = key.replace(/\.[a-z0-9]+$/, '').split('-').filter(t => t.length >= 3 && !GENERIC_WORDS.has(t));
+    if (!telling.length)
+        return undefined;
+    const id = agreed(history.filter(b => !b.sourceAccount && fileNameKey(b.fileName) === key));
+    return id ? { accountId: id, reason: 'file-name' } : undefined;
+}
+/**
+ * PDF or image statement, already read into positioned words by docread.js (pdf.js text layer or OCR).
+ * `extracted` is { pages, method }. Rows whose sign was guessed or whose OCR confidence is low are
+ * flagged so they are not selected by default.
+ */
+export async function prepareDocument(w, bytes, fileName, accountId, extracted, period, confirmed = false, dateOrder = 'mdy') {
+    assert(bytes.byteLength <= 20_000_000, 'Statement exceeds 20 MB');
+    assert(fileName.length > 0 && fileName.length <= 255, 'Invalid file name');
+    if (period) {
+        dateISO(period.from);
+        dateISO(period.to);
+        assert(period.from <= period.to, 'Invalid statement period');
+    }
+    assert(!confirmed || period, 'Choose a statement period before confirming coverage');
+    const a = account(w, accountId);
+    const parsed = parseStatement(extracted.pages, { liability: liability(a.kind), period, dateOrder });
+    const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))), x => x.toString(16).padStart(2, '0')).join('');
+    const tx = parsed.transactions;
+    let preview = previewTable(w, ['Date', 'Description', 'Amount'], tx.map(t => t.error ? { error: t.error } : [t.date, t.description, t.amount]), accountId, { date: 'Date', description: 'Description', amount: 'Amount', dateFormat: 'iso', positive: 'income' }, 1);
+    preview = { ...preview, rows: preview.rows.map((row, i) => {
+            const t = tx[i];
+            if (row.entry && period && (row.entry.date < period.from || row.entry.date > period.to))
+                return { line: row.line, error: 'Transaction outside declared statement period', duplicate: false };
+            return { ...row, page: t.page, sign: t.sign, ...(t.sign === 'guess' ? { signGuessed: true } : {}), ...(t.lowConfidence ? { lowConfidence: true } : {}) };
+        }) };
+    const profile = extracted.method === 'ocr' && !/\.pdf$/i.test(fileName) ? 'image' : 'pdf';
+    const prior = (w.statements ?? []).filter(b => b.accountId === accountId && !b.rolledBack);
+    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...period }, document: { method: extracted.method, period: parsed.period, skipped: parsed.skipped }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
+}
 /** OFX/QFX by extension, or by content for files saved without one. */
 export function isOFXFile(fileName, bytes) {
     if (/\.(ofx|qfx)$/i.test(fileName))
@@ -57,6 +185,8 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
         assert(profile !== 'ofx', 'Not an OFX/QFX file');
         const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         preview = previewCSV(w, text, accountId, mapping, delimiter);
+        if (profile === 'robinhood')
+            preview = { ...preview, rows: robinhoodRows(preview.rows) };
     }
     if (period)
         for (const row of preview.rows) {
@@ -66,7 +196,7 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
             }
         }
     const prior = (w.statements ?? []).filter(b => b.accountId === accountId && !b.rolledBack);
-    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...period }, ofx: ofx && { kind: ofx.kind, account: ofx.account, period: ofx.period, currency: ofx.currency }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
+    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...(ofx?.account ? { sourceAccount: ofx.account } : {}), ...period }, ofx: ofx && { kind: ofx.kind, account: ofx.account, period: ofx.period, currency: ofx.currency }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
 }
 export function commitStatement(w, p, selected, batchId = uid()) { assert(!(w.statements ?? []).some(b => b.id === batchId), 'Statement batch already exists'); const clone = structuredClone(w); commitPreview(clone, p.preview, selected, batchId); const selectedSet = new Set(selected); const complete = p.preview.rows.every(r => selectedSet.has(r.line)); const batch = { ...p.meta, id: batchId, selected: selected.length, coverageConfirmed: p.meta.coverageConfirmed && complete }; clone.statements = [...(clone.statements ?? []), batch]; validate(clone); w.entries = clone.entries; w.statements = clone.statements; return batch; }
 export function undoStatement(w, id) { const clone = structuredClone(w); const removed = rollbackImport(clone, id); const batch = clone.statements?.find(b => b.id === id); if (batch) {
