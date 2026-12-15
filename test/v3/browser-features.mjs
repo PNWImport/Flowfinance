@@ -1398,7 +1398,10 @@ await scenario(
     await page.waitForFunction(() =>
       /Needs review/.test(document.getElementById('inbox-list').textContent)
     );
-    assert(/Check the columns once/.test(await row('Jan 2024').innerText()), 'reason is shown');
+    assert(
+      /Choose the destination account once/.test(await row('Jan 2024').innerText()),
+      'reason is shown'
+    );
     await page.getByRole('button', { name: 'Review Harbor CU Checking Jan 2024.csv' }).click();
     await expectStatus(page, /could not recognise the columns automatically/);
     await page.fill('#import-form [name=date]', 'Posted');

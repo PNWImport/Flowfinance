@@ -317,37 +317,41 @@ const refreshInbox = () => { for (const s of sections)
  * tied to the workspace snapshot they were made against and redone whenever it changes, because both
  * duplicate detection and the remembered account depend on what has been imported so far.
  */
-let planningFor;
+let planningFor, planRun = 0;
 function ensurePlans() {
     if (inbox.plannedFor === w || planningFor === w || !inbox.files.length)
         return;
-    const target = w, files = inbox.files;
+    const target = w, files = inbox.files, run = ++planRun; // a newer run makes this one stop without touching anything
     planningFor = target;
     void (async () => {
+        const plans = new Map();
         let budget = 25;
         for (const x of files) {
-            x.plan = undefined;
             if (x.status === 'too-large' || x.status === 'empty' || liveBatch(target, x.hash))
                 continue;
             if (/\.pdf$/i.test(x.file.name))
-                x.plan = { ready: false, reason: 'PDFs are always reviewed row by row' };
+                plans.set(x, { ready: false, reason: 'PDFs are always reviewed row by row' });
             else if (budget-- <= 0)
-                x.plan = { ready: false, reason: 'Review to import' };
+                plans.set(x, { ready: false, reason: 'Review to import' });
             else
                 try {
-                    x.plan = await planImport(target, new Uint8Array(await x.file.arrayBuffer()), x.file.name);
+                    plans.set(x, await planImport(target, new Uint8Array(await x.file.arrayBuffer()), x.file.name));
                 }
                 catch (e) {
-                    x.plan = { ready: false, reason: e instanceof Error && e.message.length <= 120 ? e.message : 'Could not be read automatically' };
+                    plans.set(x, { ready: false, reason: e instanceof Error && e.message.length <= 120 ? e.message : 'Could not be read automatically' });
                 }
-            if (w !== target || inbox.files !== files)
-                break;
+            if (run !== planRun)
+                return;
         }
+        if (run !== planRun)
+            return;
         planningFor = undefined;
         if (w !== target || inbox.files !== files) {
             ensurePlans();
             return;
         }
+        for (const x of files)
+            x.plan = plans.get(x);
         inbox.plannedFor = target;
         refreshInbox();
     })();
@@ -648,7 +652,10 @@ async function init() {
     // Drop a statement anywhere: one file opens in the import form, several are listed in the inbox.
     // Without this the browser would open a dropped file in place of FlowFinance.
     const overlay = el('drop-overlay');
-    let dragDepth = 0;
+    let dragTimer;
+    // dragover repeats while a file is over the window; when it stops, the drag has left or ended. This cannot
+    // get stuck the way counting enter/leave pairs can when the page re-renders under the pointer.
+    const showOverlay = () => { overlay.hidden = currentPage === 'credit'; clearTimeout(dragTimer); dragTimer = setTimeout(() => { overlay.hidden = true; }, 700); };
     const carriesFiles = (ev) => !!ev.dataTransfer && [...ev.dataTransfer.types].includes('Files');
     const ownInput = (ev) => ev.target instanceof HTMLInputElement && ev.target.type === 'file'; // file fields keep their normal behaviour
     const takeFiles = async (files) => {
@@ -667,13 +674,16 @@ async function init() {
         el('inbox-card').scrollIntoView({ block: 'start' });
         status(`${count(inbox.files.length, 'statement')} listed in your inbox, ${waiting} not imported yet.${inbox.files.length < usable.length ? ' Images are imported one at a time: drop them singly.' : ''}`);
     };
-    window.addEventListener('dragenter', (ev) => { if (!carriesFiles(ev))
-        return; dragDepth++; overlay.hidden = currentPage === 'credit'; });
-    window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth)
-        overlay.hidden = true; });
-    window.addEventListener('dragover', (ev) => { if (!carriesFiles(ev) || ownInput(ev))
+    window.addEventListener('dragenter', (ev) => { if (carriesFiles(ev))
+        showOverlay(); });
+    window.addEventListener('dragover', (ev) => { if (!carriesFiles(ev))
+        return; showOverlay(); if (ownInput(ev))
         return; ev.preventDefault(); ev.dataTransfer.dropEffect = currentPage === 'credit' ? 'none' : 'copy'; });
-    window.addEventListener('drop', (ev) => { dragDepth = 0; overlay.hidden = true; if (!carriesFiles(ev) || ownInput(ev))
+    window.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget) {
+        clearTimeout(dragTimer);
+        overlay.hidden = true;
+    } });
+    window.addEventListener('drop', (ev) => { clearTimeout(dragTimer); overlay.hidden = true; if (!carriesFiles(ev) || ownInput(ev))
         return; ev.preventDefault(); if (currentPage !== 'credit')
         void run(() => takeFiles([...ev.dataTransfer.files])); });
     el('detect-columns').addEventListener('click', () => void run(async () => { const f = new FormData(intakeForm), { file, delimiter } = fileAndFormat(f); if (isOFXFile(file.name, new Uint8Array(await file.slice(0, 4096).arrayBuffer()))) {
@@ -725,9 +735,11 @@ async function init() {
             finish(`${file.name}: OFX/QFX statement detected. No column mapping needed; ${remembered ? 'select Preview import.' : 'check the destination account, then select Preview import.'}`, remembered);
             return;
         }
+        // The account first: a column layout is only reused for the account it was confirmed for.
+        const destination = remember();
         let s;
         try {
-            s = suggestImport(readStatement(await file.text(), file.name.toLowerCase().endsWith('.tsv') ? '\t' : ','), w);
+            s = suggestImport(readStatement(await file.text(), file.name.toLowerCase().endsWith('.tsv') ? '\t' : ','), w, destination ? intakeForm.elements.namedItem('accountId').value : undefined);
         }
         catch {
             columns(true, '· fill these in');
@@ -738,13 +750,13 @@ async function init() {
         applyMapping(s.mapping);
         if (s.remembered) {
             columns(false, '· same as your last import of this layout');
-            finish(`${file.name}: same layout as a file you imported before. Columns and date format filled in from that import; select Preview import.`, remember());
+            finish(`${file.name}: same layout as a file you imported before. Columns and date format filled in from that import; select Preview import.`, destination);
             return;
         }
         columns(!(s.label && s.datesCertain), s.label && s.datesCertain ? `· filled in for ${s.label}` : '· filled in automatically; please check');
         const dates = s.datesCertain ? '' : ` Dates could be month-first or day-first; check Date format (set to ${s.mapping.dateFormat === 'dmy' ? 'DD/MM/YYYY' : s.mapping.dateFormat === 'iso' ? 'YYYY-MM-DD' : 'MM/DD/YYYY'}).`;
         const trades = s.profile === 'robinhood' ? ' Buys and sells will be listed but not selected, because they are not spending or income.' : '';
-        finish(`${file.name}: ${s.label ? `looks like a ${s.label} export` : 'columns recognised'}. Preset, columns and date format filled in; check them, then select Preview import.${dates}${trades}`, remember(), s.datesCertain);
+        finish(`${file.name}: ${s.label ? `looks like a ${s.label} export` : 'columns recognised'}. Preset, columns and date format filled in; check them, then select Preview import.${dates}${trades}`, destination, s.datesCertain);
     }));
     intakeForm.addEventListener('change', () => { preview = undefined; intake = undefined; chosen.clear(); renderPreview(); });
     bindForm('import-form', async (f) => { const { file, delimiter } = fileAndFormat(f); const head = new Uint8Array(await file.slice(0, 8).arrayBuffer()); if (isPDF(file.name, head) || isImage(file.name, file.type)) {

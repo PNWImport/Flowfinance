@@ -46,7 +46,7 @@ FlowFinance remembers, from your own imports only:
 - **which account** a file belongs to: by the bank's account number for OFX/QFX (last 4 digits), or
   by the file name with dates and counters ignored. Names that say nothing, such as
   `transactions.csv`, are never trusted;
-- **the column layout** you confirmed for that header row, including the date format;
+- **the column layout** you confirmed for that account and header row, including the date format;
 - **categories**: a description, or the same merchant spelled differently, that you have
   categorised the same way at least twice.
 
@@ -58,16 +58,17 @@ ledger and tells you how many. **Undo import** sits next to the file.
 
 One-button import is never offered when something would have to be guessed. The inbox says which:
 
-| Message                                         | What to do                                               |
-| ----------------------------------------------- | -------------------------------------------------------- |
-| Choose the destination account once             | Review the file and pick the account                     |
-| Check the columns once                          | Review the file and confirm the columns                  |
-| Dates could be month-first or day-first         | Review and set the date format                           |
-| N rows need a look                              | Review; the preview shows what is wrong with each row    |
-| Contains buys or sells                          | Review; trades are listed but are not spending or income |
-| A transaction the bank already sent has changed | Review; compare with the earlier import                  |
-| Two rows in this file look identical            | Review; tick both if they are two real purchases         |
-| PDFs are always reviewed row by row             | Review; check amounts and money-in/money-out on each row |
+| Message                                                         | What to do                                               |
+| --------------------------------------------------------------- | -------------------------------------------------------- |
+| Choose the destination account once                             | Review the file and pick the account                     |
+| Check the columns once                                          | Review the file and confirm the columns                  |
+| Dates could be month-first or day-first                         | Review and set the date format                           |
+| N rows need a look                                              | Review; the preview shows what is wrong with each row    |
+| Contains buys or sells                                          | Review; trades are listed but are not spending or income |
+| A transaction the bank already sent has changed                 | Review; compare with the earlier import                  |
+| Two rows in this file look identical                            | Review; tick both if they are two real purchases         |
+| A row has the date and amount of a transaction you already have | Review; untick it if it is the same transaction, renamed |
+| PDFs are always reviewed row by row                             | Review; check amounts and money-in/money-out on each row |
 
 ## Undoing and re-importing
 

@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: one-button import was hardened after an independent review, before any release. A remembered
+  column layout is reused only for the account it was confirmed for (two banks can share a header
+  row and differ in date order or sign). Identical rows in a file always go to review, including
+  when one is already in the ledger. A new row with the date and amount of an existing transaction
+  goes to review, so a transaction renamed after import is not doubled. File names of different
+  accounts no longer share a key (`Chase2019…` and `Chase2023…`, `amex-12345` and `amex-67890`).
+  Merchant matching keeps names that contain digits (`Forever21`, `Motel6`) and no longer strips
+  `Online` or `Card` from a name. The drop overlay cannot stay stuck.
 - V3: category suggestions recognise a merchant under different spellings. Card-processor prefixes
   (`SQ *`, `TST*`, `PAYPAL *`), bank boilerplate (`POS DEBIT`, `PURCHASE AUTHORIZED ON 03/14`), store
   numbers, dates, reference codes, masked card numbers and a trailing state are ignored, so
