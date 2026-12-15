@@ -36,8 +36,15 @@ account or server holding user data.
 - The offline service worker refuses any asset whose SHA-256 does not match the release manifest.
 - Multi-tab writes use revision checks; a stale tab's write is refused rather than merged.
 - The statement inbox asks for read-only folder access, reads only top-level CSV, TSV, OFX and QFX
-  files of 5 MB or less, and never writes, moves or uploads them. The folder handle is kept in its own
-  IndexedDB database, outside workspace data and backups, and Forget folder removes it.
+  files of 5 MB or less and PDFs of 20 MB or less, and never writes, moves or uploads them. The
+  folder handle is kept in its own IndexedDB database, outside workspace data and backups, and
+  Forget folder removes it.
+- One-button import never guesses. It is offered only when the account, layout and date order are
+  already known from the file or from imports the user confirmed, every row parses, and no row is a
+  trade, a changed bank record or an in-file repeat; PDFs and images always go through row-by-row
+  review. The import is a normal batch that can be rolled back.
+- Files dropped on the page are handled by the same import code and size limits. The drop handler
+  stops the browser from navigating away to a dropped file.
 - PDF and image statements are read entirely in the browser with pdf.js (`isEvalSupported: false`)
   and Tesseract OCR, both vendored unmodified with recorded SHA-256s in `v3/vendor/README.md` and
   covered by `SHA256SUMS`. Only the OCR worker files under `/vendor/tesseract/` are served with
