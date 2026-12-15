@@ -76,76 +76,136 @@ const unescape = (s) => s.replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|amp|lt|gt|quot|
     const code = e[1] === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
     return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '';
 });
-const attr = (tag, name) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(tag)?.[1];
+const attr = (tag, name) => { const m = new RegExp(`(?:^|\\s)${name}=(?:"([^"]*)"|'([^']*)')`).exec(tag); return m ? (m[1] ?? m[2]) : undefined; };
+/**
+ * Elements named `tag` in document order, as { attrs, body }. A plain forward scan with indexOf: every
+ * step moves past what it found, and an element that is never closed ends the scan, so the time is
+ * linear in the size of the XML whatever a crafted file contains.
+ */
+function elements(xml, tag) {
+    const out = [], open = '<' + tag, close = '</' + tag + '>';
+    let at = 0;
+    for (;;) {
+        const start = xml.indexOf(open, at);
+        if (start < 0)
+            break;
+        const after = xml[start + open.length];
+        if (after !== '>' && after !== '/' && after !== ' ' && after !== '\t' && after !== '\n' && after !== '\r') {
+            at = start + open.length; // a longer name that starts the same, such as <col> for <c>
+            continue;
+        }
+        const tagEnd = xml.indexOf('>', start);
+        if (tagEnd < 0)
+            break;
+        if (xml[tagEnd - 1] === '/') {
+            out.push({ attrs: xml.slice(start + open.length, tagEnd - 1), body: '' });
+            at = tagEnd + 1;
+            continue;
+        }
+        const end = xml.indexOf(close, tagEnd + 1);
+        if (end < 0)
+            break;
+        out.push({ attrs: xml.slice(start + open.length, tagEnd), body: xml.slice(tagEnd + 1, end) });
+        at = end + close.length;
+    }
+    return out;
+}
+/** `xml` with every <tag>…</tag> cut out. */
+function without(xml, tag) {
+    const open = '<' + tag, close = '</' + tag + '>';
+    let out = '', at = 0;
+    for (;;) {
+        const start = xml.indexOf(open, at);
+        const end = start < 0 ? -1 : xml.indexOf(close, start);
+        if (end < 0)
+            return out + xml.slice(at);
+        out += xml.slice(at, start);
+        at = end + close.length;
+    }
+}
 /** All <t> text inside one string item, without phonetic guides. */
-const stringItem = (xml) => unescape([...xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(m => m[1]).join(''));
-const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
-/** Style index → is it a date? From the number format each cell style uses. */
+const stringItem = (xml) => unescape(elements(without(xml, 'rPh'), 't').map(e => e.body).join(''));
+const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
+/**
+ * Style index → does it show a calendar date? Only formats with a day or a year count. Time-only
+ * formats (h:mm, [h]:mm, mm:ss) do not, and neither do the padding and fill codes (_x, *x) that
+ * accounting formats are full of, which would otherwise turn an amount into a date.
+ */
 function dateStyles(styles) {
     if (!styles)
         return [];
     const custom = new Map();
-    for (const m of styles.matchAll(/<numFmt\b([^>]*)\/?>/g)) {
-        const code = unescape(attr(m[1], 'formatCode') ?? '').replace(/"[^"]*"|\[[^\]]*\]|\\./g, '');
-        custom.set(Number(attr(m[1], 'numFmtId')), /[dmyhs]/i.test(code) && !/^general$/i.test(code));
+    for (const e of elements(/<numFmts\b[^>]*>([\s\S]*?)<\/numFmts>/.exec(styles)?.[1] ?? '', 'numFmt')) {
+        const code = unescape(attr(e.attrs, 'formatCode') ?? '').replace(/"[^"]*"|\[[^\]]*\]|\\.|_.|\*./g, '');
+        custom.set(Number(attr(e.attrs, 'numFmtId')), /[dy]/i.test(code));
     }
     const xfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] ?? '';
-    return [...xfs.matchAll(/<xf\b([^>]*)\/?>/g)].map(m => { const id = Number(attr(m[1], 'numFmtId') ?? 0); return custom.get(id) ?? BUILTIN_DATE_FORMATS.has(id); });
+    return elements(xfs, 'xf').map(e => { const id = Number(attr(e.attrs, 'numFmtId') ?? 0); return custom.get(id) ?? BUILTIN_DATE_FORMATS.has(id); });
 }
-/** Excel day number → YYYY-MM-DD. Day 1 is 1900-01-01 (or 1904-01-02 in the 1904 system); time of day is dropped. */
+/**
+ * Excel day number → YYYY-MM-DD, or undefined when it is not a usable date (a time of day, zero, or
+ * out of range). Time of day is dropped. In the 1900 system Excel counts a 29 February 1900 that never
+ * existed (day 60), so days before it are one later than plain arithmetic gives.
+ */
 function serialDate(serial, date1904) {
     const days = Math.floor(serial);
-    assert(Number.isFinite(days) && days > 0 && days < 2958466, 'Date outside the range Excel supports');
-    return new Date(Date.UTC(date1904 ? 1904 : 1899, date1904 ? 0 : 11, date1904 ? 1 : 30) + days * 86400000).toISOString().slice(0, 10);
+    if (!Number.isFinite(days) || days < 1 || days >= 2958466 || (!date1904 && days === 60))
+        return undefined;
+    const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, days < 60 ? 31 : 30);
+    return new Date(epoch + days * 86400000).toISOString().slice(0, 10);
+}
+/** A stored number as plain decimal text. Excel stores decimals in binary (19.99 arrives as 19.989999999999998); 15 significant digits is what Excel itself shows. */
+function numberText(n) {
+    const v = parseFloat(n.toPrecision(15));
+    const t = String(v);
+    return /e/i.test(t) ? (Math.abs(v) < 1 ? v.toFixed(20).replace(/\.?0+$/, '') : BigInt(Math.round(v)).toString()) : t;
 }
 const columnIndex = (ref) => { let n = 0; for (const ch of /^[A-Z]+/.exec(ref)?.[0] ?? '')
     n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
-/** First worksheet of an .xlsx file → rows of trimmed text, empty rows removed. */
+/** First visible worksheet of an .xlsx file → rows of trimmed text, empty rows removed. */
 export async function readXLSX(bytes) {
     const files = directory(bytes), budget = { left: MAX_UNPACKED };
     const workbook = await entry(bytes, files, 'xl/workbook.xml', budget);
     assert(workbook, 'Not an Excel workbook (.xlsx)');
     const rels = (await entry(bytes, files, 'xl/_rels/workbook.xml.rels', budget)) ?? '';
-    const firstSheet = /<sheet\b([^>]*)\/?>/.exec(workbook)?.[1] ?? '';
+    const sheets = elements(workbook, 'sheet');
+    const firstSheet = (sheets.find(e => !/hidden/i.test(attr(e.attrs, 'state') ?? '')) ?? sheets[0])?.attrs ?? '';
     const rid = attr(firstSheet, 'r:id');
-    let target = [...rels.matchAll(/<Relationship\b([^>]*)\/?>/g)].map(m => m[1]).find(t => attr(t, 'Id') === rid);
-    target = target ? attr(target, 'Target') : 'worksheets/sheet1.xml';
+    let target = elements(rels, 'Relationship').map(e => e.attrs).find(t => attr(t, 'Id') === rid);
+    target = (target && attr(target, 'Target')) || 'worksheets/sheet1.xml';
     const path = target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, '');
     assert(!path.includes('..'), 'Unsupported Excel workbook');
     const sheet = await entry(bytes, files, path, budget);
     assert(sheet, 'The workbook has no readable first sheet');
-    const shared = [...((await entry(bytes, files, 'xl/sharedStrings.xml', budget)) ?? '').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(m => stringItem(m[1]));
+    const shared = elements((await entry(bytes, files, 'xl/sharedStrings.xml', budget)) ?? '', 'si').map(e => stringItem(e.body));
     const isDate = dateStyles(await entry(bytes, files, 'xl/styles.xml', budget));
-    const date1904 = /<workbookPr\b[^>]*\bdate1904="(1|true)"/.test(workbook);
+    const date1904 = /<workbookPr\b[^>]*\bdate1904=["'](1|true)["']/.test(workbook);
     const rows = [];
-    for (const r of sheet.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    for (const r of elements(sheet, 'row')) {
         const cells = [];
         let next = 0;
-        for (const c of r[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-            const ref = attr(c[1], 'r'), at = ref ? columnIndex(ref) : next;
+        for (const c of elements(r.body, 'c')) {
+            const ref = attr(c.attrs, 'r'), at = ref ? columnIndex(ref) : next;
             assert(at >= 0 && at < MAX_COLS, 'Too many columns');
             next = at + 1;
-            const type = attr(c[1], 't') ?? 'n', body = c[2] ?? '';
-            const v = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(body)?.[1];
+            const type = attr(c.attrs, 't') ?? 'n';
+            const v = elements(c.body, 'v')[0]?.body;
             let textValue = '';
             if (type === 'inlineStr')
-                textValue = stringItem(body);
-            else if (v === undefined)
+                textValue = stringItem(c.body);
+            else if (v === undefined || type === 'e')
                 textValue = '';
             else if (type === 's')
-                textValue = shared[Number(v)] ?? '';
+                textValue = /^\d+$/.test(v.trim()) ? (shared[Number(v)] ?? '') : '';
             else if (type === 'b')
-                textValue = v === '1' ? 'TRUE' : 'FALSE';
-            else if (type === 'e')
-                textValue = '';
-            else if (type === 'n' && v !== '') {
+                textValue = v.trim() === '1' ? 'TRUE' : 'FALSE';
+            else if (type === 'n' && /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(v.trim())) {
                 const n = Number(v);
                 assert(Number.isFinite(n), 'Unreadable number in workbook');
-                // Excel stores decimals in binary: 19.99 arrives as 19.989999999999998. 15 significant digits is what Excel itself shows.
-                textValue = isDate[Number(attr(c[1], 's') ?? 0)] ? serialDate(n, date1904) : String(parseFloat(n.toPrecision(15)));
+                textValue = (isDate[Number(attr(c.attrs, 's') ?? 0)] && serialDate(n, date1904)) || numberText(n);
             }
             else
-                textValue = unescape(v); // formula string or ISO date
+                textValue = unescape(v); // formula text, an ISO date, or something that is not a plain number
             while (cells.length < at)
                 cells.push('');
             cells[at] = textValue.trim();

@@ -1786,8 +1786,8 @@ describe('investments', () => {
     const { w, sav } = ws();
     trade(w, 'buy', '2024-01-10', 'ABC', '1', 1000);
     assert.throws(() => trade(w, 'buy', '2024-01-10', 'ABC', '1', 1000), /already recorded/);
-    assert.throws(() => trade(w, 'sell', '2024-01-11', 'ABC', '2', 3000), /You hold 1 ABC/);
-    assert.throws(() => trade(w, 'sell', '2024-01-11', 'ABC', '1', 3000, sav.id), /You hold 0 ABC/);
+    assert.throws(() => trade(w, 'sell', '2024-01-11', 'ABC', '2', 3000), /You held 1 ABC/);
+    assert.throws(() => trade(w, 'sell', '2024-01-11', 'ABC', '1', 3000, sav.id), /You held 0 ABC/);
     assert.throws(() => trade(w, 'buy', '2024-01-11', 'not a symbol!', '1', 1), /ticker symbol/);
     const t = trade(w, 'buy', '2024-01-12', 'XYZ', '2', 500);
     removeTrade(w, t.id);
@@ -1830,7 +1830,7 @@ describe('investments', () => {
     );
     const cash = p.preview.rows.filter((r) => r.entry && !r.trade).map((r) => r.line);
     const batch = commitStatement(w, p, cash);
-    assert.equal(batch.trades, 2);
+    assert.deepEqual([batch.trades, batch.tradesAdded], [2, 2]);
     validate(w);
     w.revision++;
     const [h] = holdings(w);
@@ -1854,11 +1854,69 @@ describe('investments', () => {
       p2,
       p2.preview.rows.filter((r) => r.entry && !r.trade && !r.duplicate).map((r) => r.line)
     );
-    assert.equal(batch2.trades, 0);
+    assert.deepEqual([batch2.trades, batch2.tradesAdded], [1, 0]);
     validate(w);
     undoStatement(w, batch.id);
     validate(w);
-    assert.equal(holdings(w).length, 0, 'rolling back the import removes its trades');
+    // February still carries the sell, so it stays; January's buy is gone, and the page says so.
+    const [left] = holdings(w);
+    assert.deepEqual([left.qty, left.incomplete, w.investments.trades.length], [0, true, 1]);
+    undoStatement(w, batch2.id);
+    validate(w);
+    assert.equal(
+      holdings(w).length,
+      0,
+      'rolling back the last import that carried a trade removes it'
+    );
+  });
+  test('identical fills are both kept; a file of only trades imports; deleted cash rows do not strand trades', async () => {
+    const { w } = ws();
+    const head =
+      'Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount\n';
+    const fill = '1/5/2024,1/5/2024,1/5/2024,ACME,Acme Corp,Buy,1,$100.00,($100.00)\n';
+    const twice = new TextEncoder().encode(head + fill + fill);
+    const s = suggestImport(parseCSV(new TextDecoder().decode(twice)), w);
+    const p = await prepareStatement(w, twice, 'rh a.csv', s.profile, 'chk', s.mapping, undefined);
+    const a = commitStatement(w, p, []); // nothing but trades: no cash row is needed
+    assert.deepEqual([a.selected, a.trades, a.tradesAdded], [0, 2, 2]);
+    validate(w);
+    w.revision++;
+    assert.equal(holdings(w)[0].qty, 200000000, 'two identical fills are two trades');
+    // The same file again adds nothing; rolling the first import back leaves what the second carries.
+    const again = new TextEncoder().encode(
+      head + fill + fill + '1/9/2024,1/9/2024,1/9/2024,,Deposit,ACH,,,$50.00\n'
+    );
+    const p2 = await prepareStatement(w, again, 'rh b.csv', s.profile, 'chk', s.mapping, undefined);
+    const b = commitStatement(w, p2, [4]);
+    assert.equal(b.tradesAdded, 0);
+    validate(w);
+    w.revision++;
+    undoStatement(w, a.id);
+    validate(w);
+    assert.equal(holdings(w)[0].qty, 200000000);
+    // The user deletes the cash row by hand, then rolls the import back: the trades must still go.
+    removeEntries(
+      w,
+      w.entries.filter((e) => e.batchId === b.id).map((e) => e.id)
+    );
+    undoStatement(w, b.id);
+    validate(w);
+    assert.equal(holdings(w).length, 0);
+  });
+  test('a sell is checked against what was held on its date; impossible numbers are refused clearly', () => {
+    const { w } = ws();
+    trade(w, 'buy', '2024-06-01', 'ABC', '10', 100000);
+    assert.throws(
+      () => trade(w, 'sell', '2024-05-01', 'ABC', '5', 60000),
+      /You held 0 ABC in this account on 2024-05-01/
+    );
+    trade(w, 'sell', '2024-06-02', 'ABC', '5', 60000);
+    assert.throws(
+      () => trade(w, 'buy', '2024-06-03', 'TINY', '0.00000001', 1000000),
+      /too far apart/
+    );
+    assert.equal(w.investments.trades.length, 2, 'a refused trade is not left behind');
+    validate(w);
   });
 });
 
@@ -1892,6 +1950,60 @@ describe('Excel (.xlsx) import', () => {
       'the 1904 date system is honoured'
     );
     assert.equal(toCSV([['a "b"', 'c,d']]), '"a ""b""","c,d"\n');
+  });
+  test('odd cells stay readable: times, early dates, accounting formats, loose XML', async () => {
+    const st =
+      '<styleSheet><numFmts>' +
+      '<numFmt numFmtId="164" formatCode="_-* #,##0.00\\ _D_M_-"/>' +
+      '<numFmt numFmtId="165" formatCode="[h]:mm"/>' +
+      "<numFmt numFmtId='166' formatCode='yyyy-mm-dd'/>" +
+      '</numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="20"/></cellXfs></styleSheet>';
+    const one = async (cell, opts = {}) =>
+      (
+        await readXLSX(makeXLSX(`<row><c><v>1</v></c>${cell}</row>`, { styles: st, ...opts }))
+      )[0][1];
+    assert.equal(await one('<c s="1"><v>0.5</v></c>'), '0.5', 'a time of day is not a date');
+    assert.equal(await one('<c s="1"><v>0</v></c>'), '0');
+    assert.equal(await one('<c s="1"><v>1</v></c>'), '1900-01-01');
+    assert.equal(await one('<c s="1"><v>59</v></c>'), '1900-02-28');
+    assert.equal(await one('<c s="1"><v>61</v></c>'), '1900-03-01');
+    assert.equal(
+      await one('<c s="2"><v>1234.5</v></c>'),
+      '1234.5',
+      'accounting format is a number'
+    );
+    assert.equal(await one('<c s="3"><v>1.5</v></c>'), '1.5', 'elapsed hours are a number');
+    assert.equal(await one('<c s="5"><v>0.75</v></c>'), '0.75', 'h:mm is a number');
+    assert.equal(await one("<c s='4'><v>45356</v></c>"), '2024-03-05', 'single-quoted attributes');
+    assert.equal(await one('<c><v>0x10</v></c>'), '0x10', 'not a plain number, kept as text');
+    assert.equal(await one('<c><v>0.0000001</v></c>'), '0.0000001');
+    assert.equal(await one('<c><v></v></c><c><v>7</v></c>'), '');
+    // String numbers past the end of the shared table read as empty.
+    const loose = makeXLSX(
+      '<row><c t="s"><v>0</v></c><c t="s"><v>1</v></c><c t="s"><v>2</v></c></row>',
+      {
+        shared: ['a'],
+      }
+    );
+    assert.deepEqual(await readXLSX(loose), [['a', '', '']]);
+    assert.deepEqual(
+      (
+        await readXLSX(
+          makeXLSX(
+            '<col min="1"/><row><c t="inlineStr"><is><t/><t>x</t><rPh><t>y</t></rPh></is></c></row>'
+          )
+        )
+      )[0],
+      ['x']
+    );
+  });
+  test('a crafted workbook with unclosed tags is read in linear time', async () => {
+    const started = Date.now();
+    const rows = await readXLSX(
+      makeXLSX('<row><c><v>1</v></c></row>' + '<row><c><rPh>'.repeat(150000))
+    );
+    assert.deepEqual(rows, [['1']]);
+    assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
   });
   test('refuses what is not a readable workbook', async () => {
     await assert.rejects(

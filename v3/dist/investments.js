@@ -49,7 +49,7 @@ export function validateInvestments(w) {
         int(t.qty);
         int(t.amountMinor);
         assert(symbolOK(t.symbol) && (t.side === 'buy' || t.side === 'sell') && t.qty > 0 && t.amountMinor >= 0, 'Invalid trade');
-        assert(t.batchId === undefined || (typeof t.batchId === 'string' && /^[\w-]{1,128}$/.test(t.batchId)), 'Invalid trade batch');
+        assert(t.batchIds === undefined || (Array.isArray(t.batchIds) && t.batchIds.length >= 1 && t.batchIds.length <= 1000 && new Set(t.batchIds).size === t.batchIds.length && t.batchIds.every(b => typeof b === 'string' && /^[\w-]{1,128}$/.test(b))), 'Invalid trade batch');
     }
     const quoted = new Set();
     for (const p of inv.prices) {
@@ -76,36 +76,77 @@ export function addTrade(w, input, id = uid()) {
     assert(inv.trades.length < MAX_TRADES, 'Too many trades');
     assert(!inv.trades.some(x => tradeKey(x) === tradeKey(t)), 'This trade is already recorded');
     if (t.side === 'sell') {
-        const held = holdings(w).find(h => h.accountId === t.accountId && h.symbol === t.symbol)?.qty ?? 0;
-        assert(t.qty <= held, `You hold ${quantityText(held)} ${t.symbol} in this account; record the earlier buys first`);
+        // What was held on the day of the sale, not today: a sell dated before its buy is not covered by it.
+        const then = { investments: { trades: inv.trades.filter(x => x.date <= t.date), prices: [] } };
+        const held = holdings(then).find(h => h.accountId === t.accountId && h.symbol === t.symbol)?.qty ?? 0;
+        assert(t.qty <= held, `You held ${quantityText(held)} ${t.symbol} in this account on ${t.date}; record the earlier buys first`);
     }
     inv.trades.push(t);
+    try {
+        holdings(w);
+    }
+    catch {
+        inv.trades.pop();
+        assert(false, 'The quantity and total are too far apart for FlowFinance to value. Check both numbers.');
+    }
     return t;
 }
 export function removeTrade(w, id) { const inv = book(w), i = inv.trades.findIndex(t => t.id === id); assert(i >= 0, 'Trade does not exist'); return inv.trades.splice(i, 1)[0]; }
 /**
- * Trades read from a brokerage export, recorded with the import batch that carried them. A trade that
- * is already recorded (same account, date, symbol, side, quantity and total) is skipped, so
- * overlapping exports do not double a position. Imported history may start mid-way, so a sell larger
- * than the recorded position is accepted and reported by holdings() as incomplete.
+ * Trades read from a brokerage export, recorded with the import batch that carried them.
+ *
+ * Overlapping exports repeat trades, and one file can hold two identical fills, so trades are matched
+ * by count: if the file has a trade twice and one is already recorded, one more is added. A trade
+ * remembers every batch that carried it (`batchIds`) and is only removed when the last of them is
+ * rolled back. A trade entered by hand counts as already recorded and is never tied to a batch.
+ * Imported history may start mid-way, so a sell larger than the recorded position is accepted and
+ * reported by holdings() as incomplete.
  */
 export function recordImportedTrades(w, trades, batchId) {
-    const inv = book(w), seen = new Set(inv.trades.map(tradeKey));
-    let added = 0;
+    if (!trades.length)
+        return 0;
+    const inv = book(w), existing = new Map();
+    for (const t of inv.trades)
+        existing.set(tradeKey(t), [...(existing.get(tradeKey(t)) ?? []), t]);
+    const wanted = new Map();
     for (const x of trades) {
         const a = account(w, x.accountId);
-        const t = { id: uid(), accountId: a.id, currency: a.currency, date: x.date, symbol: x.symbol, side: x.side, qty: x.qty, amountMinor: x.amountMinor, batchId };
-        if (seen.has(tradeKey(t)))
-            continue;
-        assert(inv.trades.length < MAX_TRADES, 'Too many trades');
-        seen.add(tradeKey(t));
-        inv.trades.push(t);
-        added++;
+        const t = { accountId: a.id, currency: a.currency, date: x.date, symbol: x.symbol, side: x.side, qty: x.qty, amountMinor: x.amountMinor };
+        const key = tradeKey(t), g = wanted.get(key) ?? { t, n: 0 };
+        g.n++;
+        wanted.set(key, g);
+    }
+    let added = 0;
+    for (const [key, { t, n }] of wanted) {
+        let need = n;
+        for (const old of existing.get(key) ?? []) {
+            if (need <= 0)
+                break;
+            need--;
+            if (old.batchIds && !old.batchIds.includes(batchId))
+                old.batchIds.push(batchId);
+        }
+        for (; need > 0; need--) {
+            assert(inv.trades.length < MAX_TRADES, 'Too many trades');
+            inv.trades.push({ id: uid(), ...t, batchIds: [batchId] });
+            added++;
+        }
     }
     return added;
 }
-export function removeBatchTrades(w, batchId) { if (!w.investments)
-    return 0; const before = w.investments.trades.length; w.investments.trades = w.investments.trades.filter(t => t.batchId !== batchId); return before - w.investments.trades.length; }
+/** Rolling back an import: its trades go, except those another import still carries. */
+export function removeBatchTrades(w, batchId) {
+    if (!w.investments)
+        return 0;
+    const before = w.investments.trades.length;
+    w.investments.trades = w.investments.trades.filter(t => {
+        if (!t.batchIds?.includes(batchId))
+            return true;
+        t.batchIds = t.batchIds.filter(b => b !== batchId);
+        return t.batchIds.length > 0;
+    });
+    return before - w.investments.trades.length;
+}
 /** The user's own quote for a symbol. One per symbol and currency; a newer one replaces it. */
 export function setPrice(w, input) {
     currency(input.currency);

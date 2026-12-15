@@ -459,6 +459,13 @@ function renderImports() {
             await mutate(x => undoStatement(x, batch), 'Import rolled back.'); }));
         batches.append(row);
     }
+    for (const st of w.statements ?? [])
+        if (!st.rolledBack && st.trades && !derived(w).batchCounts.has(st.id)) {
+            const row = make('div', '', 'item');
+            row.append(stack(make('strong', st.fileName), `Trades only · imported ${st.importedAt.slice(0, 10)} into ${derived(w).names.get(st.accountId) ?? 'a removed account'}`), btn('Roll back', async () => { if (confirm('Remove the trades this import added?'))
+                await mutate(x => undoStatement(x, st.id), 'Import rolled back.'); }));
+            batches.append(row);
+        }
     if (!batches.children.length)
         empty(batches, 'No imported batches.');
     renderStatementRegistry();
@@ -490,7 +497,7 @@ function renderSignalSummary() {
     const signals = insights(w, localDay()), attention = signals.filter(i => i.kind === 'attention').length;
     el('signal-summary').textContent = signals.length ? `${attention} attention · ${signals.length - attention} review or progress signals. Explore the evidence.` : 'No signals from current records. Explore your cash outlook.';
 }
-function renderPreview() { const root = el('preview'); const summary = el('import-summary'); const nav = el('import-pagination'); el('commit-import').disabled = !preview || !chosen.size; el('commit-import').hidden = !preview; summary.replaceChildren(); nav.replaceChildren(); if (!preview) {
+function renderPreview() { const root = el('preview'); const summary = el('import-summary'); const nav = el('import-pagination'); el('commit-import').disabled = !preview || !(chosen.size || preview.rows.some(r => r.entry && r.trade && typeof r.trade === 'object')); el('commit-import').hidden = !preview; summary.replaceChildren(); nav.replaceChildren(); if (!preview) {
     root.replaceChildren();
     return;
 } const rows = preview.rows; const errors = rows.filter(r => r.error).length, dups = rows.filter(r => r.duplicate).length; summary.append(make('p', `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`)); if (intake) {
@@ -743,7 +750,11 @@ async function init() {
             const table = await statementTable(new Uint8Array(await file.arrayBuffer()), file.name);
             s = suggestImport(readStatement(table.text, table.delimiter), w, destination ? intakeForm.elements.namedItem('accountId').value : undefined);
         }
-        catch {
+        catch (e) {
+            if (/\.xlsx?$/i.test(file.name) && !/No matching column/.test(e instanceof Error ? e.message : '')) {
+                status(`${file.name}: ${describeError(e)}`, true);
+                return;
+            }
             columns(true, '· fill these in');
             status(`${file.name}: could not recognise the columns automatically. Fill in the column names below.`);
             return;
@@ -780,7 +791,8 @@ async function init() {
         return;
     } const mapping = { date: value(f, 'date'), description: value(f, 'description'), amount: value(f, 'amount'), debit: value(f, 'debit') || undefined, credit: value(f, 'credit') || undefined, direction: value(f, 'direction') || undefined, category: value(f, 'category') || undefined, sourceId: value(f, 'sourceId') || undefined, dateFormat: value(f, 'dateFormat'), positive: value(f, 'positive') }; const from = value(f, 'coverageFrom'), to = value(f, 'coverageTo'); assert(!!from === !!to, 'Enter both statement dates or neither'); intake = await prepareStatement(w, new Uint8Array(await file.arrayBuffer()), file.name, value(f, 'profile'), value(f, 'accountId'), mapping, from ? { from, to } : undefined, f.has('coverageConfirmed'), delimiter); if (f.has('learnCategories'))
         intake = { ...intake, preview: { ...intake.preview, rows: suggestCategories(w, intake.preview.rows) } }; preview = intake.preview; previewPage = 0; chosen = new Set(preview.rows.filter(r => r.entry && !r.duplicate && !r.trade && !r.signGuessed && !r.lowConfidence).map(r => r.line)); renderPreview(); status(`${preview.rows.length} rows reviewed. Select the rows you want to import.`); });
-    el('commit-import').addEventListener('click', () => void run(async () => { assert(intake, 'Preview missing'); const p = intake, selected = [...chosen]; const tradeRows = p.preview.rows.filter(r => r.trade && typeof r.trade === 'object').length; await mutate(x => commitStatement(x, p, selected), `${selected.length} rows imported.${tradeRows ? ` ${count(tradeRows, 'buy or sell', 'buys and sells')} recorded on Investments (ones already there are skipped).` : ''}`); }, el('commit-import')).finally(() => renderPreview()));
+    el('commit-import').addEventListener('click', () => void run(async () => { assert(intake, 'Preview missing'); const p = intake, selected = [...chosen]; const batch = await mutate(x => commitStatement(x, p, selected), `${selected.length} rows imported.`); if (batch.trades)
+        status(`${selected.length} rows imported. ${count(batch.tradesAdded, 'buy or sell', 'buys and sells')} recorded on Investments${batch.tradesAdded < batch.trades ? `; ${batch.trades - batch.tradesAdded} already there` : ''}.`); }, el('commit-import')).finally(() => renderPreview()));
     bindForm('migration-form', async (f) => { assert(isPristine(w), 'Migration requires an empty V3 workspace including no ancillary records'); const file = f.get('file'); assert(file instanceof File && file.size <= 20_000_000, 'Choose a legacy JSON export under 20 MB'); const revision = w.revision; const data = migrateLegacy(await file.text(), { currency: value(f, 'currency'), balanceMode: value(f, 'balanceMode') }); migration = { data, revision }; renderMigration(); status('Review the migrated balances and limitations before importing.'); });
     el('commit-migration').addEventListener('click', () => void run(async () => { assert(migration, 'Migration preview missing'); assert(isPristine(w), 'Migration requires an empty V3 workspace including no ancillary records'); if (!confirm('Import these core records into the separate V3 database? Keep the original export.'))
         return; w = (await store.replace(migration.data.snapshot, migration.revision)).workspace; migration = undefined; preview = undefined; intake = undefined; undo = []; render(); status('Legacy core records imported. Verify balances before use.'); }));
@@ -882,8 +894,8 @@ function renderInvestments() {
         const tile = (label, text, note, cls = '') => { const m = make('div', '', 'metric'); m.append(make('small', `${label} · ${code}`), make('strong', text, cls), make('small', note)); totals.append(m); };
         tile('Value', t.valued ? money(t.valueMinor, code) : 'Not priced', !t.valued ? 'Some positions have no price yet' : t.quoted ? 'At prices you entered' : 'Some at latest trade price');
         tile('Cost basis', money(t.costMinor, code), `${count(t.positions, 'open position')}`);
-        tile('Unrealised gain', t.valued ? money(t.unrealizedMinor, code) : '—', 'Value minus cost basis', t.valued && t.unrealizedMinor < 0 ? 'negative' : '');
-        tile('Realised gain', money(t.realizedMinor, code), 'From recorded sells', t.realizedMinor < 0 ? 'negative' : '');
+        tile('Unrealised gain', t.valued ? money(t.unrealizedMinor, code) : '—', 'Value minus cost basis', !masked && t.valued && t.unrealizedMinor < 0 ? 'negative' : '');
+        tile('Realised gain', money(t.realizedMinor, code), 'From recorded sells', !masked && t.realizedMinor < 0 ? 'negative' : '');
     }
     const rows = holdings(w);
     if (!rows.length)
@@ -894,7 +906,7 @@ function renderInvestments() {
             const priceCell = h.price ? stack(make('span', masked ? '••••' : `${h.currency} ${priceText(h.price.priceMicro)}`), h.price.source === 'quote' ? `You entered · ${h.price.date}` : `Latest trade · ${h.price.date}`) : 'No price';
             const set = btn('Set price', () => { pricing = { symbol: h.symbol, currency: h.currency }; renderInvestments(); el('price-form').querySelector('[name=price]').focus(); });
             set.setAttribute('aria-label', `Set price for ${h.symbol}`);
-            const gain = h.qty > 0 ? (h.unrealizedMinor === undefined ? '' : make('span', money(h.unrealizedMinor, h.currency), h.unrealizedMinor < 0 ? 'negative' : 'positive')) : stack(make('span', money(h.realizedMinor, h.currency), h.realizedMinor < 0 ? 'negative' : 'positive'), 'Closed · realised');
+            const gain = h.qty > 0 ? (h.unrealizedMinor === undefined ? '' : make('span', money(h.unrealizedMinor, h.currency), masked ? '' : h.unrealizedMinor < 0 ? 'negative' : 'positive')) : stack(make('span', money(h.realizedMinor, h.currency), masked ? '' : h.realizedMinor < 0 ? 'negative' : 'positive'), 'Closed · realised');
             return [stack(make('strong', h.symbol), h.incomplete ? 'Earlier buys missing: sold more than recorded' : ''), names.get(h.accountId) ?? '', masked ? '••••' : quantityText(h.qty), avg, money(h.costMinor, h.currency), priceCell, h.qty > 0 && h.valueMinor !== undefined ? money(h.valueMinor, h.currency) : '', gain, h.qty > 0 ? set : ''];
         }));
     const form = el('price-form');
@@ -913,7 +925,7 @@ function renderInvestments() {
             const del = btn('Delete', async () => { if (confirm(`Delete the ${t.side} of ${quantityText(t.qty)} ${t.symbol} on ${t.date}?`))
                 await mutate(x => removeTrade(x, t.id), 'Trade deleted.'); });
             del.setAttribute('aria-label', `Delete ${t.side} ${t.symbol} ${t.date}`);
-            return [t.date, names.get(t.accountId) ?? '', `${t.side === 'buy' ? 'Buy' : 'Sell'} ${t.symbol}`, masked ? '••••' : quantityText(t.qty), money(t.amountMinor, t.currency), t.batchId ? 'Imported' : 'Entered', t.batchId ? '' : del];
+            return [t.date, names.get(t.accountId) ?? '', `${t.side === 'buy' ? 'Buy' : 'Sell'} ${t.symbol}`, masked ? '••••' : quantityText(t.qty), money(t.amountMinor, t.currency), t.batchIds ? 'Imported' : 'Entered', del];
         }));
     if (trades.length > 200)
         el('trade-list').append(make('p', `Showing the latest 200 of ${trades.length} trades.`, 'muted'));

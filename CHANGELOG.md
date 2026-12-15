@@ -35,10 +35,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   enter, or else at the price of its latest trade, and the page says which. Quantities are exact to
   8 decimal places. Cost basis is average cost, for planning, not a tax-lot report; holdings are not
   added to net worth. Included in encrypted backups. The sample workspace has made-up holdings.
-- V3: **Excel (.xlsx) import**. The first sheet of a workbook goes through the same path as a CSV:
+- V3: **Excel (.xlsx) import**. The first visible sheet of a workbook goes through the same path as a CSV:
   bank detection, remembered layouts, the inbox and one-button import. Date cells are read by their
   cell format, so they are never ambiguous; formulas are not evaluated (the saved value is used).
   Built in, with no library: old `.xls` and password-protected workbooks are refused with a reason.
+- V3: investments and the Excel reader were hardened after a second independent review, before any
+  release. Two identical fills on one day are both kept. A trade that two overlapping exports cover
+  survives rolling one of them back. A file of only trades imports (and appears in import history
+  with Roll back). Every trade can be deleted by hand. A back-dated sell is checked against what was
+  held on its date. In workbooks: a time-of-day cell, accounting number formats and elapsed-hours
+  formats are no longer mistaken for dates; dates before March 1900 are right; a hidden first sheet
+  is skipped; XML is scanned in linear time whatever a crafted file contains; read errors are shown
+  instead of "could not recognise the columns".
 - V3: **Backup & data** page. Encrypted backup and restore, the V2 migration and Delete all moved
   off the Import page, which is now only about statements. Import & backup is renamed Import.
 - V3: one-button import was hardened after an independent review, before any release. A remembered

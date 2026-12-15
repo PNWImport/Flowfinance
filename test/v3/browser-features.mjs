@@ -1538,7 +1538,7 @@ await scenario(
     let row = await page.locator('#holdings-list tr', { hasText: 'VTI' }).innerText();
     assert(/USD 2,000\.00/.test(row) && /Latest trade/.test(row), `position row: ${row}`);
     await tradeForm('sell', 'VTI', '11', '2,500.00');
-    await expectStatus(page, /You hold 10 VTI in this account/, { error: true });
+    await expectStatus(page, /You held 10 VTI in this account/, { error: true });
     // A price the user enters replaces the latest-trade price.
     await page.getByRole('button', { name: 'Set price for VTI' }).click();
     await page.fill('#price-form [name=price]', '250');

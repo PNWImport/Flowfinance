@@ -45,7 +45,8 @@ export function validateStatements(w) { if (w.statements === undefined)
     assert(typeof b.importedAt === 'string' && Number.isFinite(Date.parse(b.importedAt)), 'Invalid import timestamp');
     for (const n of [b.rows, b.selected, b.errors])
         assert(Number.isSafeInteger(n) && n >= 0 && n <= 50000, 'Invalid statement counts');
-    assert(b.selected > 0 && b.selected + b.errors <= b.rows && typeof b.coverageConfirmed === 'boolean' && (b.rolledBack === undefined || typeof b.rolledBack === 'boolean'), 'Invalid statement status');
+    assert(b.trades === undefined || (Number.isSafeInteger(b.trades) && b.trades > 0 && b.trades <= 50000), 'Invalid statement counts');
+    assert((b.selected > 0 || b.trades > 0) && b.selected + b.errors <= b.rows && typeof b.coverageConfirmed === 'boolean' && (b.rolledBack === undefined || typeof b.rolledBack === 'boolean'), 'Invalid statement status');
     assert((b.from === undefined) === (b.to === undefined), 'Incomplete statement period');
     if (b.from !== undefined) {
         dateISO(b.from);
@@ -320,17 +321,48 @@ export async function planImport(w, bytes, fileName) {
     const lines = rows.filter(r => r.entry && !r.duplicate).map(r => r.line);
     return { ready: true, prepared, accountId, lines, duplicates: rows.length - lines.length };
 }
-export function commitStatement(w, p, selected, batchId = uid()) { assert(!(w.statements ?? []).some(b => b.id === batchId), 'Statement batch already exists'); const clone = structuredClone(w); commitPreview(clone, p.preview, selected, batchId); const selectedSet = new Set(selected); const complete = p.preview.rows.every(r => selectedSet.has(r.line)); const batch = { ...p.meta, id: batchId, selected: selected.length, coverageConfirmed: p.meta.coverageConfirmed && complete }; clone.statements = [...(clone.statements ?? []), batch];
-    // Buys and sells in the file become holdings, whether or not their rows were also selected as cash movements.
-    const trades = recordImportedTrades(clone, p.preview.rows.filter(r => r.trade && typeof r.trade === 'object').map(r => r.trade), batchId);
-    validate(clone); w.entries = clone.entries; w.statements = clone.statements; if (clone.investments)
-        w.investments = clone.investments; return { ...batch, trades }; }
-export function undoStatement(w, id) { const clone = structuredClone(w); const removed = rollbackImport(clone, id); const batch = clone.statements?.find(b => b.id === id); if (batch) {
-    batch.rolledBack = true;
-    batch.coverageConfirmed = false;
-} removeBatchTrades(clone, id); validate(clone); w.entries = clone.entries; w.statements = clone.statements; if (clone.investments)
-    w.investments = clone.investments; return removed; }
-/** Coverage is user-attested, never inferred. Deleting a selected record invalidates coverage. */
+export function commitStatement(w, p, selected, batchId = uid()) {
+    assert(!(w.statements ?? []).some(b => b.id === batchId), 'Statement batch already exists');
+    const clone = structuredClone(w);
+    // Buys and sells in the file become holdings, whether or not their rows were also selected as cash
+    // movements. Rows that failed (for example outside the declared period) carry no trade.
+    const tradeRows = p.preview.rows.filter(r => r.entry && r.trade && typeof r.trade === 'object').map(r => r.trade);
+    if (selected.length || !tradeRows.length)
+        commitPreview(clone, p.preview, selected, batchId);
+    else {
+        // A file of nothing but trades: no cash rows to import, but the same checks apply.
+        assert(clone.revision === p.preview.revision, 'Import preview is stale');
+        assert(!account(clone, p.preview.accountId).archived, 'Account archived');
+    }
+    const selectedSet = new Set(selected);
+    const complete = p.preview.rows.every(r => selectedSet.has(r.line));
+    const trades = recordImportedTrades(clone, tradeRows, batchId);
+    const batch = { ...p.meta, id: batchId, selected: selected.length, coverageConfirmed: p.meta.coverageConfirmed && complete, ...(tradeRows.length ? { trades: tradeRows.length } : {}) };
+    clone.statements = [...(clone.statements ?? []), batch];
+    validate(clone);
+    w.entries = clone.entries;
+    w.statements = clone.statements;
+    if (clone.investments)
+        w.investments = clone.investments;
+    return { ...batch, tradesAdded: trades };
+}
+export function undoStatement(w, id) {
+    const clone = structuredClone(w);
+    const batch = clone.statements?.find(b => b.id === id);
+    // The batch's cash rows may all have been deleted one by one already; its trades must still be removable.
+    const removed = clone.entries.some(e => e.batchId === id) || !batch ? rollbackImport(clone, id) : [];
+    if (batch) {
+        batch.rolledBack = true;
+        batch.coverageConfirmed = false;
+    }
+    removeBatchTrades(clone, id);
+    validate(clone);
+    w.entries = clone.entries;
+    w.statements = clone.statements;
+    if (clone.investments)
+        w.investments = clone.investments;
+    return removed;
+}
 export function batchCounts(w) { const counts = new Map(); for (const e of w.entries)
     if (e.batchId)
         counts.set(e.batchId, (counts.get(e.batchId) ?? 0) + 1); return counts; }
