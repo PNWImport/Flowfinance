@@ -7,10 +7,10 @@
   "scripts": {
     "lint": "node scripts/lint-html.mjs && eslint 'worker/src/**/*.js' 'v3/dist/**/*.js' v3/sw.js 'scripts/**/*.mjs' 'test/**/*.mjs'",
     "lint:fix": "node scripts/lint-html.mjs --fix && eslint --fix 'worker/src/**/*.js' 'scripts/**/*.mjs' 'test/**/*.mjs'",
-    "fmt": "prettier --write worker/src/**/*.js scripts/*.mjs 'test/**/*.mjs' 'mcp/**/*.mjs' eslint.config.mjs *.json *.md",
-    "fmt:check": "prettier --check worker/src/**/*.js scripts/*.mjs 'test/**/*.mjs' 'mcp/**/*.mjs' eslint.config.mjs *.json *.md",
+    "fmt": "prettier --write worker/src/**/*.js scripts/*.mjs 'test/**/*.mjs' 'mcp/**/*.mjs' eslint.config.mjs *.json *.md 'docs/*.md' 'mcp/*.md' 'worker/*.md'",
+    "fmt:check": "prettier --check worker/src/**/*.js scripts/*.mjs 'test/**/*.mjs' 'mcp/**/*.mjs' eslint.config.mjs *.json *.md 'docs/*.md' 'mcp/*.md' 'worker/*.md'",
     "test": "npm run test:v2 && npm run test:v3 && npm run test:worker && npm run test:mcp",
-    "test:v2": "python3 test_suite.py flowfinance-beast.html && python3 stress_test.py && python3 redteam_test.py",
+    "test:v2": "python3 test/v2/test_suite.py flowfinance-beast.html && python3 test/v2/stress_test.py && python3 test/v2/redteam_test.py flowfinance-beast.html",
     "test:v2:browser": "node test/v2/ai-insights.mjs",
     "test:v3": "node scripts/v3-release.mjs --check && node --test 'test/v3/*.test.mjs'",
     "test:worker": "node --test 'test/worker/*.test.mjs'",

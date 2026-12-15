@@ -6,7 +6,7 @@ Please report vulnerabilities **privately** through GitHub:
 [Security → Report a vulnerability](https://github.com/PNWImport/Flowfinance/security/advisories/new).
 Do not open a public issue for security problems.
 
-Include the affected component (V2, V3, or the AI worker), the version (V3 shows it in the page
+Include the affected component (V2, V3, the MCP server or the AI worker), the version (V3 shows it in the page
 footer), steps to reproduce, and the impact you observed. We aim to acknowledge reports within
 3 business days and to share a remediation plan within 14 days.
 
@@ -17,6 +17,7 @@ footer), steps to reproduce, and the impact you observed. We aim to acknowledge 
 | V3 (`v3/`), latest release    | Yes                                         |
 | V2 (`flowfinance-beast.html`) | Security fixes only, until V3 reaches 3.0.0 |
 | AI worker (`worker/`)         | Yes                                         |
+| MCP server (`mcp/`)           | Yes                                         |
 
 ## Security model
 

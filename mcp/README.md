@@ -45,7 +45,7 @@ cd Flowfinance && npm ci
    **Download encrypted backup**. Save
    the file somewhere you'll remember, e.g. `~/flowfinance-v3-backup.json`.
 2. Add the server to your AI app (below). Use **absolute paths**.
-3. Ask something: *"What did I spend on food this month?"* or *"Which subscriptions went up?"*
+3. Ask something: _"What did I spend on food this month?"_ or _"Which subscriptions went up?"_
 
 ### LM Studio
 
@@ -101,17 +101,17 @@ Changes are **off by default**. Add `"--allow-writes"` to `args` to enable `add_
 
 ## Tools
 
-| Tool | What it does |
-|---|---|
-| `list_accounts` | Accounts with balances, and net worth per currency |
-| `search_transactions` | Text, account, category, kind and date filters; newest first; up to 100 rows |
-| `spending_report` | A month's income, spending, refunds, net and spending by category |
-| `budget_status` | Planned, spent, remaining and % used per budgeted category |
-| `recurring_charges` | Detected weekly, monthly or yearly charges, the next expected date and price changes |
-| `cash_forecast` | Projected balances over the next 1–366 days from scheduled and future-dated items |
-| `add_transaction` | Record an income or expense *(with `--allow-writes`)* |
-| `update_transaction` | Change fields of an income, expense or refund by id *(with `--allow-writes`)* |
-| `set_budget` | Set a category's planned amount for a month *(with `--allow-writes`)* |
+| Tool                  | What it does                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------ |
+| `list_accounts`       | Accounts with balances, and net worth per currency                                   |
+| `search_transactions` | Text, account, category, kind and date filters; newest first; up to 100 rows         |
+| `spending_report`     | A month's income, spending, refunds, net and spending by category                    |
+| `budget_status`       | Planned, spent, remaining and % used per budgeted category                           |
+| `recurring_charges`   | Detected weekly, monthly or yearly charges, the next expected date and price changes |
+| `cash_forecast`       | Projected balances over the next 1–366 days from scheduled and future-dated items    |
+| `add_transaction`     | Record an income or expense _(with `--allow-writes`)_                                |
+| `update_transaction`  | Change fields of an income, expense or refund by id _(with `--allow-writes`)_        |
+| `set_budget`          | Set a category's planned amount for a month _(with `--allow-writes`)_                |
 
 Amounts are exact decimal strings with a currency code, e.g. `{"amount": "-84.17", "currency": "USD"}`.
 
