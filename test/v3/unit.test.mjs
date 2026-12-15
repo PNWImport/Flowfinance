@@ -53,6 +53,7 @@ import {
   recurringCandidates,
   learnedCategories,
   suggestCategories,
+  merchantKey,
   budgetAlerts,
   insights,
 } from '../../v3/dist/intelligence.js';
@@ -740,6 +741,62 @@ describe('planning + review queries', () => {
     assert.ok(batch);
     assert.equal(w.entries.at(-1).category, 'Dining');
     validate(w);
+  });
+  test('merchantKey removes what changes between purchases, and refuses generic descriptions', () => {
+    const same = [
+      'SQ *CORNER CAFE 0423 Seattle WA',
+      'Corner Cafe #12 SEATTLE WA',
+      'PURCHASE AUTHORIZED ON 03/14 CORNER CAFE SEATTLE WA S584073512345678 CARD 1234',
+    ];
+    assert.deepEqual([...new Set(same.map(merchantKey))], ['corner cafe seattle']);
+    assert.equal(merchantKey('Debit Card Purchase 03/02 SHELL OIL 5744'), 'shell oil');
+    assert.equal(merchantKey('ACH Debit POWER CO'), 'power co');
+    assert.equal(merchantKey('Amazon Prime*1A2B3C4D5'), 'amazon prime');
+    assert.equal(merchantKey('H&M 0123'), 'h&m');
+    assert.notEqual(merchantKey('UBER *TRIP'), merchantKey('UBER *EATS'));
+    assert.notEqual(merchantKey('Zelle to Jane Doe'), merchantKey('Zelle to John Roe'));
+    for (const generic of [
+      'CHECK 1234',
+      'Payment Thank You',
+      'Purchase',
+      'ATM WITHDRAWAL 0042',
+      '12345',
+    ])
+      assert.equal(merchantKey(generic), '', generic);
+  });
+  test('suggestCategories recognises the same merchant under a different spelling', () => {
+    const { w, add } = seeded();
+    add('chk', 'expense', '2024-03-01', 'SQ *CORNER CAFE 0423 Seattle WA', 500, {
+      category: 'Dining',
+    });
+    add('chk', 'expense', '2024-03-08', 'SQ *CORNER CAFE 0511 Seattle WA', 600, {
+      category: 'Dining',
+    });
+    add('chk', 'expense', '2024-03-09', 'CHECK 1001', 5000, { category: 'Rent' });
+    add('chk', 'expense', '2024-03-10', 'CHECK 1002', 5000, { category: 'Rent' });
+    const map = {
+      date: 'Date',
+      description: 'Description',
+      amount: 'Amount',
+      dateFormat: 'iso',
+      positive: 'income',
+    };
+    const p = previewCSV(
+      w,
+      'Date,Description,Amount\n2024-04-01,Corner Cafe #12 SEATTLE WA,-5.00\n2024-04-02,CHECK 1003,-80.00\n2024-04-03,Corner Cafe Portland OR,-4.00\n',
+      'chk',
+      map
+    );
+    const rows = suggestCategories(w, p.rows);
+    assert.equal(rows[0].entry.category, 'Dining');
+    assert.deepEqual(rows[0].learned, {
+      from: 'Uncategorized',
+      count: 2,
+      total: 2,
+      merchant: 'corner cafe seattle',
+    });
+    assert.equal(rows[1].learned, undefined, 'cheques are different payees, never one merchant');
+    assert.equal(rows[2].learned, undefined, 'another city is not assumed to be the same place');
   });
   test('budgetAlerts flags budgets at 80% or more with days left', () => {
     const { w, add } = seeded();
