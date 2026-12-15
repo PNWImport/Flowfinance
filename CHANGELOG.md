@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to FlowFinance Pro will be documented in this file.
+All notable changes to FlowFinance are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: one-button import was hardened after an independent review, before any release. A remembered
+  column layout is reused only for the account it was confirmed for (two banks can share a header
+  row and differ in date order or sign). Identical rows in a file always go to review, including
+  when one is already in the ledger. A new row with the date and amount of an existing transaction
+  goes to review, so a transaction renamed after import is not doubled. File names of different
+  accounts no longer share a key (`Chase2019…` and `Chase2023…`, `amex-12345` and `amex-67890`).
+  Merchant matching keeps names that contain digits (`Forever21`, `Motel6`) and no longer strips
+  `Online` or `Card` from a name. The drop overlay cannot stay stuck.
 - V3: category suggestions recognise a merchant under different spellings. Card-processor prefixes
   (`SQ *`, `TST*`, `PAYPAL *`), bank boilerplate (`POS DEBIT`, `PURCHASE AUTHORIZED ON 03/14`), store
   numbers, dates, reference codes, masked card numbers and a trailing state are ignored, so
@@ -150,12 +158,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- README reorganised: a V2/V3 comparison up front, a contents list, V3 features grouped by what they
+  are for, one Development section with a command table, and an accurate repository layout. Removed
+  V2 claims that were not true (it is not an installable PWA) and stated plainly which version
+  makes outside requests.
+- New [`docs/importing.md`](docs/importing.md): what each file type needs, the three ways to hand a
+  file over, what is remembered, and what each "needs review" message means.
+- New [`docs/roadmap.md`](docs/roadmap.md) replaces the V1-era roadmap that was at the end of this
+  file.
 - README now has screenshots: every main V3 page on desktop, V3 and V2 on mobile, and the V2 pages.
   `npm run docs:screenshots` regenerates them from synthetic data only (the V3 sample workspace and
   made-up V2 transactions), with all network access blocked. Added CI and per-version badges.
 
 ### Maintenance
 
+- Repository tidy-up: the three V2 Python suites moved from the root to `test/v2/`, and the January
+  2026 V1.1 mobile evaluation moved to `docs/archive/`. `npm run test:v2` is unchanged. Formatting
+  checks now cover `docs/`, `mcp/` and `worker/` Markdown.
 - CI uses fewer Actions minutes: pull requests run the Chromium job only; Firefox and WebKit run on
   pushes to `main`, releases and manual runs. The MCP server tests, previously only in `npm test`,
   now run in CI too.
@@ -456,35 +475,4 @@ Open `flowfinance-beast.html` in any modern browser. No installation or setup re
 
 ---
 
-## Roadmap
-
-### Completed in 1.1.0
-
-- [x] AI-powered financial insights (Cloudflare Workers)
-- [x] Desktop layout with sidebar navigation
-- [x] Mobile quick month navigation
-- [x] Comprehensive test suite
-- [x] Security red team testing
-
-### Planned for 1.2.0
-
-- [ ] Data backup/restore to JSON file
-- [ ] Multiple currency support
-- [ ] Custom category creation
-- [ ] Recurring transaction templates
-- [ ] Search functionality
-
-### Planned for 1.3.0
-
-- [ ] PWA manifest for home screen installation
-- [ ] Service worker for offline support
-- [ ] Data sync between devices (optional, encrypted)
-- [ ] Dark/light theme toggle
-
-### Under Consideration
-
-- [ ] Bill reminders
-- [ ] Financial goals tracking
-- [ ] Reports and statements
-- [ ] Receipt image attachment
-- [ ] Bank connection via Plaid (opt-in)
+What is planned next: [`docs/roadmap.md`](docs/roadmap.md).

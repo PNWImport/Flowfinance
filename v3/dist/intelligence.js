@@ -120,15 +120,15 @@ const GENERIC_DESCRIPTIONS = new Set(['check', 'cheque', 'deposit', 'transfer', 
  */
 export function merchantKey(description) {
     let v = normalizeDescription(description);
-    v = v.replace(/^(?:(?:pos|debit card|check ?card|card|visa|mastercard|recurring|online|ach)\s+)+(?:(?:purchase|payment|debit|withdrawal|transaction)\s+)?/, '');
+    v = v.replace(/^(?:pos\s+)?(?:debit card|check ?card|card|visa|mastercard|recurring|online|ach)\s+(?:purchase|payment|debit|withdrawal|transaction)\s+/, '').replace(/^pos\s+(?:debit\s+|purchase\s+)?/, '');
     v = v.replace(/^(?:purchase|payment)\s+authorized\s+on\s+/, '');
     v = v.replace(/\bcard\s+\d{4}\b/g, ' ');
     v = v.replace(/^(?:sq|tst|pp|py|sp|dd|paypal|googlepay|google|apple pay|zelle to|venmo)\s*\*\s*/, '');
-    v = v.replace(/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/g, ' '); // dates
+    v = v.replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}-\d{1,2}-\d{2,4}\b/g, ' '); // dates (not "7-11")
     v = v.replace(/[x*]{2,}\d{2,}/g, ' '); // masked card numbers
     v = v.replace(/\*\s*\S*\d\S*/g, ' '); // order code after an asterisk
-    v = v.replace(/#\s*\d+|\b(?:store|ref|id|no|trace|conf|auth)\b[\s#:.]*\d+/g, ' ');
-    v = v.replace(/\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{6,}\b/g, ' '); // mixed letter-digit reference codes
+    v = v.replace(/#\s*\d+|\b(?:ref|id|no|trace|conf|auth)\b[\s#:.]*\d+/g, ' ');
+    v = v.replace(/\b(?=(?:[a-z0-9]*\d){4})(?=[a-z0-9]*[a-z])[a-z0-9]{8,}\b/g, ' '); // long letter-digit reference codes (not "forever21")
     v = v.replace(/\b\d{3,}\b/g, ' '); // store and terminal numbers
     v = v.replace(/[^\p{L}\p{N}&'.]+/gu, ' ').replace(/\s+/g, ' ').trim();
     const words = v.split(' ');
@@ -140,7 +140,8 @@ export function merchantKey(description) {
     // A bare "check", "deposit" or "transfer" names no one: every cheque would look like the same merchant.
     if (words.every(x => GENERIC_DESCRIPTIONS.has(x)))
         return '';
-    return (v.match(/\p{L}/gu) ?? []).length >= 2 ? v : '';
+    // The name must survive: a key that starts with a bare number ("7 11 dallas") is mostly location.
+    return /\p{L}/u.test(words[0]) && (v.match(/\p{L}/gu) ?? []).length >= 2 ? v : '';
 }
 /**
  * Learns description → category from the user's own income/expense history. Needs >=2 matching past

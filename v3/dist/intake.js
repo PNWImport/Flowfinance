@@ -8,15 +8,24 @@ const MAPPING_KEYS = ['date', 'description', 'amount', 'debit', 'credit', 'direc
 /** Identifies a CSV layout by its header row, ignoring case and spacing. */
 export const headerKey = (headers) => headers.map(normalized).join('\u001f');
 /**
- * The column mapping the user confirmed the last time they imported a file with this exact header row.
- * Column names are re-read from the current header, so a change of letter case does not matter.
+ * The column mapping the user confirmed for files with this exact header row. Two banks can share a
+ * header row and still differ in date order or sign, so a layout is only reused where it was confirmed:
+ * with `accountId`, the latest layout confirmed for that account; without it, only when every import
+ * with this header agrees. Column names are re-read from the current header, so letter case does not
+ * matter; a header whose columns differ only by case or spacing is never remembered.
  */
-export function rememberedLayout(w, headers) {
+export function rememberedLayout(w, headers, accountId) {
     const key = headerKey(headers);
-    const b = (w.statements ?? []).findLast(b => !b.rolledBack && b.layout?.header === key);
+    const current = new Map(headers.map(h => [normalized(h), h]));
+    if (current.size !== headers.length)
+        return undefined;
+    const same = (w.statements ?? []).filter(b => !b.rolledBack && b.layout?.header === key && (!accountId || b.accountId === accountId));
+    const b = same.at(-1);
     if (!b)
         return undefined;
-    const current = new Map(headers.map(h => [normalized(h), h]));
+    const signature = (x) => JSON.stringify([x.profile, x.layout.delimiter, MAPPING_KEYS.map(k => x.layout.mapping[k] ?? '')]);
+    if (!accountId && same.some(x => signature(x) !== signature(b)))
+        return undefined;
     const mapping = {};
     for (const [k, v] of Object.entries(b.layout.mapping)) {
         mapping[k] = k === 'dateFormat' || k === 'positive' ? v : current.get(normalized(v));
@@ -44,7 +53,7 @@ export function validateStatements(w) { if (w.statements === undefined)
     assert(!b.coverageConfirmed || !!b.from, 'Coverage requires statement dates');
     if (b.layout !== undefined) {
         const m = b.layout?.mapping;
-        assert(typeof b.layout.header === 'string' && b.layout.header.length <= 4000 && [',', '\t'].includes(b.layout.delimiter) && m && typeof m === 'object', 'Invalid remembered layout');
+        assert(b.layout && typeof b.layout === 'object' && typeof b.layout.header === 'string' && b.layout.header.length <= 4000 && [',', '\t'].includes(b.layout.delimiter) && m && typeof m === 'object', 'Invalid remembered layout');
         for (const k of Object.keys(m))
             assert(MAPPING_KEYS.includes(k) && typeof m[k] === 'string' && m[k].length <= 200, 'Invalid remembered layout');
         assert(['iso', 'mdy', 'dmy'].includes(m.dateFormat) && ['income', 'expense'].includes(m.positive), 'Invalid remembered layout');
@@ -100,10 +109,10 @@ export function sniffDateFormat(rows, column, fallback = 'mdy') {
     return { dateFormat: fallback, certain: false };
 }
 /** Header row plus sample rows → preset, column mapping and date format, for the user to check before preview. */
-export function suggestImport(rows, w) {
+export function suggestImport(rows, w, accountId) {
     assert(rows[0], 'File has no header');
     const headers = rows[0];
-    const known = w && rememberedLayout(w, headers);
+    const known = w && rememberedLayout(w, headers, accountId);
     if (known)
         return { profile: known.profile, label: undefined, mapping: known.mapping, datesCertain: true, remembered: true };
     const { profile, label } = detectProfile(headers);
@@ -124,15 +133,21 @@ function robinhoodRows(rows) {
 }
 /** File name with the parts that change between downloads (dates, counters, copy numbers) blanked out. */
 /**
- * File name with the parts that change between downloads blanked out: dates, month names, counters and
- * "(2)" copy numbers. A 4-digit run that is not a year is kept, since banks put account endings there.
+ * File name with the parts that change between downloads removed: dates, month names, counters and
+ * "(2)" copy numbers. Only stand-alone numbers that look like a date part are dropped (1-2 digits, a
+ * year, 6 or 8 digits). Any other number, and any number joined to letters ("Chase2019"), is kept,
+ * because banks put account endings there and two accounts must not share a key.
  */
-export const fileNameKey = (name) => name.toLowerCase()
-    .replace(/\s*\(\d+\)(?=\.[a-z0-9]+$)/, '')
-    .replace(/(?<![a-z])(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?)(?![a-z])/g, ' ')
-    .replace(/\d+/g, d => (d.length === 4 && !/^(19|20)\d\d$/.test(d) ? d : ' '))
-    .replace(/[\s_.-]+(?=.*\.)/g, '-')
-    .replace(/^-|-(?=\.[a-z0-9]+$)/g, '');
+export const fileNameKey = (name) => {
+    const lower = name.toLowerCase().replace(/\s*\(\d+\)(?=\.[a-z0-9]+$)/, '');
+    const dot = lower.lastIndexOf('.');
+    const stem = dot > 0 ? lower.slice(0, dot) : lower, ext = dot > 0 ? lower.slice(dot) : '';
+    const tokens = stem
+        .replace(/(?<![a-z0-9])(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?)(?![a-z0-9])/g, ' ')
+        .split(/[\s_.,()-]+/)
+        .filter(t => t && !/^(\d{1,2}|(19|20)\d\d|\d{6}|\d{8})$/.test(t));
+    return tokens.join('-') + ext;
+};
 /** Words many banks use in download names; on their own they say nothing about which account a file belongs to. */
 const GENERIC_WORDS = new Set(['statement', 'statements', 'estatement', 'stmt', 'estmt', 'download', 'export', 'transactions', 'transaction', 'activity', 'history', 'report', 'data', 'account', 'acct', 'document', 'scan', 'screenshot', 'image', 'img', 'photo', 'at', 'my', 'bank', 'copy']);
 /**
@@ -217,7 +232,8 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
         const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         preview = previewCSV(w, text, accountId, mapping, delimiter);
         const header = headerKey(parseCSV(text.slice(0, 20000).split(/\r?\n/)[0] ?? '', delimiter)[0] ?? []);
-        if (header && header.length <= 4000)
+        const names = parseCSV(text.slice(0, 20000).split(/\r?\n/)[0] ?? '', delimiter)[0] ?? [];
+        if (header && header.length <= 4000 && new Set(names.map(normalized)).size === names.length)
             layout = { header, delimiter, mapping: Object.fromEntries(MAPPING_KEYS.filter(k => typeof mapping[k] === 'string' && mapping[k] !== '').map(k => [k, mapping[k]])) };
         if (profile === 'robinhood')
             preview = { ...preview, rows: robinhoodRows(preview.rows) };
@@ -255,18 +271,18 @@ export async function planImport(w, bytes, fileName) {
     else {
         const delimiter = fileName.toLowerCase().endsWith('.tsv') ? '\t' : ',';
         const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        accountId = suggestAccount(w, { fileName })?.accountId;
+        if (!accountId)
+            return review('Choose the destination account once; it is remembered after that');
         let s;
         try {
-            s = suggestImport(parseCSV(text, delimiter), w);
+            s = suggestImport(parseCSV(text, delimiter), w, accountId); // only a layout confirmed for this account
         }
         catch {
             return review('Check the columns once; they are remembered after that');
         }
         if (!s.remembered && !(s.label && s.datesCertain))
             return review(s.label ? 'Dates could be month-first or day-first' : 'Check the columns once; they are remembered after that');
-        accountId = suggestAccount(w, { fileName })?.accountId;
-        if (!accountId)
-            return review('Choose the destination account once; it is remembered after that');
         prepared = await prepareStatement(w, bytes, fileName, s.profile, accountId, s.mapping, undefined, false, delimiter);
     }
     const rows = prepared.preview.rows;
@@ -277,11 +293,20 @@ export async function planImport(w, bytes, fileName) {
         return review('Contains buys or sells, which are not spending or income');
     if (rows.some(r => r.duplicateReason === 'source-conflict'))
         return review('A transaction the bank already sent has changed');
-    // Two identical rows in one file may be two real purchases; only a person can tell, so they are not dropped silently.
+    // Two identical rows in one file may be two real purchases, whether or not one of them is already
+    // in the ledger; only a person can tell, so they are never dropped or merged silently.
     const key = (e) => [e.date, e.deltaMinor, e.description.trim().toLowerCase(), e.kind].join('\u001f');
-    const fresh = new Set(rows.filter(r => r.entry && !r.duplicate).map(r => key(r.entry)));
-    if (rows.some(r => r.entry && r.duplicateReason === 'fingerprint' && fresh.has(key(r.entry))))
+    const seen = new Map();
+    for (const r of rows)
+        if (r.entry)
+            seen.set(key(r.entry), [...(seen.get(key(r.entry)) ?? []), r]);
+    if ([...seen.values()].some(group => group.length > 1 && !group.every(r => r.duplicateReason === 'source-match')))
         return review('Two rows in this file look identical; check whether both are real');
+    // A new row with the date and amount of something already in this account may be a transaction
+    // that was renamed after an earlier import. Importing it again would double it.
+    const existing = new Set(w.entries.filter(e => e.accountId === accountId).map(e => `${e.date}\u001f${e.deltaMinor}`));
+    if (rows.some(r => r.entry && !r.duplicate && existing.has(`${r.entry.date}\u001f${r.entry.deltaMinor}`)))
+        return review('A row has the date and amount of a transaction you already have; check it is not the same one');
     const lines = rows.filter(r => r.entry && !r.duplicate).map(r => r.line);
     return { ready: true, prepared, accountId, lines, duplicates: rows.length - lines.length };
 }

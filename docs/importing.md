@@ -1,0 +1,84 @@
+# Getting statements into FlowFinance V3
+
+FlowFinance has no live bank connections and never holds your bank login. You download statements
+from your bank the way you already do, and FlowFinance makes the rest as short as it safely can.
+Everything below happens on your device; no file is uploaded.
+
+## What it can read
+
+| File                         | How it is read                                              | How much checking it needs                        |
+| ---------------------------- | ----------------------------------------------------------- | ------------------------------------------------- |
+| **OFX / QFX**                | Exactly, including the bank's own transaction IDs           | Least. Often labelled Quicken, Money, Web Connect |
+| **CSV / TSV**                | By column. Chase, Bank of America, Mint, Robinhood built in | Columns once per bank, then none                  |
+| **PDF with selectable text** | From the PDF's text                                         | Every row is shown for review                     |
+| **Scanned PDF, screenshot**  | On-device text recognition (OCR)                            | Every row; unclear ones are not selected          |
+
+Limits: 5 MB for CSV, TSV, OFX and QFX; 20 MB for PDFs and images; 30 PDF pages, of which 10 may
+be scanned. Native Excel files are not supported yet: save as CSV.
+
+If your bank offers OFX or QFX, use it. It carries the account number and a stable ID for each
+transaction, so FlowFinance can tell which account a file belongs to and which transactions it has
+seen before without guessing.
+
+## Three ways to hand a file over
+
+- **Statement inbox folder** (Chrome and Edge). On Import & backup, choose the folder your downloads
+  land in. FlowFinance lists the statements in it and marks which are new. It only reads the folder.
+  Browsers ask again for permission after a restart: select **Check for new files**.
+- **Pick files.** Works in every browser. Pick several at once to see which are new.
+- **Drop files anywhere** on the page. One file opens in the import form; several are listed in the
+  inbox.
+
+## The first file from a bank
+
+1. Choose the **destination account**.
+2. For CSV: if the bank is recognised, the columns are filled in and folded away. Otherwise fill in
+   which column is the date, the description and the amount (or separate money-out and money-in
+   columns), and the date format.
+3. **Preview import.** Every row is listed. Rows that look like something you already have are
+   marked and not selected.
+4. **Import selected rows.**
+
+## Every file after that
+
+FlowFinance remembers, from your own imports only:
+
+- **which account** a file belongs to: by the bank's account number for OFX/QFX (last 4 digits), or
+  by the file name with dates and counters ignored. Names that say nothing, such as
+  `transactions.csv`, are never trusted;
+- **the column layout** you confirmed for that account and header row, including the date format;
+- **categories**: a description, or the same merchant spelled differently, that you have
+  categorised the same way at least twice.
+
+When all of that is known and every row reads cleanly, the inbox and the Overview show
+**Import N transactions**. One click imports the new rows, leaves out the ones already in your
+ledger and tells you how many. **Undo import** sits next to the file.
+
+## When it asks you to review instead
+
+One-button import is never offered when something would have to be guessed. The inbox says which:
+
+| Message                                                         | What to do                                               |
+| --------------------------------------------------------------- | -------------------------------------------------------- |
+| Choose the destination account once                             | Review the file and pick the account                     |
+| Check the columns once                                          | Review the file and confirm the columns                  |
+| Dates could be month-first or day-first                         | Review and set the date format                           |
+| N rows need a look                                              | Review; the preview shows what is wrong with each row    |
+| Contains buys or sells                                          | Review; trades are listed but are not spending or income |
+| A transaction the bank already sent has changed                 | Review; compare with the earlier import                  |
+| Two rows in this file look identical                            | Review; tick both if they are two real purchases         |
+| A row has the date and amount of a transaction you already have | Review; untick it if it is the same transaction, renamed |
+| PDFs are always reviewed row by row                             | Review; check amounts and money-in/money-out on each row |
+
+## Undoing and re-importing
+
+Every import is a batch. **Undo import** in the inbox, or **Roll back** under Import history,
+removes exactly the transactions that batch added. Importing the same file again is safe: rows
+already in the ledger are recognised and left out.
+
+## Good habits
+
+- Download a slightly longer period than you need. Overlap is harmless; gaps are not.
+- Keep the bank's file names. They are how FlowFinance recognises a CSV's account.
+- For a PDF with dates that have no year, enter the statement start and end.
+- Make an encrypted backup before a large first import.

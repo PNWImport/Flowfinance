@@ -754,6 +754,14 @@ describe('planning + review queries', () => {
     assert.equal(merchantKey('Amazon Prime*1A2B3C4D5'), 'amazon prime');
     assert.equal(merchantKey('H&M 0123'), 'h&m');
     assert.notEqual(merchantKey('UBER *TRIP'), merchantKey('UBER *EATS'));
+    // Names that contain digits keep their name, so shops in one city are not merged by the city.
+    const dallas = ['7-11 #1234 DALLAS TX', 'FOREVER21 #123 DALLAS TX', 'MOTEL6 #44 DALLAS TX'].map(
+      merchantKey
+    );
+    assert.equal(new Set(dallas.filter(Boolean)).size, dallas.filter(Boolean).length);
+    assert.ok(!dallas.includes('dallas') && !dallas.includes('dallas tx'));
+    assert.notEqual(merchantKey('Online Pharmacy'), merchantKey('Pharmacy'));
+    assert.equal(merchantKey('CARD FACTORY'), 'card factory');
     assert.notEqual(merchantKey('Zelle to Jane Doe'), merchantKey('Zelle to John Roe'));
     for (const generic of [
       'CHECK 1234',
@@ -1549,6 +1557,21 @@ describe('one-button import plan', () => {
       'nothing new the second time'
     );
   });
+  const chase = (rows) =>
+    enc(
+      'Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #\n' +
+        rows.map(([d, n, a]) => `DEBIT,${d},${n},${a},ACH_DEBIT,100.00,`).join('\n') +
+        '\n'
+    );
+  const plain = (rows) =>
+    enc('Date,Description,Amount\n' + rows.map((r) => r.join(',')).join('\n') + '\n');
+  const signed = (dateFormat, positive) => ({
+    date: 'Date',
+    description: 'Description',
+    amount: 'Amount',
+    dateFormat,
+    positive,
+  });
   test('anything unclear is sent to review with the reason', async () => {
     const { w } = ws();
     await commit(w, enc(OFX1), 'bank.ofx', 'generic', 'chk', {}, [1]);
@@ -1557,24 +1580,6 @@ describe('one-button import plan', () => {
       /row needs a look|rows need a look/
     );
     assert.match((await planImport(w, enc('%PDF-1.7'), 'statement.pdf')).reason, /always reviewed/);
-    assert.match(
-      (await planImport(w, enc('Posted,Details,Value\n01/02/2024,X,1\n'), 'mystery bank.csv'))
-        .reason,
-      /Check the columns once/
-    );
-    // A recognised bank export with certain dates, but no history for this file name yet.
-    const chase = (rows) =>
-      enc(
-        'Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #\n' +
-          rows.map(([d, n, a]) => `DEBIT,${d},${n},${a},ACH_DEBIT,100.00,`).join('\n') +
-          '\n'
-      );
-    // Ambiguous day/month order is never guessed, even for a recognised bank.
-    assert.match(
-      (await planImport(w, chase([['03/04/2024', 'GAS', '-30.00']]), 'Chase1234_Activity.CSV'))
-        .reason,
-      /month-first or day-first/
-    );
     const jan = chase([['01/15/2024', 'POWER CO', '-60.00']]);
     assert.match(
       (await planImport(w, jan, 'Chase1234_Activity_20240131.CSV')).reason,
@@ -1591,18 +1596,7 @@ describe('one-button import plan', () => {
       'Chase1234_Activity_20240229.CSV'
     );
     assert.deepEqual([feb.ready, feb.accountId, feb.lines], [true, 'sav', [2, 3]]);
-    // Two identical rows may be two real purchases: never dropped without a person looking.
-    const twice = await planImport(
-      w,
-      chase([
-        ['03/02/2024', 'COFFEE', '-4.00'],
-        ['03/02/2024', 'COFFEE', '-4.00'],
-      ]),
-      'Chase1234_Activity_20240331.CSV'
-    );
-    assert.equal(twice.ready, false);
-    assert.match(twice.reason, /look identical/);
-    // Day/month order was confirmed by the user on the first import, so it is no longer a guess.
+    // Day/month order was confirmed for this account on the first import, so it is no longer a guess.
     const later = await planImport(
       w,
       chase([['03/04/2024', 'GAS', '-30.00']]),
@@ -1610,5 +1604,125 @@ describe('one-button import plan', () => {
     );
     assert.equal(later.ready, true);
     assert.equal(later.prepared.preview.rows[0].entry.date, '2024-03-04');
+    // A known account but columns nobody confirmed for it.
+    assert.match(
+      (
+        await planImport(
+          w,
+          enc('Posted,Details,Value\n01/02/2024,X,1\n'),
+          'Chase1234_Activity_20240531.CSV'
+        )
+      ).reason,
+      /Check the columns once/
+    );
+  });
+  test('identical rows always go to a person, even when one is already in the ledger', async () => {
+    const { w } = ws();
+    await commit(
+      w,
+      plain([['2024-03-01', 'METRO FARE', '-2.75']]),
+      'Harbor CU Checking Mar 2024.csv',
+      'generic',
+      'chk',
+      signed('iso', 'income')
+    );
+    const twoNew = await planImport(
+      w,
+      plain([
+        ['2024-04-02', 'COFFEE', '-4.00'],
+        ['2024-04-02', 'COFFEE', '-4.00'],
+      ]),
+      'Harbor CU Checking Apr 2024.csv'
+    );
+    assert.equal(twoNew.ready, false);
+    assert.match(twoNew.reason, /look identical/);
+    // The ledger has one fare; the overlapping file has two. The second may be a real second ride.
+    const oneKnown = await planImport(
+      w,
+      plain([
+        ['2024-03-01', 'METRO FARE', '-2.75'],
+        ['2024-03-01', 'METRO FARE', '-2.75'],
+      ]),
+      'Harbor CU Checking Apr 2024.csv'
+    );
+    assert.equal(oneKnown.ready, false);
+    assert.match(oneKnown.reason, /look identical/);
+  });
+  test('a transaction renamed after import is not imported again by one button', async () => {
+    const { w } = ws();
+    await commit(
+      w,
+      plain([['2024-03-01', 'SQ *CORNER CAFE 0423', '-4.50']]),
+      'Harbor CU Checking Mar 2024.csv',
+      'generic',
+      'chk',
+      signed('iso', 'income')
+    );
+    w.entries.at(-1).description = 'Coffee with Sam';
+    const plan = await planImport(
+      w,
+      plain([
+        ['2024-03-01', 'SQ *CORNER CAFE 0423', '-4.50'],
+        ['2024-04-01', 'RENT', '-900.00'],
+      ]),
+      'Harbor CU Checking Apr 2024.csv'
+    );
+    assert.equal(plan.ready, false);
+    assert.match(plan.reason, /date and amount of a transaction you already have/);
+  });
+  test('a layout is reused only for the account it was confirmed for', async () => {
+    const { w } = ws();
+    // Two banks, the same header row, opposite conventions.
+    await commit(
+      w,
+      plain([['01/15/2024', 'RENT', '-1000.00']]),
+      'Harbor CU Checking Jan 2024.csv',
+      'generic',
+      'chk',
+      signed('mdy', 'income')
+    );
+    await commit(
+      w,
+      plain([['20/01/2024', 'BOOKS', '30.00']]),
+      'Island Card Jan 2024.csv',
+      'generic',
+      'sav',
+      signed('dmy', 'expense')
+    );
+    const plan = await planImport(
+      w,
+      plain([['11/05/2024', 'RENT', '-1000.00']]),
+      'Harbor CU Checking Nov 2024.csv'
+    );
+    assert.equal(plan.ready, true);
+    const e = plan.prepared.preview.rows[0].entry;
+    assert.deepEqual(
+      [e.accountId, e.date, e.kind, e.deltaMinor],
+      ['chk', '2024-11-05', 'expense', -100000]
+    );
+    const headers = ['Date', 'Description', 'Amount'];
+    assert.equal(rememberedLayout(w, headers, 'sav').mapping.dateFormat, 'dmy');
+    assert.equal(
+      rememberedLayout(w, headers),
+      undefined,
+      'without an account, disagreeing history gives no layout'
+    );
+    assert.equal(
+      rememberedLayout(w, ['Date', 'Description', 'Amount', 'AMOUNT']),
+      undefined,
+      'columns that differ only by case are never remembered'
+    );
+  });
+  test('file names of different accounts do not share a key', async () => {
+    assert.notEqual(
+      fileNameKey('Chase2019_Activity_20240131.CSV'),
+      fileNameKey('Chase2023_Activity_20240131.CSV')
+    );
+    assert.notEqual(fileNameKey('amex-12345.csv'), fileNameKey('amex-67890.csv'));
+    assert.equal(
+      fileNameKey('Chase2019_Activity_20240131.CSV'),
+      fileNameKey('Chase2019_Activity_20240229 (1).CSV')
+    );
+    assert.equal(fileNameKey('statement-2024-01-31.csv'), fileNameKey('statement-2025-02-28.csv'));
   });
 });

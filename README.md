@@ -1,40 +1,81 @@
-# FlowFinance Pro
+# FlowFinance
 
-A powerful, privacy-first personal finance management app that runs entirely in your browser. No servers, no accounts, no data collection - your financial data stays on your device.
+Private personal finance that runs in your browser. No account, no server, no tracking: your
+financial data stays on your device.
 
 [![CI](https://github.com/PNWImport/Flowfinance/actions/workflows/ci.yml/badge.svg)](https://github.com/PNWImport/Flowfinance/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 ![V2](https://img.shields.io/badge/V2-2.0.0-blue.svg)
 ![V3](https://img.shields.io/badge/V3-3.0.0--dev.10%20preview-yellow.svg)
 ![Tested on](https://img.shields.io/badge/tested%20on-Chromium%20%7C%20Firefox%20%7C%20WebKit-informational.svg)
-![PWA Ready](https://img.shields.io/badge/PWA-ready-purple.svg)
-![Desktop & Mobile](https://img.shields.io/badge/platform-Desktop%20%26%20Mobile-orange.svg)
 
 ![FlowFinance V3 overview](docs/screenshots/v3-overview.png)
 
-## FlowFinance V3 (preview)
+## Two versions
 
-A modular, local-first rewrite lives in [`v3/`](v3/). It runs side by side with V2 and uses its own
-IndexedDB database, so it never touches V2 data. It is a **development preview**: use synthetic data
-until release validation is complete.
+|             | **V3** ([`v3/`](v3/))                                           | **V2** ([`flowfinance-beast.html`](flowfinance-beast.html)) |
+| ----------- | --------------------------------------------------------------- | ----------------------------------------------------------- |
+| Status      | Development preview. Use synthetic data until it is released.   | Stable.                                                     |
+| Shape       | Modular app: several accounts, exact money, statements, backups | One HTML file: one ledger, monthly budget                   |
+| Run it      | `npm run serve:v3`, then open <http://127.0.0.1:8768/>          | Open the file in a browser                                  |
+| Third party | None. Everything is bundled.                                    | SheetJS from a CDN (with SRI); optional AI worker           |
 
-**What's new in V3:** exact integer money in minor units across 26 currencies, double-entry transfers,
-split transactions and refunds, in-place editing with category suggestions, budget alerts, CSV, OFX/QFX, PDF and screenshot intake (bank layout auto-detected for Chase, Bank of America, Mint and Robinhood; scans read by on-device OCR) that learns categories, column layouts and destination accounts from your history, a statement inbox folder with one-button import for routine files, drop-a-file-anywhere, duplicate detection and per-batch rollback,
-statement coverage tracking, encrypted AES-256-GCM backups, a core-only V2 → V3 migration, recurring
-schedules and goals, cash-flow forecasting and what-if stress tests, Year in Review, FlowTax review,
-a locally encrypted credit-report vault, and savings/CD offer comparison. It has a strict
-Content-Security-Policy (no inline scripts, no third-party requests) and an offline service worker
-that verifies every asset by SHA-256 before serving it.
+They use separate browser databases, so V3 never touches V2 data. V3 can import a V2 export.
 
-```bash
-npm run serve:v3          # then open http://127.0.0.1:8768/
-```
+## Contents
 
-### Screenshots (V3)
+- [FlowFinance V3](#flowfinance-v3)
+  - [What it does](#what-it-does)
+  - [Getting statements in](#getting-statements-in)
+  - [Screenshots](#screenshots)
+  - [Deploying](#deploying)
+  - [Use it with a local AI model](#use-it-with-a-local-ai-model)
+- [FlowFinance V2](#flowfinance-v2)
+- [Development](#development)
+- [Repository layout](#repository-layout)
+- [Privacy and security](#privacy-and-security)
+- [Contributing](#contributing)
+
+## FlowFinance V3
+
+### What it does
+
+- **Ledger.** Several accounts in 26 currencies, exact integer money, double-entry transfers, split
+  transactions, refunds, in-place editing, reconciliation.
+- **Importing.** CSV/TSV, OFX/QFX, PDF statements, screenshots and photos, with a statement inbox
+  and one-button import for routine files. See [Getting statements in](#getting-statements-in).
+- **Planning.** Monthly category budgets with alerts, recurring schedules, goals, cash-flow forecast
+  and what-if stress tests.
+- **Review.** Flow Intelligence signals, Decision Studio with tamper-evident receipts, Year in
+  Review, FlowTax review, savings and CD offer comparison.
+- **Safekeeping.** Encrypted AES-256-GCM backups, a locally encrypted credit-report vault, statement
+  coverage tracking, per-import rollback.
+- **Built to stay private.** A strict Content-Security-Policy (no inline scripts, no third-party
+  requests) and an offline service worker that verifies every file by SHA-256 before serving it.
+- **Light and dark.** Follows your system setting; Toggle theme overrides it and is remembered.
+
+### Getting statements in
+
+Full guide: [`docs/importing.md`](docs/importing.md). In short:
+
+1. **Download statements from your bank as usual.** OFX/QFX (often labelled Quicken, Money or Web
+   Connect) is the most reliable; CSV works for any bank; PDFs and screenshots are read on your
+   device.
+2. **Hand them to FlowFinance** in whichever way suits you: point the statement inbox at your
+   Downloads folder (Chrome and Edge), pick files, or drop them anywhere on the page.
+3. **The first file from a bank is reviewed by hand, once.** You confirm the account, and the
+   columns if FlowFinance does not already know that bank's layout (Chase, Bank of America, Mint and
+   Robinhood are recognised).
+4. **After that it is one button.** FlowFinance remembers the account and layout, leaves out
+   transactions you already have, fills in categories from your own history, and offers **Import N
+   transactions**. Anything unclear is sent to review with the reason, and every import can be
+   undone.
+
+There are no live bank connections: FlowFinance never holds your bank login.
+
+### Screenshots
 
 All screenshots use the built-in synthetic sample workspace; no real financial data.
-
-V3 follows your system's light or dark setting (Toggle theme overrides it and is remembered):
 
 ![FlowFinance V3 overview in dark mode](docs/screenshots/v3-overview-dark.png)
 
@@ -55,45 +96,97 @@ V3 follows your system's light or dark setting (Toggle theme overrides it and is
   <img src="docs/screenshots/v3-mobile-transactions.png" alt="V3 transactions on mobile" width="260">
 </p>
 
-Regenerate them after UI changes with `npm run docs:screenshots` (writes `docs/screenshots/`).
+### Deploying
 
-Deploy by publishing the contents of `v3/` to any static host. `v3/_headers` carries the security
-headers for hosts that support it (e.g. Cloudflare Pages, Netlify). PDF and screenshot import use
-engines bundled in `v3/vendor/` (pdf.js and Tesseract OCR; see `v3/vendor/README.md`), loaded only
-when such a file is imported. OCR needs `/vendor/tesseract/*` served with the narrower policy in
-`_headers`, which uses Cloudflare Pages' `!` syntax to replace the site-wide one; on hosts that merge
-duplicate policies instead, OCR stops with an explanation and text PDFs still work.
+Publish the contents of `v3/` to any static host. `v3/_headers` carries the security headers for
+hosts that support it (Cloudflare Pages, Netlify).
 
-### Use FlowFinance with a local AI model
+PDF and screenshot import use engines bundled in `v3/vendor/` (pdf.js and Tesseract OCR; see
+[`v3/vendor/README.md`](v3/vendor/README.md)), loaded only when such a file is imported. OCR needs
+`/vendor/tesseract/*` served with the narrower policy in `_headers`, which uses Cloudflare Pages'
+`!` syntax to replace the site-wide one. On hosts that merge duplicate policies instead, OCR stops
+with an explanation and text PDFs still work.
+
+### Use it with a local AI model
 
 [`mcp/`](mcp/) is an [MCP](https://modelcontextprotocol.io) server that lets an AI model running on
-your own computer (LM Studio, or Ollama with an MCP front end) answer questions about your money and,
-if you allow it, record transactions. It reads an encrypted backup, uses the same validation as the app,
-makes no network requests, and saves any changes to a new backup file that you restore in the app.
-Setup and privacy notes: [`mcp/README.md`](mcp/README.md).
+your own computer (LM Studio, or Ollama with an MCP front end) answer questions about your money
+and, if you allow it, record transactions. It reads an encrypted backup, uses the same validation as
+the app, makes no network requests, and saves any changes to a new backup file that you restore in
+the app. Setup and privacy notes: [`mcp/README.md`](mcp/README.md).
+
+## FlowFinance V2
+
+One portable HTML file. Open `flowfinance-beast.html` in any modern browser, or serve the folder
+(`npm run serve`, then <http://127.0.0.1:8767/flowfinance-beast.html>).
+
+| Dashboard                                          | Cash Flow                                                |
+| -------------------------------------------------- | -------------------------------------------------------- |
+| ![V2 dashboard](docs/screenshots/v2-dashboard.png) | ![V2 cash flow](docs/screenshots/v2-flow.png)            |
+| **Subscriptions**                                  | **All Transactions**                                     |
+| ![V2 subscriptions](docs/screenshots/v2-subs.png)  | ![V2 transactions](docs/screenshots/v2-transactions.png) |
+
+<img src="docs/screenshots/v2-mobile-dashboard.png" alt="V2 dashboard on mobile" width="260">
+
+- **Tracking.** Income and expenses with categories, month-by-month navigation, a monthly budget
+  with a progress ring, automatic detection of recurring charges.
+- **Import and export.** CSV, Excel (XLSX/XLS), OFX/QFX, QIF, Mint and Chase exports in; CSV out.
+- **Phone and desktop.** Sidebar layout on desktop, touch layout with swipe-to-delete on mobile,
+  full keyboard navigation, dark theme.
+- **Accessibility.** Built to WCAG 2.1 AA: visible focus, ARIA labels, skip link, focus-trapped
+  dialogs, high-contrast and reduced-motion support, 44px touch targets.
+- **Optional AI insights.** Sends a spending summary to a Cloudflare Worker you deploy yourself
+  ([`worker/README.md`](worker/README.md)). Off unless you enter a Worker URL.
+
+Everyday use: **+** adds a transaction, **Set Budget** sets the monthly limit, the 📥 button
+imports a bank file, and ◀ ▶ move between months.
+
+V2 loads one outside script, [SheetJS](https://sheetjs.com/), from a CDN with Subresource Integrity,
+for Excel files. To erase V2 data, use your browser's "Clear site data".
+
+## Development
+
+Requires Node.js 22 or newer and Python 3 (V2 suites: `pip install beautifulsoup4 html5lib`).
+
+```bash
+npm ci
+npm test                  # V2 suites, V3 unit tests, worker tests, MCP tests
+npm run test:browser      # V2 + V3 end-to-end tests (Chromium by default)
+npm run lint
+npm run fmt:check
+```
+
+| Command                       | What it does                                                   |
+| ----------------------------- | -------------------------------------------------------------- |
+| `npm run serve:v3`            | Serve V3 at <http://127.0.0.1:8768/>                           |
+| `npm run serve`               | Serve the repository root (V2) at <http://127.0.0.1:8767/>     |
+| `npm run v3:release`          | Regenerate `v3/sw.js` digests and `v3/SHA256SUMS`              |
+| `npm run test:v3`             | Manifest check and V3 unit tests (`test/v3/*.test.mjs`)        |
+| `npm run test:v3:browser`     | 34 V3 end-to-end scenarios (`test/v3/browser*.mjs`)            |
+| `npm run test:v2`             | V2 quality, parser stress and security suites (`test/v2/*.py`) |
+| `npm run test:worker`         | Cloudflare Worker tests                                        |
+| `npm run test:mcp`            | MCP server tests                                               |
+| `npm run bench:v3 -- 50000 4` | Interaction benchmark: 50k entries, 4x CPU slowdown            |
+| `npm run docs:screenshots`    | Regenerate `docs/screenshots/` from synthetic data             |
 
 ### Working on V3
 
 `v3/dist/` is the built output; the original source is not yet in this repository. After editing
-**any** file in `v3/`, regenerate the release manifests, or the service worker will refuse to
-install the new release:
+**any** file in `v3/`, run `npm run v3:release`, or the service worker will refuse to install the
+new release and `npm run test:v3` will fail.
 
-```bash
-npm run v3:release        # rewrites v3/sw.js digests + cache name and v3/SHA256SUMS
-npm run test:v3           # manifest check + Node unit tests (test/v3/*.test.mjs)
-npm run test:v3:browser   # end-to-end tests, Chromium by default (34 scenarios in test/v3/browser*.mjs)
-npm run bench:v3 -- 50000 4   # interaction benchmark: 50k entries, 4x CPU slowdown
-```
+Browser tests use Chromium unless told otherwise. Run another engine with
+`FF_BROWSER=firefox npm run test:v3:browser` (after `npx playwright install firefox`). Set
+`FF_EXECUTABLE=/path/to/browser` to launch a browser binary installed outside Playwright's cache.
+The test server applies `v3/_headers`, so the suites run under the production security policy.
 
-Performance notes, complexity changes and the scaling plan are in [`docs/v3-performance.md`](docs/v3-performance.md).
+Performance notes and the scaling plan: [`docs/v3-performance.md`](docs/v3-performance.md).
 
-CI (`.github/workflows/ci.yml`) runs lint, format, the V2 suites, worker and MCP tests, V3 unit tests
-and the V3 browser suites on Chromium for every pull request. Firefox and WebKit run on pushes to
-`main`, on releases and on manual runs (Actions → CI → Run workflow), to keep Actions minutes down.
-Run a suite on another engine locally with `FF_BROWSER=firefox npm run test:v3:browser` (after
-`npx playwright install firefox`).
-Set `FF_EXECUTABLE=/path/to/browser` to launch a browser binary installed outside Playwright's
-cache (for example a system Chromium whose build differs from the pinned Playwright).
+### CI
+
+`.github/workflows/ci.yml` runs lint, format, the V2 suites, worker and MCP tests, V3 unit tests and
+the browser suites on Chromium for every pull request. Firefox and WebKit run on pushes to `main`,
+on releases and on manual runs (Actions → CI → Run workflow), to keep Actions minutes down.
 
 ### Releasing V3
 
@@ -108,280 +201,55 @@ all of CI, then publishes `flowfinance-v3-<version>.zip` with its SHA-256 and a 
 attestation (`gh attestation verify <zip> -R PNWImport/Flowfinance`). Tags with a pre-release suffix
 are published as pre-releases.
 
-Security reports: see [`SECURITY.md`](SECURITY.md).
-
-## Features (V2)
-
-| Dashboard                                          | Cash Flow                                                |
-| -------------------------------------------------- | -------------------------------------------------------- |
-| ![V2 dashboard](docs/screenshots/v2-dashboard.png) | ![V2 cash flow](docs/screenshots/v2-flow.png)            |
-| **Subscriptions**                                  | **All Transactions**                                     |
-| ![V2 subscriptions](docs/screenshots/v2-subs.png)  | ![V2 transactions](docs/screenshots/v2-transactions.png) |
-
-<img src="docs/screenshots/v2-mobile-dashboard.png" alt="V2 dashboard on mobile" width="260">
-
-### Core Functionality
-
-- **Transaction Tracking** - Add income and expenses with categories, dates, and descriptions
-- **Monthly Overview** - Navigate between months to see historical data
-- **Budget Management** - Set monthly budgets with visual progress tracking
-- **Smart Insights** - AI-powered analysis of your spending patterns
-- **Subscription Detection** - Automatically identifies recurring charges (Netflix, Spotify, etc.)
-
-### Data Management
-
-- **Multi-Format Import** - CSV, Excel (XLSX/XLS), OFX/QFX (bank exports), QIF (Quicken), Mint, Chase
-- **CSV Export** - Export all transactions for backup or analysis
-- **Offline Storage** - Uses IndexedDB for persistent local storage
-- **No Cloud Required** - All data stays on your device
-
-### User Experience
-
-- **Responsive Design** - Optimized for desktop, tablet, AND mobile
-- **Desktop Mode** - Full sidebar navigation with proper dashboard layout
-- **Mobile Mode** - Full-width layout with touch gestures and quick month navigation
-- **Quick Month Jump** - Buttons for "3M Ago", "Last Month", "This Month", "Today"
-- **Dark Theme** - Easy on the eyes, designed for extended use
-- **Swipe to Delete** - Intuitive touch gestures for transaction management (mobile)
-- **Keyboard Navigation** - Full keyboard support for desktop users
-- **AI Insights** - Optional Cloudflare Workers AI integration for financial analysis
-
-### Accessibility (WCAG 2.1 AA)
-
-- Full keyboard navigation with visible focus indicators
-- Screen reader compatible with ARIA labels
-- Skip navigation link for keyboard users
-- Focus trap in modals with Escape key support
-- High contrast mode support
-- Reduced motion support
-- Minimum 44px touch targets
-
-## Quick Start
-
-### Option 1: Direct Use
-
-Simply open `flowfinance-beast.html` in any modern browser. That's it!
-
-```bash
-# Clone the repository
-git clone https://github.com/PNWImport/Flowfinance.git
-
-# Open in browser
-open flowfinance-beast.html
-# or
-xdg-open flowfinance-beast.html  # Linux
-start flowfinance-beast.html      # Windows
-```
-
-### Option 2: Serve Locally
-
-For PWA features and better caching:
-
-```bash
-# Using Python
-python -m http.server 8000
-
-# Using Node.js
-npx serve .
-
-# Using PHP
-php -S localhost:8000
-```
-
-Then visit `http://localhost:8000/flowfinance-beast.html`
-
-### Option 3: Deploy to Web
-
-Upload `flowfinance-beast.html` to any static hosting:
-
-- GitHub Pages
-- Netlify
-- Vercel
-- Cloudflare Pages
-- Any web server
-
-## Usage Guide
-
-### Adding Transactions
-
-1. Tap the **+** button in the bottom navigation
-2. Select **Income** or **Expense**
-3. Enter description, amount, date, and category
-4. Tap **Add Transaction**
-
-### Setting a Budget
-
-1. Tap **Set Budget** in Quick Actions or the **Edit** link
-2. Enter your monthly spending limit
-3. Watch the progress ring track your spending
-
-### Importing Data
-
-1. Tap the **Import** button (📥) in the header
-2. Select your file format
-3. Choose your bank export file
-4. Transactions are automatically categorized
-
-### Navigating Months
-
-- Use the **◀** and **▶** arrows to move between months
-- All data is preserved and instantly accessible
-
-### Deleting Transactions
-
-- On mobile: Swipe left on any transaction, then release
-- Keyboard: Focus the transaction and use the delete action
-
-## Technical Details
-
-### Architecture
-
-- **Single HTML File** - Complete application in one portable file
-- **Vanilla JavaScript** - No frameworks, minimal dependencies
-- **IndexedDB** - Browser-native database for persistence
-- **CSS Custom Properties** - Themeable design system
-
-### Browser Support
-
-- Chrome 80+
-- Firefox 75+
-- Safari 13+
-- Edge 80+
-
-### External Dependencies
-
-- [SheetJS (xlsx)](https://sheetjs.com/) - Excel file parsing (loaded from CDN with SRI)
-
-### Security
-
-- Content Security Policy (CSP) headers
-- Subresource Integrity (SRI) for external scripts
-- Input sanitization for XSS prevention
-- CSV injection protection on export
-- URL validation for AI endpoints
-- Category validation against allowed list
-- No external data transmission
-- No cookies or tracking
-
-### Testing
-
-- **Comprehensive Test Suite** - HTML, security, accessibility, performance checks
-- **Stress Testing** - Parser limits, edge cases, large data handling
-- **Red Team Security** - XSS, injection, prototype pollution, ReDoS testing
-
-### Performance
-
-- LRU caching for database queries
-- Lazy loading for transaction lists
-- Cached chart rendering
-- Optimized re-renders with signature checking
-
-## File Structure
+## Repository layout
 
 ```
 Flowfinance/
-├── flowfinance-beast.html   # Complete V2 application (single file, ~360KB)
-├── README.md                # This file
-├── CHANGELOG.md             # Version history
-├── LICENSE                  # MIT License
-├── .gitignore               # Git ignore patterns
-├── test_suite.py            # Comprehensive test suite
-├── stress_test.py           # Parser stress testing
-├── redteam_test.py          # Security red team tests
-├── v3/                      # V3 modular preview (deployable as-is)
-│   ├── index.html, style.css, sw.js, _headers, SHA256SUMS
-│   ├── dist/                # ES modules (domain, import, backup, tax, credit, ...)
+├── flowfinance-beast.html   # V2: the complete application in one file
+├── v3/                      # V3: deployable as-is
+│   ├── index.html, style.css, sw.js, manifest.webmanifest, _headers, SHA256SUMS
+│   ├── dist/                # ES modules (domain, import, intake, backup, tax, credit, ...)
 │   └── vendor/              # pdf.js and Tesseract OCR, unmodified, loaded on demand
-├── test/                    # v2/ browser regression, v3/ unit + browser suites, worker/ tests
+├── mcp/                     # MCP server for local AI models
+├── worker/                  # Optional Cloudflare AI Worker for V2
+├── test/
+│   ├── v2/                  # Python quality, stress and security suites; browser regression
+│   ├── v3/                  # Unit tests, browser scenarios, fixtures, benchmark, test server
+│   ├── worker/              # Worker tests
+│   └── mcp/                 # MCP server tests
 ├── scripts/                 # lint-html, v3-release, v3-version, v3-package, screenshots
-├── docs/                    # v3-performance.md, screenshots/
-├── .github/                 # CI + release workflows, Dependabot, PR/issue templates
-├── SECURITY.md              # Vulnerability reporting
-└── worker/                  # Cloudflare AI Worker (optional)
-    ├── src/index.js         # Worker source code
-    ├── wrangler.toml        # Worker configuration
-    └── README.md            # Worker documentation
+├── docs/
+│   ├── importing.md         # How to get statements into V3
+│   ├── v3-performance.md    # Performance notes and scaling plan
+│   ├── roadmap.md           # What is planned, and what is not
+│   ├── screenshots/         # Generated; see npm run docs:screenshots
+│   └── archive/             # Historical reports
+├── .github/                 # CI and release workflows, Dependabot, PR and issue templates
+├── CHANGELOG.md
+├── SECURITY.md
+└── LICENSE
 ```
 
-## Privacy
+## Privacy and security
 
-FlowFinance Pro is designed with privacy as a core principle:
+- **No accounts, no servers, no tracking.** Data is stored in your browser's IndexedDB.
+- **V3 makes no third-party requests at all**; the browser tests fail on any off-origin request.
+- **V2 makes one**, for the SheetJS script, plus the AI worker if you configure it.
+- **Backups are yours.** V3 backups are encrypted with your passphrase; live browser storage is
+  not encrypted, so protect the device.
 
-- **No accounts** - No sign-up, no login
-- **No servers** - Runs entirely in your browser
-- **No tracking** - No analytics, no cookies
-- **No data collection** - Your data never leaves your device
-- **Local storage only** - Uses IndexedDB in your browser
-
-To clear all data, use your browser's "Clear site data" function.
+What is and is not protected, and how to report a vulnerability: [`SECURITY.md`](SECURITY.md).
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit issues and pull requests.
+What is planned next is in [`docs/roadmap.md`](docs/roadmap.md). Issues and pull requests are welcome. Please:
 
-### Development
-
-Since this is a single HTML file, development is straightforward:
-
-1. Edit `flowfinance-beast.html`
-2. Refresh browser to see changes
-3. Test on multiple devices/browsers
-4. Submit PR with clear description
-
-### Code Style
-
-- Use 2-space indentation
-- Prefer `const` over `let`
-- Use template literals for HTML
-- Add ARIA labels for accessibility
-- Test with keyboard navigation
-
-### Running Tests
-
-```bash
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # or venv\Scripts\activate on Windows
-
-# Install dependencies
-pip install beautifulsoup4
-
-# Run test suite (95%+ quality score expected)
-python test_suite.py flowfinance-beast.html
-
-# Run stress tests
-python stress_test.py
-
-# Run security red team tests
-python redteam_test.py flowfinance-beast.html
-```
-
-Or run everything: `npm test` (V2, V3 unit, worker and MCP tests), `npm run test:browser` (V2 + V3 browser
-suites), `npm run lint`.
-
-## AI Insights (Optional)
-
-FlowFinance can optionally connect to a Cloudflare Worker for AI-powered financial insights:
-
-1. Deploy the worker from `worker/` directory
-2. Click the 🤖 AI Insights button in the app
-3. Enter your Worker URL
-4. Get personalized spending analysis
-
-See [worker/README.md](worker/README.md) for setup instructions.
-
-**Security**: No financial data is stored on the server - it's processed and discarded immediately.
+- run `npm test`, `npm run lint` and `npm run fmt:check` before opening a pull request, and
+  `npm run test:browser` if you changed anything a user can see;
+- run `npm run v3:release` after editing anything under `v3/`;
+- add a test for new behaviour and a line under `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md);
+- never put real financial records in code, fixtures or screenshots.
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) for details.
-
-## Acknowledgments
-
-- Icons: Native emoji for maximum compatibility
-- Font: System UI fonts for native feel
-- Inspiration: Mint, YNAB, and other great finance apps
-
----
-
-**Made with care for your financial privacy.**
+MIT. See [LICENSE](LICENSE). Bundled third-party engines keep their own licences in `v3/vendor/`.
