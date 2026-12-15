@@ -1371,6 +1371,147 @@ await scenario(
 );
 
 await scenario(
+  'one-button import: a routine statement imports from the Overview, can be undone, and files can be dropped anywhere',
+  async (page, { scratch }) => {
+    const head = 'Posted,Details,Money Out,Money In\n';
+    const jan = join(scratch, 'Harbor CU Checking Jan 2024.csv'),
+      feb = join(scratch, 'Harbor CU Checking Feb 2024.csv');
+    await writeFile(jan, head + '05/01/2024,Corner Cafe,4.50,\n28/01/2024,Rent,900.00,\n');
+    // February's download overlaps January's by one row.
+    await writeFile(
+      feb,
+      head + '28/01/2024,Rent,900.00,\n03/02/2024,Corner Cafe,5.25,\n15/02/2024,Payroll,,2100.00\n'
+    );
+    await go(page, 'accounts');
+    await open(page, 'account-editor');
+    await page.fill('#account-form [name=name]', 'Harbor checking');
+    await page.fill('#account-form [name=opening]', '1000');
+    await act(page, () => page.click('#account-form button[type=submit]'), /account created/);
+    await go(page, 'overview');
+    assert(await page.locator('#inbox-nudge').isHidden(), 'no nudge with an empty inbox');
+
+    // First time: this bank's columns are unknown, so the file is reviewed by hand, once.
+    await go(page, 'imports');
+    assert(await page.locator('#commit-import').isHidden(), 'no import button before a preview');
+    await page.setInputFiles('#inbox-files', [jan]);
+    const row = (name) => page.locator('#inbox-list tr', { hasText: name });
+    await page.waitForFunction(() =>
+      /Needs review/.test(document.getElementById('inbox-list').textContent)
+    );
+    assert(/Check the columns once/.test(await row('Jan 2024').innerText()), 'reason is shown');
+    await page.getByRole('button', { name: 'Review Harbor CU Checking Jan 2024.csv' }).click();
+    await expectStatus(page, /could not recognise the columns automatically/);
+    await page.fill('#import-form [name=date]', 'Posted');
+    await page.fill('#import-form [name=description]', 'Details');
+    await page.fill('#import-form [name=amount]', '');
+    await page.fill('#import-form [name=debit]', 'Money Out');
+    await page.fill('#import-form [name=credit]', 'Money In');
+    await page.selectOption('#import-form [name=dateFormat]', 'dmy');
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /2 rows reviewed/);
+    await page.click('#commit-import');
+    await expectStatus(page, /2 rows imported/);
+    assert(
+      /Harbor CU Checking Jan 2024\.csv/.test(await text(page, '#batches')),
+      'import history shows the file name'
+    );
+
+    // Next month: same columns, same kind of file name. One button, from the Overview.
+    await page.setInputFiles('#inbox-files', [jan, feb]);
+    await page.waitForFunction(() =>
+      /Ready/.test(document.getElementById('inbox-list').textContent)
+    );
+    const ready = await row('Feb 2024').innerText();
+    assert(
+      /For Harbor checking · 1 already in your ledger/.test(ready) &&
+        /Import 2 transactions/.test(ready),
+      `ready row: ${ready}`
+    );
+    assert(/Imported/.test(await row('Jan 2024').innerText()), 'January is marked imported');
+    await go(page, 'overview');
+    assert(
+      /1 new statement waiting/.test(await text(page, '#inbox-nudge')),
+      'Overview shows the waiting statement'
+    );
+    await act(
+      page,
+      () => page.locator('#inbox-nudge button', { hasText: 'Import 2 transactions' }).click(),
+      /2 transactions imported into “Harbor checking” from Harbor CU Checking Feb 2024\.csv\. 1 row already in your ledger was left out/
+    );
+    await page.waitForFunction(() => document.getElementById('inbox-nudge').hidden);
+    await go(page, 'transactions');
+    let entries = await text(page, '#entry-list');
+    assert(
+      /2024-02-03/.test(entries) && /USD -5\.25/.test(entries) && /USD 2,100\.00/.test(entries),
+      `day-first dates and both amount columns: ${entries}`
+    );
+    assert(entries.match(/Rent/g).length === 1, 'the overlapping row is not imported twice');
+
+    // Undo sits next to the file, and the file becomes importable again.
+    await go(page, 'imports');
+    await act(
+      page,
+      () =>
+        page
+          .getByRole('button', { name: 'Undo import of Harbor CU Checking Feb 2024.csv' })
+          .click(),
+      /Import of Harbor CU Checking Feb 2024\.csv undone/
+    );
+    await page.waitForFunction(() =>
+      /Import 2 transactions/.test(document.getElementById('inbox-list').textContent)
+    );
+    await go(page, 'transactions');
+    entries = await text(page, '#entry-list');
+    assert(!/2,100\.00/.test(entries) && /Rent/.test(entries), 'only February was removed');
+
+    // Drop a file anywhere: it opens in the import form, and because both the layout and the
+    // account are remembered the preview is already there.
+    const drop = (files, type = 'drop') =>
+      page.evaluate(
+        ({ files, type }) => {
+          const dt = new DataTransfer();
+          for (const [name, body] of files) dt.items.add(new window.File([body], name));
+          document
+            .querySelector('main')
+            .dispatchEvent(
+              new window.DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true })
+            );
+        },
+        { files, type }
+      );
+    const febText = head + '03/02/2024,Corner Cafe,5.25,\n15/02/2024,Payroll,,2100.00\n';
+    await drop([['Harbor CU Checking Feb 2024.csv', febText]], 'dragenter');
+    assert(await page.locator('#drop-overlay').isVisible(), 'drop target appears while dragging');
+    await drop([['Harbor CU Checking Feb 2024.csv', febText]]);
+    assert(await page.locator('#drop-overlay').isHidden(), 'drop target goes away');
+    await expectStatus(page, /2 rows reviewed/);
+    assert(await page.locator('#imports').isVisible(), 'a drop opens Import & backup');
+    assert(
+      /same as your last import of this layout/.test(await text(page, '#import-columns summary')),
+      'remembered columns are folded away'
+    );
+    assert(
+      /Destination account: Harbor checking\./.test(await text(page, '#import-summary')),
+      'remembered account'
+    );
+    // Something that is not a statement is refused with a reason, not opened by the browser.
+    await go(page, 'overview');
+    await drop([['holiday.docx', 'x']]);
+    await expectStatus(page, /“holiday\.docx” is not one of those/, { error: true });
+    // Several files at once are listed in the inbox.
+    await drop([
+      [
+        'Harbor CU Checking Jan 2024.csv',
+        head + '05/01/2024,Corner Cafe,4.50,\n28/01/2024,Rent,900.00,\n',
+      ],
+      ['Harbor CU Checking Feb 2024.csv', febText],
+    ]);
+    await expectStatus(page, /2 statements listed in your inbox, 1 not imported yet/);
+    assert(await page.locator('#imports').isVisible(), 'several files open the inbox');
+  }
+);
+
+await scenario(
   'import auto-detects the bank layout and date format from the file',
   async (page, { scratch }) => {
     await go(page, 'accounts');

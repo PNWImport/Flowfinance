@@ -2,7 +2,7 @@ import { isPristine } from './lifecycle.js';
 import { emptyOpportunities, compareOffer, saveOffer, removeOffer, toggleSaved, loadSampleOffers, readSEC, readTreasury } from './opportunities.js';
 import { emptyCredit, newCreditSession, sealCredit, openCredit, archivePDF, recoverPDF, addReport, addObservation, addInquiry, removeReport, removeObservation, removeInquiry, utilization, compareReports, refreshStatus, addCase, updateCase, disputeDraft } from './credit.js';
 import { taxReport, taxBasis, reviewTax, taxCSV, taxSummaryCSV, taxCoverageCSV, acceptTaxSuggestions } from './tax.js';
-import { detectMapping, suggestImport, suggestAccount, readStatement, isOFXFile, prepareStatement, prepareDocument, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
+import { detectMapping, suggestImport, suggestAccount, planImport, readStatement, isOFXFile, prepareStatement, prepareDocument, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
 import { annualComparison, annualCSV, annualTimeline, suggestCategory, addAnnualSample } from './annual.js';
 import { EvidenceIndex } from './evidence.js';
 import { propose, prepareApproval, verifyReceipts, dueCandidates, decisionsAsOf } from './decisions.js';
@@ -138,7 +138,7 @@ const reportMonth = () => el('report-month').value || localDay().slice(0, 7);
  * flushed when its page is, or becomes, visible. Hidden pages cost nothing until opened. */
 let currentPage = 'overview';
 const sections = [
-    ['overview', renderOverviewTotals], ['overview', renderBalances], ['overview', renderPlanning], ['overview', renderSignalSummary], ['overview', renderBudgetAlerts],
+    ['overview', renderOverviewTotals], ['overview', renderBalances], ['overview', renderPlanning], ['overview', renderSignalSummary], ['overview', renderBudgetAlerts], ['overview', renderNudge],
     ['transactions', renderEntries],
     ['accounts', renderBalances], ['accounts', renderPlanning],
     ['budget', renderBudget],
@@ -280,18 +280,20 @@ function endEdit() { editing = undefined; const form = el('entry-form'), field =
 function renderBudget() {
     table(el('budget-list'), ['Category', 'Currency', 'Planned', 'Actual', 'Remaining'], budgetRows(w, el('budget-month').value || localDay().slice(0, 7)).map(b => [b.category, b.currency, money(b.limitMinor, b.currency), money(b.spentMinor, b.currency), money(b.remainingMinor, b.currency)]));
 }
-let inbox = { folder: undefined, files: [], source: undefined, scanning: false };
+let inbox = { folder: undefined, files: [], source: undefined, scanning: false, plannedFor: undefined };
 const kb = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 async function scanInbox(files, source) {
     inbox.scanning = true;
     renderInbox();
     try {
         inbox.files = await inboxStatus(pickFiles(files), w.statements);
         inbox.source = source;
+        inbox.plannedFor = undefined;
     }
     finally {
         inbox.scanning = false;
-        renderInbox();
+        refreshInbox();
     }
     return inbox.files.filter(x => x.status === 'new').length;
 }
@@ -305,30 +307,131 @@ async function scanFolder(request) {
     }
     return scanInbox(await listFolder(inbox.folder), inbox.folder.name);
 }
+/** The import this exact file produced, if it is still in the ledger. */
+const liveBatch = (x, hash) => hash ? (x.statements ?? []).findLast(b => !b.rolledBack && b.sha256 === hash) : undefined;
+const refreshInbox = () => { for (const s of sections)
+    if (s[1] === renderInbox || s[1] === renderNudge)
+        dirty.add(s); flush(); };
+/**
+ * Works out, for each new file, whether it can be imported with one button (see planImport). Plans are
+ * tied to the workspace snapshot they were made against and redone whenever it changes, because both
+ * duplicate detection and the remembered account depend on what has been imported so far.
+ */
+let planningFor;
+function ensurePlans() {
+    if (inbox.plannedFor === w || planningFor === w || !inbox.files.length)
+        return;
+    const target = w, files = inbox.files;
+    planningFor = target;
+    void (async () => {
+        let budget = 25;
+        for (const x of files) {
+            x.plan = undefined;
+            if (x.status === 'too-large' || x.status === 'empty' || liveBatch(target, x.hash))
+                continue;
+            if (/\.pdf$/i.test(x.file.name))
+                x.plan = { ready: false, reason: 'PDFs are always reviewed row by row' };
+            else if (budget-- <= 0)
+                x.plan = { ready: false, reason: 'Review to import' };
+            else
+                try {
+                    x.plan = await planImport(target, new Uint8Array(await x.file.arrayBuffer()), x.file.name);
+                }
+                catch (e) {
+                    x.plan = { ready: false, reason: e instanceof Error && e.message.length <= 120 ? e.message : 'Could not be read automatically' };
+                }
+            if (w !== target || inbox.files !== files)
+                break;
+        }
+        planningFor = undefined;
+        if (w !== target || inbox.files !== files) {
+            ensurePlans();
+            return;
+        }
+        inbox.plannedFor = target;
+        refreshInbox();
+    })();
+}
+async function quickImport(x) {
+    const plan = x.plan;
+    assert(plan?.ready && plan.lines.length && inbox.plannedFor === w, 'This file needs another look. Select Review.');
+    const learn = document.querySelector('#import-form [name=learnCategories]').checked;
+    const p = learn ? { ...plan.prepared, preview: { ...plan.prepared.preview, rows: suggestCategories(w, plan.prepared.preview.rows) } } : plan.prepared;
+    const left = plan.duplicates ? ` ${count(plan.duplicates, 'row')} already in your ledger ${plan.duplicates === 1 ? 'was' : 'were'} left out.` : '';
+    await mutate(d => commitStatement(d, p, plan.lines), `${count(plan.lines.length, 'transaction')} imported into “${derived(w).names.get(plan.accountId)}” from ${x.file.name}.${left} Undo import is next to the file.`);
+}
+async function undoImported(x, batch) {
+    if (!confirm(`Remove the ${count(batch.selected, 'transaction')} imported from ${x.file.name}?`))
+        return;
+    await mutate(d => undoStatement(d, batch.id), `Import of ${x.file.name} undone. The file is listed as new again.`);
+}
+/** One inbox file → what to show and do. `waiting` marks files that still need the user. */
+function inboxRow(x) {
+    const name = x.file.name;
+    const named = (b, label) => { b.setAttribute('aria-label', `${label} ${name}`); return b; };
+    const review = (label = 'Review') => named(btn(label, () => { navigate('imports'); loadIntoImport(x.file); }), label);
+    if (x.status === 'too-large')
+        return { chip: 'Too large', tone: 'warn', detail: 'Over the size limit for this file type', actions: [] };
+    if (x.status === 'empty')
+        return { chip: 'Empty file', tone: 'warn', detail: '', actions: [] };
+    const batch = liveBatch(w, x.hash);
+    if (batch)
+        return { chip: 'Imported', tone: 'done', detail: `${count(batch.selected, 'transaction')} in ${derived(w).names.get(batch.accountId) ?? 'a removed account'}`, actions: [named(btn('Undo import', () => undoImported(x, batch)), 'Undo import of'), review('Review again')] };
+    const plan = inbox.plannedFor === w ? x.plan : undefined;
+    if (!plan)
+        return { chip: 'New', tone: 'new', detail: 'Checking…', actions: [review()], waiting: true };
+    if (plan.ready && plan.lines.length) {
+        const go = named(btn(`Import ${count(plan.lines.length, 'transaction')}`, () => quickImport(x)), `Import ${count(plan.lines.length, 'transaction')} from`);
+        go.className = 'primary';
+        return { chip: 'Ready', tone: 'ready', detail: `For ${derived(w).names.get(plan.accountId)}${plan.duplicates ? ` · ${plan.duplicates} already in your ledger` : ''}`, actions: [go, review()], waiting: true };
+    }
+    if (plan.ready)
+        return { chip: 'Nothing new', tone: 'done', detail: `All ${count(plan.duplicates, 'row')} are already in your ledger`, actions: [review()] };
+    return { chip: 'Needs review', tone: 'review', detail: plan.reason, actions: [review()], waiting: true };
+}
+const chip = (text, tone) => make('span', text, `chip chip-${tone}`);
+function stack(main, detail) { const d = make('div', '', 'stack'); d.append(main); if (detail)
+    d.append(make('small', detail)); return d; }
 function renderInbox(permission) {
-    const live = new Set((w.statements ?? []).filter(b => !b.rolledBack).map(b => b.sha256));
+    ensurePlans();
     el('inbox-choose').hidden = !folderSupported();
     el('inbox-choose').textContent = inbox.folder ? 'Change folder' : 'Choose folder';
     el('inbox-scan').hidden = !inbox.folder;
     el('inbox-forget').hidden = !inbox.folder;
     el('inbox-unsupported').hidden = folderSupported();
     const where = el('inbox-where');
-    where.textContent = inbox.scanning ? 'Checking files…' : inbox.folder ? `Watching folder “${inbox.folder.name}”.${permission === 'prompt' ? ' Select Check for new files to allow reading it again.' : permission === 'denied' ? ' Reading was not allowed; choose the folder again.' : ''}` : inbox.source ? `Files you picked: ${inbox.files.length}.` : 'No folder chosen yet.';
+    const folderNote = permission === 'prompt' ? ' Select Check for new files to allow reading it again.' : permission === 'denied' ? ' Reading was not allowed; choose the folder again.' : '';
+    where.textContent = inbox.scanning ? 'Checking files…' : inbox.source === 'picked' ? `Files you picked: ${inbox.files.length}.${inbox.folder ? ` Select Check for new files to go back to “${inbox.folder.name}”.` : ''}` : inbox.folder ? `Watching folder “${inbox.folder.name}”.${folderNote}` : 'No folder chosen yet.';
     const root = el('inbox-list');
     if (!inbox.files.length) {
-        empty(root, inbox.folder || inbox.source ? 'No CSV, TSV, OFX, QFX or PDF statements found.' : 'New statements will be listed here.');
+        empty(root, inbox.folder || inbox.source ? 'No CSV, TSV, OFX, QFX or PDF statements found.' : 'New statements will be listed here. You can also drop files anywhere in FlowFinance.');
         return;
     }
-    const fresh = inbox.files.filter(x => x.status === 'new' && !live.has(x.hash)).length;
-    table(root, ['File', 'Modified', 'Size', 'Status', 'Action'], inbox.files.map(x => {
-        const imported = x.hash && live.has(x.hash);
-        const label = x.status === 'too-large' ? 'Too large' : x.status === 'empty' ? 'Empty file' : imported ? 'Imported' : 'New';
-        const action = x.status === 'too-large' || x.status === 'empty' ? '' : btn(imported ? 'Review again' : 'Review', () => loadIntoImport(x.file));
-        if (action)
-            action.setAttribute('aria-label', `${imported ? 'Review again' : 'Review'} ${x.file.name}`);
-        return [x.file.name, new Date(x.file.lastModified).toISOString().slice(0, 10), kb(x.file.size), label, action];
+    const rows = inbox.files.map(x => [x, inboxRow(x)]);
+    const fresh = rows.filter(([, r]) => r.waiting).length;
+    table(root, ['File', 'Status', 'Action'], rows.map(([x, r]) => {
+        const actions = make('span', '', 'row-actions');
+        actions.append(...r.actions);
+        return [stack(make('strong', x.file.name), `${new Date(x.file.lastModified).toISOString().slice(0, 10)} · ${kb(x.file.size)}`), stack(chip(r.chip, r.tone), r.detail), r.actions.length ? actions : ''];
     }));
-    root.prepend(make('p', fresh ? `${fresh} new ${fresh === 1 ? 'statement' : 'statements'} to review.` : 'Everything here has been imported.'));
+    root.prepend(make('p', fresh ? `${count(fresh, 'new statement')} to review.` : 'Everything here has been imported.'));
+}
+/** Overview: statements waiting in the inbox, with the same one-button import. Hidden when there is nothing to do. */
+function renderNudge() {
+    ensurePlans();
+    const waiting = inbox.files.map(x => [x, inboxRow(x)]).filter(([, r]) => r.waiting);
+    el('inbox-nudge').hidden = !waiting.length;
+    if (!waiting.length)
+        return;
+    el('inbox-nudge-title').textContent = `${count(waiting.length, 'new statement')} waiting`;
+    const list = el('inbox-nudge-list');
+    list.replaceChildren(...waiting.slice(0, 3).map(([x, r]) => {
+        const row = make('div', '', 'item');
+        row.append(stack(make('strong', x.file.name), `${r.chip} · ${r.detail}`), r.actions[0]);
+        return row;
+    }));
+    if (waiting.length > 3)
+        list.append(make('p', `And ${waiting.length - 3} more in the inbox.`, 'muted'));
 }
 let autoPreview = false; // set by the inbox: preview straight away when the destination account is remembered
 function loadIntoImport(file) {
@@ -344,9 +447,10 @@ function loadIntoImport(file) {
 function renderImports() {
     const batches = el('batches');
     batches.replaceChildren();
-    for (const [batch, count] of derived(w).batchCounts) {
+    for (const [batch, n] of derived(w).batchCounts) {
         const row = make('div', '', 'item');
-        row.append(make('span', `${batch.slice(0, 8)} · ${count} entries`), btn('Roll back', async () => { if (confirm('Remove all transactions in this import batch?'))
+        const st = (w.statements ?? []).find(b => b.id === batch);
+        row.append(stack(make('strong', st?.fileName ?? `Batch ${batch.slice(0, 8)}`), `${n} ${n === 1 ? 'entry' : 'entries'}${st ? ` · imported ${st.importedAt.slice(0, 10)} into ${derived(w).names.get(st.accountId) ?? 'a removed account'}` : ''}`), btn('Roll back', async () => { if (confirm('Remove all transactions in this import batch?'))
             await mutate(x => undoStatement(x, batch), 'Import rolled back.'); }));
         batches.append(row);
     }
@@ -382,7 +486,7 @@ function renderSignalSummary() {
     const signals = insights(w, localDay()), attention = signals.filter(i => i.kind === 'attention').length;
     el('signal-summary').textContent = signals.length ? `${attention} attention · ${signals.length - attention} review or progress signals. Explore the evidence.` : 'No signals from current records. Explore your cash outlook.';
 }
-function renderPreview() { const root = el('preview'); const summary = el('import-summary'); const nav = el('import-pagination'); el('commit-import').disabled = !preview || !chosen.size; summary.replaceChildren(); nav.replaceChildren(); if (!preview) {
+function renderPreview() { const root = el('preview'); const summary = el('import-summary'); const nav = el('import-pagination'); el('commit-import').disabled = !preview || !chosen.size; el('commit-import').hidden = !preview; summary.replaceChildren(); nav.replaceChildren(); if (!preview) {
     root.replaceChildren();
     return;
 } const rows = preview.rows; const errors = rows.filter(r => r.error).length, dups = rows.filter(r => r.duplicate).length; summary.append(make('p', `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`)); if (intake) {
@@ -523,8 +627,8 @@ async function init() {
     }, el('inbox-scan')));
     el('inbox-forget').addEventListener('click', () => void run(async () => {
         await forgetFolder();
-        inbox = { folder: undefined, files: [], source: undefined, scanning: false };
-        renderInbox();
+        inbox = { folder: undefined, files: [], source: undefined, scanning: false, plannedFor: undefined };
+        refreshInbox();
         status('Statement inbox folder forgotten. Nothing in the folder was changed.');
     }));
     el('inbox-files').addEventListener('change', (ev) => void run(async () => {
@@ -539,8 +643,39 @@ async function init() {
             return;
         const n = await scanFolder(false).catch(() => undefined);
         if (n)
-            status(`${n} new ${n === 1 ? 'statement' : 'statements'} waiting in your inbox. Open Import & backup to review.`);
+            status(`${count(n, 'new statement')} waiting in your inbox.`);
     })();
+    // Drop a statement anywhere: one file opens in the import form, several are listed in the inbox.
+    // Without this the browser would open a dropped file in place of FlowFinance.
+    const overlay = el('drop-overlay');
+    let dragDepth = 0;
+    const carriesFiles = (ev) => !!ev.dataTransfer && [...ev.dataTransfer.types].includes('Files');
+    const ownInput = (ev) => ev.target instanceof HTMLInputElement && ev.target.type === 'file'; // file fields keep their normal behaviour
+    const takeFiles = async (files) => {
+        if (!files.length)
+            return;
+        assert(w.accounts.some(a => !a.archived), 'Add an account first, then drop your statement again.');
+        const usable = files.filter(f => /\.(csv|tsv|ofx|qfx|pdf|png|jpe?g|webp)$/i.test(f.name));
+        assert(usable.length, `FlowFinance imports CSV, TSV, OFX, QFX, PDF and image statements. ${files.length === 1 ? `“${files[0].name}” is` : 'Those files are'} not one of those.`);
+        navigate('imports');
+        if (usable.length === 1) {
+            loadIntoImport(usable[0]);
+            return;
+        }
+        await scanInbox(usable, 'picked');
+        const waiting = inbox.files.filter(x => !liveBatch(w, x.hash) && x.status !== 'too-large' && x.status !== 'empty').length;
+        el('inbox-card').scrollIntoView({ block: 'start' });
+        status(`${count(inbox.files.length, 'statement')} listed in your inbox, ${waiting} not imported yet.${inbox.files.length < usable.length ? ' Images are imported one at a time: drop them singly.' : ''}`);
+    };
+    window.addEventListener('dragenter', (ev) => { if (!carriesFiles(ev))
+        return; dragDepth++; overlay.hidden = currentPage === 'credit'; });
+    window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth)
+        overlay.hidden = true; });
+    window.addEventListener('dragover', (ev) => { if (!carriesFiles(ev) || ownInput(ev))
+        return; ev.preventDefault(); ev.dataTransfer.dropEffect = currentPage === 'credit' ? 'none' : 'copy'; });
+    window.addEventListener('drop', (ev) => { dragDepth = 0; overlay.hidden = true; if (!carriesFiles(ev) || ownInput(ev))
+        return; ev.preventDefault(); if (currentPage !== 'credit')
+        void run(() => takeFiles([...ev.dataTransfer.files])); });
     el('detect-columns').addEventListener('click', () => void run(async () => { const f = new FormData(intakeForm), { file, delimiter } = fileAndFormat(f); if (isOFXFile(file.name, new Uint8Array(await file.slice(0, 4096).arrayBuffer()))) {
         status('OFX and QFX files need no column mapping. Select Preview import.');
         return;
@@ -592,7 +727,7 @@ async function init() {
         }
         let s;
         try {
-            s = suggestImport(readStatement(await file.text(), file.name.toLowerCase().endsWith('.tsv') ? '\t' : ','));
+            s = suggestImport(readStatement(await file.text(), file.name.toLowerCase().endsWith('.tsv') ? '\t' : ','), w);
         }
         catch {
             columns(true, '· fill these in');
@@ -601,6 +736,11 @@ async function init() {
         }
         intakeForm.elements.namedItem('profile').value = s.profile;
         applyMapping(s.mapping);
+        if (s.remembered) {
+            columns(false, '· same as your last import of this layout');
+            finish(`${file.name}: same layout as a file you imported before. Columns and date format filled in from that import; select Preview import.`, remember());
+            return;
+        }
         columns(!(s.label && s.datesCertain), s.label && s.datesCertain ? `· filled in for ${s.label}` : '· filled in automatically; please check');
         const dates = s.datesCertain ? '' : ` Dates could be month-first or day-first; check Date format (set to ${s.mapping.dateFormat === 'dmy' ? 'DD/MM/YYYY' : s.mapping.dateFormat === 'iso' ? 'YYYY-MM-DD' : 'MM/DD/YYYY'}).`;
         const trades = s.profile === 'robinhood' ? ' Buys and sells will be listed but not selected, because they are not spending or income.' : '';

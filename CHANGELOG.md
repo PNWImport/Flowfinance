@@ -27,6 +27,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: one-button import for routine statements. In the statement inbox, a file shows **Import N
+  transactions** when nothing is left to ask: the destination account is known from your own import
+  history, the layout is OFX/QFX, a recognised bank export with unambiguous dates or columns you
+  confirmed before, and every row reads cleanly. Rows already in your ledger are left out and
+  counted. Everything else says why it needs a review (unknown columns, unknown account, a row that
+  failed, buys and sells, a changed bank transaction, two identical rows in one file, any PDF).
+  Imported files get **Undo import** next to them.
+- V3: remembered column layout. The mapping and date format you confirm for a header row are stored
+  with that import (column names only) and filled in for the next file with the same header row, so
+  a bank without a preset needs its columns set once. Rolled-back imports teach nothing.
+- V3: statements waiting on the Overview. When the inbox has files to deal with, a card lists them
+  with the same one-button import.
+- V3: drop a statement anywhere. One file opens in the import form (previewed straight away when the
+  layout and account are remembered); several are listed in the inbox. Files that are not statements
+  are refused with a reason instead of the browser opening them in place of the app.
+- V3: visual polish. Themed file pickers, status chips, a soft focus ring on fields, short fade
+  transitions between pages (off when the system asks for reduced motion), evenly spaced Overview
+  cards, import history listed by file name, and the Import selected rows button appears only once
+  there is a preview. The column fields start folded.
 - V3: shorter import form. The ten column and date-format fields fold into one "Columns and date
   format" section that closes itself when there is nothing in it to check (a recognised bank layout,
   OFX/QFX, PDFs and images) and says what filled it in. A best-effort guess stays open for checking,

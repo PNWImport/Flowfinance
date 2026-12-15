@@ -4,6 +4,27 @@ import { parseCSV, previewCSV, previewTable, commitPreview, rollbackImport } fro
 import { isOFX, decodeOFX, parseOFX } from './ofx.js';
 const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint', 'robinhood', 'ofx', 'pdf', 'image'];
 const normalized = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+const MAPPING_KEYS = ['date', 'description', 'amount', 'debit', 'credit', 'direction', 'category', 'sourceId', 'dateFormat', 'positive'];
+/** Identifies a CSV layout by its header row, ignoring case and spacing. */
+export const headerKey = (headers) => headers.map(normalized).join('\u001f');
+/**
+ * The column mapping the user confirmed the last time they imported a file with this exact header row.
+ * Column names are re-read from the current header, so a change of letter case does not matter.
+ */
+export function rememberedLayout(w, headers) {
+    const key = headerKey(headers);
+    const b = (w.statements ?? []).findLast(b => !b.rolledBack && b.layout?.header === key);
+    if (!b)
+        return undefined;
+    const current = new Map(headers.map(h => [normalized(h), h]));
+    const mapping = {};
+    for (const [k, v] of Object.entries(b.layout.mapping)) {
+        mapping[k] = k === 'dateFormat' || k === 'positive' ? v : current.get(normalized(v));
+        if (mapping[k] === undefined)
+            return undefined;
+    }
+    return { profile: b.profile, mapping, delimiter: b.layout.delimiter };
+}
 export function validateStatements(w) { if (w.statements === undefined)
     return; assert(Array.isArray(w.statements) && w.statements.length <= 10000, 'Invalid statement registry'); const ids = new Set(); for (const b of w.statements) {
     assert(b && typeof b.id === 'string' && /^[\w-]{1,128}$/.test(b.id) && !ids.has(b.id), 'Invalid statement batch ID');
@@ -21,6 +42,13 @@ export function validateStatements(w) { if (w.statements === undefined)
         assert(b.from <= b.to, 'Invalid statement period');
     }
     assert(!b.coverageConfirmed || !!b.from, 'Coverage requires statement dates');
+    if (b.layout !== undefined) {
+        const m = b.layout?.mapping;
+        assert(typeof b.layout.header === 'string' && b.layout.header.length <= 4000 && [',', '\t'].includes(b.layout.delimiter) && m && typeof m === 'object', 'Invalid remembered layout');
+        for (const k of Object.keys(m))
+            assert(MAPPING_KEYS.includes(k) && typeof m[k] === 'string' && m[k].length <= 200, 'Invalid remembered layout');
+        assert(['iso', 'mdy', 'dmy'].includes(m.dateFormat) && ['income', 'expense'].includes(m.positive), 'Invalid remembered layout');
+    }
     assert(b.sourceAccount === undefined || (typeof b.sourceAccount === 'string' && b.sourceAccount.length >= 1 && b.sourceAccount.length <= 4), 'Invalid source account');
 } }
 export function detectMapping(headers, profile) { assert(profiles.includes(profile), 'Unknown bank profile'); const h = new Map(headers.map(v => [normalized(v), v])); assert(h.size === headers.length, 'Ambiguous headers'); const pick = (names, required = true) => { for (const n of names) {
@@ -72,9 +100,12 @@ export function sniffDateFormat(rows, column, fallback = 'mdy') {
     return { dateFormat: fallback, certain: false };
 }
 /** Header row plus sample rows → preset, column mapping and date format, for the user to check before preview. */
-export function suggestImport(rows) {
+export function suggestImport(rows, w) {
     assert(rows[0], 'File has no header');
     const headers = rows[0];
+    const known = w && rememberedLayout(w, headers);
+    if (known)
+        return { profile: known.profile, label: undefined, mapping: known.mapping, datesCertain: true, remembered: true };
     const { profile, label } = detectProfile(headers);
     const mapping = detectMapping(headers, profile);
     const dates = sniffDateFormat(rows.slice(1), headers.indexOf(mapping.date), mapping.dateFormat === 'iso' ? 'mdy' : mapping.dateFormat);
@@ -173,7 +204,7 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
     assert(!confirmed || period, 'Choose a statement period before confirming coverage');
     const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))), x => x.toString(16).padStart(2, '0')).join('');
     const ofx = isOFXFile(fileName, bytes) ? parseOFX(decodeOFX(bytes)) : undefined;
-    let preview;
+    let preview, layout;
     if (ofx) {
         const a = account(w, accountId);
         assert(!ofx.currency || ofx.currency === a.currency, `This file is in ${ofx.currency} but ${a.name} uses ${a.currency}`);
@@ -185,6 +216,9 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
         assert(profile !== 'ofx', 'Not an OFX/QFX file');
         const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         preview = previewCSV(w, text, accountId, mapping, delimiter);
+        const header = headerKey(parseCSV(text.slice(0, 20000).split(/\r?\n/)[0] ?? '', delimiter)[0] ?? []);
+        if (header && header.length <= 4000)
+            layout = { header, delimiter, mapping: Object.fromEntries(MAPPING_KEYS.filter(k => typeof mapping[k] === 'string' && mapping[k] !== '').map(k => [k, mapping[k]])) };
         if (profile === 'robinhood')
             preview = { ...preview, rows: robinhoodRows(preview.rows) };
     }
@@ -196,7 +230,60 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
             }
         }
     const prior = (w.statements ?? []).filter(b => b.accountId === accountId && !b.rolledBack);
-    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...(ofx?.account ? { sourceAccount: ofx.account } : {}), ...period }, ofx: ofx && { kind: ofx.kind, account: ofx.account, period: ofx.period, currency: ofx.currency }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
+    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...(ofx?.account ? { sourceAccount: ofx.account } : {}), ...(layout ? { layout } : {}), ...period }, ofx: ofx && { kind: ofx.kind, account: ofx.account, period: ofx.period, currency: ofx.currency }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
+}
+/**
+ * Can this file be imported without the form? Only when nothing is left to ask: the destination account
+ * is known from the user's own import history, the layout is OFX, a recognised bank export with
+ * unambiguous dates, or a column mapping the user confirmed before, and every row reads cleanly.
+ * Rows already in the ledger are left out. Anything else is sent to review, with the reason.
+ */
+export async function planImport(w, bytes, fileName) {
+    const review = (reason) => ({ ready: false, reason });
+    if (/\.(pdf|png|jpe?g|webp)$/i.test(fileName) || (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46))
+        return review('PDFs and images are always reviewed row by row');
+    if (bytes.byteLength > 5_000_000)
+        return review('File is over 5 MB');
+    let prepared, accountId;
+    if (isOFXFile(fileName, bytes)) {
+        const ofx = parseOFX(decodeOFX(bytes));
+        accountId = suggestAccount(w, { fileName, sourceAccount: ofx.account, currency: ofx.currency })?.accountId;
+        if (!accountId)
+            return review('Choose the destination account once; it is remembered after that');
+        prepared = await prepareStatement(w, bytes, fileName, 'ofx', accountId, {});
+    }
+    else {
+        const delimiter = fileName.toLowerCase().endsWith('.tsv') ? '\t' : ',';
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        let s;
+        try {
+            s = suggestImport(parseCSV(text, delimiter), w);
+        }
+        catch {
+            return review('Check the columns once; they are remembered after that');
+        }
+        if (!s.remembered && !(s.label && s.datesCertain))
+            return review(s.label ? 'Dates could be month-first or day-first' : 'Check the columns once; they are remembered after that');
+        accountId = suggestAccount(w, { fileName })?.accountId;
+        if (!accountId)
+            return review('Choose the destination account once; it is remembered after that');
+        prepared = await prepareStatement(w, bytes, fileName, s.profile, accountId, s.mapping, undefined, false, delimiter);
+    }
+    const rows = prepared.preview.rows;
+    const errors = rows.filter(r => r.error).length;
+    if (errors)
+        return review(`${errors} ${errors === 1 ? 'row needs' : 'rows need'} a look`);
+    if (rows.some(r => r.trade))
+        return review('Contains buys or sells, which are not spending or income');
+    if (rows.some(r => r.duplicateReason === 'source-conflict'))
+        return review('A transaction the bank already sent has changed');
+    // Two identical rows in one file may be two real purchases; only a person can tell, so they are not dropped silently.
+    const key = (e) => [e.date, e.deltaMinor, e.description.trim().toLowerCase(), e.kind].join('\u001f');
+    const fresh = new Set(rows.filter(r => r.entry && !r.duplicate).map(r => key(r.entry)));
+    if (rows.some(r => r.entry && r.duplicateReason === 'fingerprint' && fresh.has(key(r.entry))))
+        return review('Two rows in this file look identical; check whether both are real');
+    const lines = rows.filter(r => r.entry && !r.duplicate).map(r => r.line);
+    return { ready: true, prepared, accountId, lines, duplicates: rows.length - lines.length };
 }
 export function commitStatement(w, p, selected, batchId = uid()) { assert(!(w.statements ?? []).some(b => b.id === batchId), 'Statement batch already exists'); const clone = structuredClone(w); commitPreview(clone, p.preview, selected, batchId); const selectedSet = new Set(selected); const complete = p.preview.rows.every(r => selectedSet.has(r.line)); const batch = { ...p.meta, id: batchId, selected: selected.length, coverageConfirmed: p.meta.coverageConfirmed && complete }; clone.statements = [...(clone.statements ?? []), batch]; validate(clone); w.entries = clone.entries; w.statements = clone.statements; return batch; }
 export function undoStatement(w, id) { const clone = structuredClone(w); const removed = rollbackImport(clone, id); const batch = clone.statements?.find(b => b.id === id); if (batch) {

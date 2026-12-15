@@ -28,6 +28,8 @@ import {
   prepareDocument,
   suggestAccount,
   fileNameKey,
+  rememberedLayout,
+  planImport,
   prepareStatement,
   commitStatement,
   undoStatement,
@@ -1338,6 +1340,65 @@ describe('remembered destination account', () => {
     w.accounts.find((a) => a.id === 'sav').archived = true;
     assert.equal(suggestAccount(w, { fileName: 'Credit Union Export 2024-04.csv' }), undefined);
   });
+  test('a confirmed column mapping is remembered for the same header row', async () => {
+    const { w } = ws();
+    const text = 'Posted,Details,Money Out,Money In\n05/01/2024,Shop,3.00,\n';
+    const mapping = {
+      date: 'Posted',
+      description: 'Details',
+      debit: 'Money Out',
+      credit: 'Money In',
+      dateFormat: 'dmy',
+      positive: 'income',
+    };
+    assert.equal(rememberedLayout(w, ['Posted', 'Details', 'Money Out', 'Money In']), undefined);
+    assert.throws(
+      () => suggestImport(parseCSV(text), w),
+      /No matching column/,
+      'unknown columns cannot be guessed'
+    );
+    const p = await prepareStatement(
+      w,
+      new TextEncoder().encode(text),
+      'bank.csv',
+      'generic',
+      'chk',
+      mapping,
+      undefined
+    );
+    assert.equal(p.preview.rows[0].entry.date, '2024-01-05');
+    commitStatement(w, p, [2]);
+    validate(w);
+    w.revision++;
+    // Next month: same columns in a different letter case. The user's choices come back, day-first dates included.
+    const next = suggestImport(
+      parseCSV('POSTED,details,Money  Out,Money In\n06/02/2024,Cafe,4.00,\n'),
+      w
+    );
+    assert.deepEqual(
+      [
+        next.remembered,
+        next.datesCertain,
+        next.mapping.date,
+        next.mapping.debit,
+        next.mapping.dateFormat,
+      ],
+      [true, true, 'POSTED', 'Money  Out', 'dmy']
+    );
+    assert.throws(
+      () => suggestImport(parseCSV('Posted,Details,Amount\n06/02/2024,Cafe,4.00\n'), w),
+      /No matching column/,
+      'a different header row is a different layout'
+    );
+    undoStatement(w, w.statements[0].id);
+    assert.equal(
+      rememberedLayout(w, ['Posted', 'Details', 'Money Out', 'Money In']),
+      undefined,
+      'rolled-back imports teach nothing'
+    );
+    w.statements[0].layout.mapping.dateFormat = 'ymd';
+    assert.throws(() => validate(w), /Invalid remembered layout/);
+  });
   test('OFX files are matched by the bank account number, not the file name', async () => {
     const { w } = ws();
     const p = await prepareStatement(
@@ -1370,5 +1431,127 @@ describe('remembered destination account', () => {
     );
     w.statements[0].sourceAccount = '12345';
     assert.throws(() => validate(w), /Invalid source account/);
+  });
+});
+
+describe('one-button import plan', () => {
+  const enc = (t) => new TextEncoder().encode(t);
+  const ofx = (rows) =>
+    [
+      'OFXHEADER:100',
+      'DATA:OFXSGML',
+      '',
+      '<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD',
+      '<BANKACCTFROM><ACCTID>000111222333</BANKACCTFROM><BANKTRANLIST>',
+      ...rows.map(
+        ([id, day, amt, name]) =>
+          `<STMTTRN><TRNTYPE>OTHER<DTPOSTED>202404${day}<TRNAMT>${amt}<FITID>${id}<NAME>${name}</STMTTRN>`
+      ),
+      '</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>',
+    ].join('\r\n');
+  const commit = async (w, bytes, name, profile, accountId, mapping, lines) => {
+    const p = await prepareStatement(w, bytes, name, profile, accountId, mapping, undefined);
+    commitStatement(w, p, lines ?? p.preview.rows.filter((r) => r.entry).map((r) => r.line));
+    validate(w);
+    w.revision++;
+  };
+  test('OFX: ready once the bank account is known; rows already in the ledger are left out', async () => {
+    const { w } = ws();
+    const april = enc(
+      ofx([
+        ['B1', '02', '-5.00', 'CAFE'],
+        ['B2', '03', '-9.00', 'BOOKS'],
+      ])
+    );
+    const first = await planImport(w, april, 'april.qfx');
+    assert.equal(first.ready, false);
+    assert.match(first.reason, /destination account once/);
+    await commit(w, april, 'april.qfx', 'generic', 'chk', {});
+    // The next download overlaps the last one by a transaction.
+    const next = enc(
+      ofx([
+        ['B2', '03', '-9.00', 'BOOKS'],
+        ['B3', '09', '-7.25', 'LUNCH'],
+        ['B4', '10', '1200.00', 'PAYROLL'],
+      ])
+    );
+    const plan = await planImport(w, next, 'whatever (2).qfx');
+    assert.deepEqual(
+      [plan.ready, plan.accountId, plan.lines, plan.duplicates],
+      [true, 'chk', [2, 3], 1]
+    );
+    const before = w.entries.length;
+    commitStatement(w, plan.prepared, plan.lines);
+    validate(w);
+    assert.equal(w.entries.length, before + 2);
+    w.revision++;
+    const again = await planImport(w, next, 'whatever (2).qfx');
+    assert.deepEqual(
+      [again.ready, again.lines, again.duplicates],
+      [true, [], 3],
+      'nothing new the second time'
+    );
+  });
+  test('anything unclear is sent to review with the reason', async () => {
+    const { w } = ws();
+    await commit(w, enc(OFX1), 'bank.ofx', 'generic', 'chk', {}, [1]);
+    assert.match(
+      (await planImport(w, enc(OFX1), 'bank.ofx')).reason,
+      /row needs a look|rows need a look/
+    );
+    assert.match((await planImport(w, enc('%PDF-1.7'), 'statement.pdf')).reason, /always reviewed/);
+    assert.match(
+      (await planImport(w, enc('Posted,Details,Value\n01/02/2024,X,1\n'), 'mystery bank.csv'))
+        .reason,
+      /Check the columns once/
+    );
+    // A recognised bank export with certain dates, but no history for this file name yet.
+    const chase = (rows) =>
+      enc(
+        'Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #\n' +
+          rows.map(([d, n, a]) => `DEBIT,${d},${n},${a},ACH_DEBIT,100.00,`).join('\n') +
+          '\n'
+      );
+    // Ambiguous day/month order is never guessed, even for a recognised bank.
+    assert.match(
+      (await planImport(w, chase([['03/04/2024', 'GAS', '-30.00']]), 'Chase1234_Activity.CSV'))
+        .reason,
+      /month-first or day-first/
+    );
+    const jan = chase([['01/15/2024', 'POWER CO', '-60.00']]);
+    assert.match(
+      (await planImport(w, jan, 'Chase1234_Activity_20240131.CSV')).reason,
+      /destination account once/
+    );
+    const s = suggestImport(parseCSV(new TextDecoder().decode(jan)), w);
+    await commit(w, jan, 'Chase1234_Activity_20240131.CSV', s.profile, 'sav', s.mapping);
+    const feb = await planImport(
+      w,
+      chase([
+        ['02/15/2024', 'POWER CO', '-61.00'],
+        ['02/20/2024', 'WATER', '-20.00'],
+      ]),
+      'Chase1234_Activity_20240229.CSV'
+    );
+    assert.deepEqual([feb.ready, feb.accountId, feb.lines], [true, 'sav', [2, 3]]);
+    // Two identical rows may be two real purchases: never dropped without a person looking.
+    const twice = await planImport(
+      w,
+      chase([
+        ['03/02/2024', 'COFFEE', '-4.00'],
+        ['03/02/2024', 'COFFEE', '-4.00'],
+      ]),
+      'Chase1234_Activity_20240331.CSV'
+    );
+    assert.equal(twice.ready, false);
+    assert.match(twice.reason, /look identical/);
+    // Day/month order was confirmed by the user on the first import, so it is no longer a guess.
+    const later = await planImport(
+      w,
+      chase([['03/04/2024', 'GAS', '-30.00']]),
+      'Chase1234_Activity_20240430.CSV'
+    );
+    assert.equal(later.ready, true);
+    assert.equal(later.prepared.preview.rows[0].entry.date, '2024-03-04');
   });
 });

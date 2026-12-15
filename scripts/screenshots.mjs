@@ -68,6 +68,39 @@ async function v3Page(opts, colorScheme = 'light') {
   });
   return { ctx, page };
 }
+// The statement inbox with made-up files in each state: one imported, one ready for one-button
+// import, one that needs a first review and a PDF.
+async function fillInbox(page) {
+  const csv = (month, n) =>
+    'Date,Description,Amount\n' +
+    Array.from(
+      { length: n },
+      (_, i) => `2024-${month}-${String(i * 3 + 2).padStart(2, '0')},Corner Cafe,-${i + 4}.50`
+    ).join('\n') +
+    '\n';
+  const file = (name, body, mimeType = 'text/csv') => ({
+    name,
+    mimeType,
+    buffer: Buffer.from(body),
+  });
+  const march = file('Harbor CU Checking Mar 2024.csv', csv('03', 6));
+  await page.setInputFiles('#import-form [name=file]', [march]);
+  await page.click('#import-form button[type=submit]');
+  await page.waitForFunction(() =>
+    /rows reviewed/.test(document.getElementById('status').textContent)
+  );
+  await page.click('#commit-import');
+  await page.waitForFunction(() =>
+    /rows imported/.test(document.getElementById('status').textContent)
+  );
+  await page.setInputFiles('#inbox-files', [
+    march,
+    file('Harbor CU Checking Apr 2024.csv', csv('04', 8)),
+    file('Card export.csv', 'Posted,Details,Value\n01/02/2024,Bookshop,12.00\n'),
+    file('Statement May 2024.pdf', '%PDF-1.7', 'application/pdf'),
+  ]);
+  await page.waitForFunction(() => /Ready/.test(document.getElementById('inbox-list').textContent));
+}
 {
   const { ctx, page } = await v3Page(desktop);
   const pages = [
@@ -89,6 +122,7 @@ async function v3Page(opts, colorScheme = 'light') {
       await page.click('#market-sample');
       await page.waitForSelector('#market-results > *');
     }
+    if (p === 'imports') await fillInbox(page);
     await page.evaluate(() => window.scrollTo(0, 0));
     await shot(page, `v3-${p}`);
   }
