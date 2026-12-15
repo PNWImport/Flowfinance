@@ -496,6 +496,8 @@ async function init() {
     const intakeForm = el('import-form');
     el('coverage-year').value = String(new Date().getFullYear());
     el('coverage-year').addEventListener('change', renderStatementRegistry);
+    // A required column field that is empty must be reachable: open the folded section so the browser can point at it.
+    intakeForm.addEventListener('invalid', () => { el('import-columns').open = true; }, true);
     const applyMapping = (mapping) => { for (const name of ['date', 'description', 'amount', 'debit', 'credit', 'direction', 'category', 'sourceId', 'dateFormat', 'positive'])
         intakeForm.elements.namedItem(name).value = mapping[name] ?? ''; };
     const fileAndFormat = (f) => { const file = f.get('file'); assert(file instanceof File && file.size > 0, 'Choose a statement file'); assert(file.size <= (/\.(pdf|png|jpe?g|webp)$/i.test(file.name) ? 20_000_000 : 5_000_000), /\.(pdf|png|jpe?g|webp)$/i.test(file.name) ? 'PDF and image statements must be under 20 MB' : 'CSV, TSV, OFX and QFX files must be under 5 MB'); return { file, delimiter: (file.name.toLowerCase().endsWith('.tsv') ? '\t' : ',') }; };
@@ -562,6 +564,9 @@ async function init() {
             intakeForm.elements.namedItem('accountId').value = hit.accountId;
             return ` Destination set to “${account(w, hit.accountId).name}”, where ${hit.reason === 'account-number' ? 'this bank account\'s statements' : 'files with this name'} went before.`;
         };
+        // The column fields fold away when there is nothing in them to check: a recognised bank layout,
+        // or a format that needs no mapping. A best-effort guess stays open for the user to verify.
+        const columns = (open, note) => { el('import-columns').open = open; el('import-columns-note').textContent = note; };
         const finish = (message, remembered, certain = true) => {
             status(message + remembered);
             if (auto && remembered && certain)
@@ -570,6 +575,7 @@ async function init() {
         const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
         if (isPDF(file.name, head) || isImage(file.name, file.type)) {
             const remembered = remember();
+            columns(false, '· not needed for PDFs and images (Date format still sets day/month order)');
             finish(`${file.name}: ${isPDF(file.name, head) ? 'PDF' : 'image'} statement. No column mapping needed; it is read on this device when you select Preview import. ${remembered ? 'If' : 'Check the destination account and, if'} the dates have no year, enter the statement start and end.`, remembered);
             return;
         }
@@ -580,6 +586,7 @@ async function init() {
                 remembered = remember({ sourceAccount: ofx.account, currency: ofx.currency });
             }
             catch { /* Preview import reports what is wrong with the file */ }
+            columns(false, '· not needed for OFX/QFX');
             finish(`${file.name}: OFX/QFX statement detected. No column mapping needed; ${remembered ? 'select Preview import.' : 'check the destination account, then select Preview import.'}`, remembered);
             return;
         }
@@ -588,11 +595,13 @@ async function init() {
             s = suggestImport(readStatement(await file.text(), file.name.toLowerCase().endsWith('.tsv') ? '\t' : ','));
         }
         catch {
+            columns(true, '· fill these in');
             status(`${file.name}: could not recognise the columns automatically. Fill in the column names below.`);
             return;
         }
         intakeForm.elements.namedItem('profile').value = s.profile;
         applyMapping(s.mapping);
+        columns(!(s.label && s.datesCertain), s.label && s.datesCertain ? `· filled in for ${s.label}` : '· filled in automatically; please check');
         const dates = s.datesCertain ? '' : ` Dates could be month-first or day-first; check Date format (set to ${s.mapping.dateFormat === 'dmy' ? 'DD/MM/YYYY' : s.mapping.dateFormat === 'iso' ? 'YYYY-MM-DD' : 'MM/DD/YYYY'}).`;
         const trades = s.profile === 'robinhood' ? ' Buys and sells will be listed but not selected, because they are not spending or income.' : '';
         finish(`${file.name}: ${s.label ? `looks like a ${s.label} export` : 'columns recognised'}. Preset, columns and date format filled in; check them, then select Preview import.${dates}${trades}`, remember(), s.datesCertain);

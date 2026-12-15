@@ -1210,6 +1210,48 @@ describe('PDF / OCR statement text', () => {
       /No transactions found/
     );
   });
+  test('balance tables are not transactions; card payment sections are money in', () => {
+    const r = parseStatement([
+      pdfPage(
+        [10, [20, 'for January 1, 2024 to January 31, 2024']],
+        [30, [20, 'Withdrawals and other subtractions']],
+        [50, [20, '01/03/24'], [80, 'CORNER CAFE'], [400, '-4.50']],
+        [70, [20, 'Daily ledger balances']],
+        [90, [20, 'Date'], [80, 'Balance ($)'], [200, 'Date'], [260, 'Balance ($)']],
+        [110, [20, '01/01'], [80, '1,000.00'], [200, '01/15'], [260, '2,934.25']],
+        [130, [20, '01/03'], [80, 'Closing'], [260, '995.50']]
+      ),
+    ]);
+    assert.deepEqual(rows(r), [['2024-01-03', 'CORNER CAFE', '-4.50', 'sign']]);
+    assert.equal(r.skipped, 2);
+    const bare = parseStatement([
+      pdfPage(
+        [10, [20, '01/01/2024'], [80, '1,000.00'], [200, '01/15'], [260, '2,934.25']],
+        [30, [20, '01/02/2024'], [80, 'Shop'], [260, '5.00']]
+      ),
+    ]);
+    assert.equal(
+      bare.transactions.length,
+      1,
+      'rows without words are skipped even with no heading'
+    );
+    const card = parseStatement(
+      [
+        pdfPage(
+          [10, [20, 'Opening/Closing Date 12/15/23 - 01/14/24']],
+          [30, [20, 'Payments']],
+          [50, [20, '12/28'], [80, 'AUTOMATIC PAYMENT'], [400, '412.10']],
+          [70, [20, 'Fees charged']],
+          [90, [20, '01/02'], [80, 'LATE FEE'], [400, '25.00']]
+        ),
+      ],
+      { liability: true }
+    );
+    assert.deepEqual(rows(card), [
+      ['2023-12-28', 'AUTOMATIC PAYMENT', '412.10', 'section'],
+      ['2024-01-02', 'LATE FEE', '-25.00', 'section'],
+    ]);
+  });
   test('prepareDocument flags guessed signs and dedupes against the ledger', async () => {
     const { w } = ws();
     const pages = [

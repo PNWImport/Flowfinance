@@ -181,11 +181,18 @@ export function parseStatement(pages, opts = {}) {
             const description = words.map(t => t.t).join(' ').replace(/\s+/g, ' ').trim();
             if (!date) {
                 // Section headings steer the sign of the rows below them; summary lines carry the balance.
-                if (!tail.length && description.split(' ').length <= 6) {
-                    if (IN_WORDS.test(description) && !/^total\b/i.test(description))
+                if (!tail.length && description.split(' ').length <= 6 && !/^total\b/i.test(description)) {
+                    // A balance table ("Daily ledger balances") lists dates and amounts that are not transactions.
+                    if (/\bbalances\b|\bbalance\s+(summary|history)\b/i.test(description))
+                        section = 'skip';
+                    else if (opts.liability && /^payments?\b/i.test(description))
+                        section = 'in'; // on a card statement, payments reduce what is owed
+                    else if (IN_WORDS.test(description))
                         section = 'in';
-                    else if (OUT_WORDS.test(description) && !/^total\b/i.test(description))
+                    else if (OUT_WORDS.test(description))
                         section = 'out';
+                    else if (section === 'skip' && /\b(transactions?|activity|detail)\b/i.test(description))
+                        section = undefined;
                 }
                 if (tail.length && /\b(beginning|opening|previous|starting)\b.*\bbalance\b/i.test(description))
                     balance = Number(tail.at(-1).m.value) * (tail.at(-1).m.negative ? -1 : 1);
@@ -193,6 +200,11 @@ export function parseStatement(pages, opts = {}) {
             }
             if (!tail.length || !description)
                 continue;
+            // A real transaction has words in it; rows of only dates and numbers come from balance tables.
+            if (section === 'skip' || (description.match(/\p{L}/gu) ?? []).length < 2) {
+                skipped++;
+                continue;
+            }
             if (SUMMARY.test(description)) {
                 if (/\b(beginning|opening|previous|starting)\b/i.test(description))
                     balance = Number(tail.at(-1).m.value) * (tail.at(-1).m.negative ? -1 : 1);

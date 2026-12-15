@@ -1302,6 +1302,11 @@ await scenario(
 
     await page.getByRole('button', { name: 'Review march.ofx' }).click();
     await expectStatus(page, /march\.ofx: OFX\/QFX statement detected/);
+    assert(
+      !(await page.locator('#import-columns').evaluate((d) => d.open)),
+      'column fields should fold away for OFX'
+    );
+    await page.click('#import-columns summary');
     await act(page, () => page.click('#detect-columns'), /need no column mapping/);
     await page.click('#import-form button[type=submit]');
     await expectStatus(page, /2 rows reviewed/);
@@ -1396,6 +1401,12 @@ await scenario(
         (await field('dateFormat')) === 'mdy',
       `form not filled: ${[await field('profile'), await field('date'), await field('category'), await field('dateFormat')]}`
     );
+    const folded = async () => !(await page.locator('#import-columns').evaluate((d) => d.open));
+    assert(await folded(), 'a recognised bank layout folds the column fields away');
+    assert(
+      /filled in for Robinhood account activity/.test(await text(page, '#import-columns summary')),
+      'folded section should say what filled it in'
+    );
     await page.click('#import-form button[type=submit]');
     await expectStatus(page, /3 rows reviewed/);
     const preview = await text(page, '#preview');
@@ -1415,6 +1426,7 @@ await scenario(
     );
     await page.setInputFiles('#import-form [name=file]', eu);
     await expectStatus(page, /bank\.csv: columns recognised/);
+    assert(!(await folded()), 'a best-effort guess stays open for checking');
     assert(
       (await field('profile')) === 'generic' &&
         (await field('date')) === 'Booking Date' &&
