@@ -41,7 +41,7 @@ git clone https://github.com/PNWImport/Flowfinance.git
 cd Flowfinance && npm ci
 ```
 
-1. In FlowFinance V3, open **Import & backup**, enter a passphrase under **Encrypted V3 backup** and click
+1. In FlowFinance V3, open **Backup & data**, enter a passphrase under **Encrypted V3 backup** and click
    **Download encrypted backup**. Save
    the file somewhere you'll remember, e.g. `~/flowfinance-v3-backup.json`.
 2. Add the server to your AI app (below). Use **absolute paths**.
@@ -95,7 +95,7 @@ Changes are **off by default**. Add `"--allow-writes"` to `args` to enable `add_
 - Changes are saved to a **new** encrypted file beside your backup, named
   `flowfinance-v3-backup.agent-<date-time>.json`. Your original backup is never modified, and an
   existing file is never overwritten. Use `--out <file>` to choose the name.
-- Nothing changes in the app until you restore that file in FlowFinance (**Import & backup → Restore
+- Nothing changes in the app until you restore that file in FlowFinance (**Backup & data → Restore
   V3 backup**). Restoring replaces the app's data with the file, so do it before making changes in the app
   itself, or download a fresh backup and start a new session.
 

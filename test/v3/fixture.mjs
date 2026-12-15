@@ -1,3 +1,4 @@
+import { deflateRawSync, crc32 } from 'node:zlib';
 // Deterministic large-workspace fixture shared by benchmarks and scale tests.
 import { emptyWorkspace, createAccount } from '../../v3/dist/domain.js';
 
@@ -76,4 +77,54 @@ export function bigWorkspace(n = 50000, years = 5) {
     }
   }
   return w;
+}
+
+/** A small .xlsx built by hand: a zip of the few XML parts Excel writes. */
+export function makeXLSX(
+  sheet,
+  { shared = [], styles = '', date1904 = false, store = false } = {}
+) {
+  const parts = {
+    '[Content_Types].xml': '<Types/>',
+    'xl/workbook.xml': `<workbook><workbookPr${date1904 ? ' date1904="1"' : ''}/><sheets><sheet name="Activity" sheetId="1" r:id="rId7"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels':
+      '<Relationships><Relationship Id="rId7" Type="worksheet" Target="worksheets/data.xml"/></Relationships>',
+    'xl/worksheets/data.xml': `<worksheet><sheetData>${sheet}</sheetData></worksheet>`,
+    'xl/sharedStrings.xml': `<sst>${shared.map((t) => `<si><t>${t}</t></si>`).join('')}</sst>`,
+    'xl/styles.xml': styles,
+  };
+  const local = [],
+    central = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(parts)) {
+    const raw = Buffer.from(text),
+      data = store ? raw : deflateRawSync(raw),
+      n = Buffer.from(name);
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0);
+    head.writeUInt16LE(store ? 0 : 8, 8);
+    head.writeUInt32LE(crc32(raw), 14);
+    head.writeUInt32LE(data.length, 18);
+    head.writeUInt32LE(raw.length, 22);
+    head.writeUInt16LE(n.length, 26);
+    const dir = Buffer.alloc(46);
+    dir.writeUInt32LE(0x02014b50, 0);
+    dir.writeUInt16LE(store ? 0 : 8, 10);
+    dir.writeUInt32LE(crc32(raw), 16);
+    dir.writeUInt32LE(data.length, 20);
+    dir.writeUInt32LE(raw.length, 24);
+    dir.writeUInt16LE(n.length, 28);
+    dir.writeUInt32LE(offset, 42);
+    local.push(head, n, data);
+    central.push(dir, n);
+    offset += 30 + n.length + data.length;
+  }
+  const dirBytes = Buffer.concat(central),
+    end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(parts).length, 8);
+  end.writeUInt16LE(Object.keys(parts).length, 10);
+  end.writeUInt32LE(dirBytes.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...local, dirBytes, end]));
 }

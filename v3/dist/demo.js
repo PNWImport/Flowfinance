@@ -1,5 +1,6 @@
 import { assert, createAccount, record, transfer, setBudget, validate } from './domain.js';
 import { addSchedule, addGoal, contribute } from './planning.js';
+import { addTrade, setPrice } from './investments.js';
 const shift = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
 export function loadDemo(w, today) {
     assert(!w.accounts.length && !w.entries.length && !w.budgets.length && !w.planning?.goals.length && !w.planning?.schedules.length, 'Sample requires empty workspace');
@@ -24,6 +25,10 @@ export function loadDemo(w, today) {
     addSchedule(w, { accountId: checking.id, description: 'Internet', category: 'Utilities', kind: 'expense', amountMinor: 6500, start: shift(today, 3), frequency: 'monthly' });
     addSchedule(w, { accountId: checking.id, description: 'Next paycheck', category: 'Salary', kind: 'income', amountMinor: 320000, start: shift(today, 14), frequency: 'monthly' });
     addSchedule(w, { accountId: card.id, description: 'Streaming subscription', category: 'Subscriptions', kind: 'expense', amountMinor: 1599, start: shift(today, 8), frequency: 'monthly' });
+    // Made-up holdings in made-up funds, so the Investments page has something to show.
+    for (const [days, side, symbol, quantity, amountMinor] of [[150, 'buy', 'SMPL', '12', 240000], [90, 'buy', 'SMPL', '8', 172000], [60, 'buy', 'DEMO', '25.5', 127500], [20, 'sell', 'SMPL', '5', 115000]])
+        addTrade(w, { accountId: saving.id, date: shift(today, -days), side, symbol, quantity, amountMinor });
+    setPrice(w, { symbol: 'SMPL', currency: 'USD', date: today, price: '236.40' });
     const g = addGoal(w, { name: 'Emergency fund', currency: 'USD', targetMinor: 500000, targetDate: shift(today, 365) });
     contribute(w, g.id, today, 125000);
     const g2 = addGoal(w, { name: 'Summer vacation', currency: 'USD', targetMinor: 200000, targetDate: shift(today, 180) });

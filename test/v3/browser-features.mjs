@@ -2,6 +2,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makeXLSX } from './fixture.mjs';
 import {
   createSuite,
   assert,
@@ -236,7 +237,7 @@ await scenario(
     );
     await page.click('#decision-verify');
     await expectStatus(page, /./, { error: true });
-    await go(page, 'imports');
+    await go(page, 'data');
     await page.fill('#backup-form [name=pass]', 'e2e-passphrase-123');
     await page.click('#backup-form button[type=submit]');
     await expectStatus(page, /./, { error: true }); // must refuse to export an unverifiable history
@@ -677,7 +678,7 @@ await scenario(
     };
     const file = join(scratch, 'v2.json');
     await writeFile(file, JSON.stringify(v2));
-    await go(page, 'imports');
+    await go(page, 'data');
     await page.setInputFiles('#migration-form [name=file]', file);
     await page.click('#migration-form button[type=submit]');
     assert(
@@ -695,7 +696,7 @@ await scenario(
       /Legacy checking[\s\S]*900\.00/.test(await text(page, '#account-list')),
       'migrated balance should equal the exported snapshot'
     );
-    await go(page, 'imports');
+    await go(page, 'data');
     await page.setInputFiles('#migration-form [name=file]', file);
     await page.click('#migration-form button[type=submit]');
     await expectStatus(page, /empty/, { error: true }); // never merges into existing data
@@ -1488,7 +1489,7 @@ await scenario(
     await drop([['Harbor CU Checking Feb 2024.csv', febText]]);
     assert(await page.locator('#drop-overlay').isHidden(), 'drop target goes away');
     await expectStatus(page, /2 rows reviewed/);
-    assert(await page.locator('#imports').isVisible(), 'a drop opens Import & backup');
+    assert(await page.locator('#imports').isVisible(), 'a drop opens Import');
     assert(
       /same as your last import of this layout/.test(await text(page, '#import-columns summary')),
       'remembered columns are folded away'
@@ -1511,6 +1512,111 @@ await scenario(
     ]);
     await expectStatus(page, /2 statements listed in your inbox, 1 not imported yet/);
     assert(await page.locator('#imports').isVisible(), 'several files open the inbox');
+  }
+);
+
+await scenario(
+  'investments: trades build positions, a price can be set, and a brokerage export adds trades',
+  async (page, { scratch }) => {
+    await go(page, 'accounts');
+    await open(page, 'account-editor');
+    await page.fill('#account-form [name=name]', 'Brokerage');
+    await act(page, () => page.click('#account-form button[type=submit]'), /account created/);
+    await go(page, 'investments');
+    assert(/No trades yet/.test(await text(page, '#holdings-list')), 'empty state');
+    await open(page, 'trade-editor');
+    const tradeForm = async (side, symbol, quantity, total) => {
+      await page.selectOption('#trade-form [name=side]', side);
+      await page.fill('#trade-form [name=date]', '2024-03-01');
+      await page.fill('#trade-form [name=symbol]', symbol);
+      await page.fill('#trade-form [name=quantity]', quantity);
+      await page.fill('#trade-form [name=total]', total);
+      await page.click('#trade-form button[type=submit]');
+    };
+    await tradeForm('buy', 'vti', '10', '2,000.00');
+    await expectStatus(page, /Bought 10 VTI recorded/);
+    let row = await page.locator('#holdings-list tr', { hasText: 'VTI' }).innerText();
+    assert(/USD 2,000\.00/.test(row) && /Latest trade/.test(row), `position row: ${row}`);
+    await tradeForm('sell', 'VTI', '11', '2,500.00');
+    await expectStatus(page, /You held 10 VTI in this account/, { error: true });
+    // A price the user enters replaces the latest-trade price.
+    await page.getByRole('button', { name: 'Set price for VTI' }).click();
+    await page.fill('#price-form [name=price]', '250');
+    await act(page, () => page.click('#price-form button[type=submit]'), /Price for VTI saved/);
+    row = await page.locator('#holdings-list tr', { hasText: 'VTI' }).innerText();
+    assert(/USD 2,500\.00/.test(row) && /USD 500\.00/.test(row) && /You entered/.test(row), row);
+    assert(/USD 2,500\.00/.test(await text(page, '#investment-totals')), 'totals show the value');
+
+    // A Robinhood export: cash rows import as usual, buys and sells go to Investments.
+    const file = join(scratch, 'robinhood-activity.csv');
+    await writeFile(
+      file,
+      'Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount\n' +
+        '3/15/2024,3/15/2024,3/15/2024,,ACH Deposit,ACH,,,$500.00\n' +
+        '3/18/2024,3/18/2024,3/20/2024,ACME,Acme Corp,Buy,2.5,$40.00,($100.00)\n'
+    );
+    await go(page, 'imports');
+    await page.setInputFiles('#import-form [name=file]', file);
+    await expectStatus(page, /looks like a Robinhood account activity export/);
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /2 rows reviewed/);
+    assert(
+      /Trade: goes to Investments/.test(await text(page, '#preview')),
+      'trade rows say where they go'
+    );
+    await page.click('#commit-import');
+    await expectStatus(page, /1 rows imported\. 1 buy or sell recorded on Investments/);
+    await go(page, 'investments');
+    row = await page.locator('#holdings-list tr', { hasText: 'ACME' }).innerText();
+    assert(/2\.5/.test(row) && /USD 100\.00/.test(row), `imported position: ${row}`);
+    assert(
+      /Imported/.test(await page.locator('#trade-list tr', { hasText: 'ACME' }).innerText()),
+      'imported trades are marked'
+    );
+    // Rolling back the import takes its trades with it.
+    await go(page, 'imports');
+    await act(
+      page,
+      () => page.locator('#batches button', { hasText: 'Roll back' }).first().click(),
+      /Import rolled back/
+    );
+    await go(page, 'investments');
+    assert(!/ACME/.test(await text(page, '#holdings-list')), 'rollback removed the imported trade');
+    assert(/VTI/.test(await text(page, '#holdings-list')), 'entered trades stay');
+  }
+);
+
+await scenario(
+  'Excel workbook imports with dates and amounts read from the cells',
+  async (page, { scratch }) => {
+    const styles =
+      '<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>';
+    const file = join(scratch, 'Harbor CU Mar 2024.xlsx');
+    await writeFile(
+      file,
+      makeXLSX(
+        '<row><c t="s"><v>0</v></c><c t="s"><v>1</v></c><c t="s"><v>2</v></c></row>' +
+          '<row><c s="1"><v>45356</v></c><c t="s"><v>3</v></c><c><v>-19.989999999999998</v></c></row>' +
+          '<row><c s="1"><v>45366</v></c><c t="s"><v>4</v></c><c><v>1500</v></c></row>',
+        { shared: ['Date', 'Description', 'Amount', 'Hardware store', 'Payroll'], styles }
+      )
+    );
+    await go(page, 'accounts');
+    await open(page, 'account-editor');
+    await page.fill('#account-form [name=name]', 'Excel checking');
+    await act(page, () => page.click('#account-form button[type=submit]'), /account created/);
+    await go(page, 'imports');
+    await page.setInputFiles('#import-form [name=file]', file);
+    await expectStatus(page, /columns recognised/);
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /2 rows reviewed/);
+    const preview = await text(page, '#preview');
+    assert(
+      /2024-03-05/.test(preview) && /USD -19\.99/.test(preview) && /USD 1,500\.00/.test(preview),
+      `workbook preview: ${preview}`
+    );
+    await page.click('#commit-import');
+    await expectStatus(page, /2 rows imported/);
   }
 );
 
@@ -1554,7 +1660,10 @@ await scenario(
     await page.click('#import-form button[type=submit]');
     await expectStatus(page, /3 rows reviewed/);
     const preview = await text(page, '#preview');
-    assert(/Trade: not selected by default/.test(preview), `trade not flagged: ${preview}`);
+    assert(
+      /Trade: goes to Investments, not selected as spending/.test(preview),
+      `trade not flagged: ${preview}`
+    );
     assert(
       /2 selected/.test(await text(page, '#import-summary')),
       'only cash movements preselected'

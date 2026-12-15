@@ -4,6 +4,7 @@ import { validateTax } from './tax.js';
 import { validateStatements } from './intake.js';
 import { validateReceipts } from './decisions.js';
 import { validatePlanning } from './planning.js';
+import { validateInvestments } from './investments.js';
 /** All persisted money is a safe integer in the currency's minor units. */
 export const CURRENCIES = { USD: 2, EUR: 2, GBP: 2, CAD: 2, AUD: 2, NZD: 2, CHF: 2, CNY: 2, INR: 2, MXN: 2, BRL: 2, SEK: 2, NOK: 2, DKK: 2, JPY: 0, KRW: 0, CLP: 0, KWD: 3, BHD: 3, OMR: 3, JOD: 3, TND: 3, SGD: 2, HKD: 2, ZAR: 2, PLN: 2 };
 export const emptyWorkspace = () => ({ schema: 1, revision: 0, accounts: [], entries: [], budgets: [] });
@@ -149,6 +150,7 @@ export function validate(w) {
     validatePlanning(w);
     validateReceipts(w);
     validateStatements(w);
+    validateInvestments(w);
     validateTax(w);
     validateCreditEnvelope(w.credit);
     validateOpportunities(w.opportunities);

@@ -66,7 +66,7 @@ await scenario('manual account + transaction', async (page) => {
 
 await scenario('encrypted backup, wipe, restore', async (page) => {
   await addAccountAndExpense(page);
-  await go(page, 'imports');
+  await go(page, 'data');
   const pass = 'e2e-passphrase-123';
   await page.fill('#backup-form [name=pass]', pass);
   const [dl] = await Promise.all([
@@ -95,7 +95,7 @@ await scenario('encrypted backup, wipe, restore', async (page) => {
     'reset did not remove data'
   );
 
-  await go(page, 'imports');
+  await go(page, 'data');
   await page.setInputFiles('#restore-form [name=file]', file);
   await page.fill('#restore-form [name=pass]', 'wrong-passphrase-xx');
   await page.click('#restore-form button[type=submit]');

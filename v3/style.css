@@ -35,3 +35,4 @@ input[type=file]{padding:6px;color:var(--muted);cursor:pointer}input[type=file]:
 article>.table-wrap+h2,article>#batches+h2{margin-top:26px}#coverage-year{max-width:140px}#commit-import{margin-top:12px}#import-summary p{margin:0 0 6px}#import-summary{margin-top:6px}
 .page:not([hidden]){animation:ff-rise .18s ease both}#status:not(:empty){animation:ff-fade .18s ease both}@keyframes ff-rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}@keyframes ff-fade{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.section-head>button{white-space:nowrap;flex:none}#investments .model-note{margin:12px 0 0}

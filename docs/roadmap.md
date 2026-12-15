@@ -14,16 +14,14 @@ Where FlowFinance stands and what is likely next. Nothing here is a promise or a
   they get wrong.
 - Run the full browser suites on Firefox and WebKit again; recent work was verified on Chromium only.
 - Put the V3 source in the repository. Today `v3/dist/` is edited directly.
-- Split the long Import & backup page so migration, backup and delete are not on the same screen as
-  everyday importing.
-- Native Excel (XLSX) import. V3 reads CSV, TSV, OFX/QFX, PDF and images.
 
 ## Under consideration
 
 - **SimpleFIN Bridge** as an optional, paid, read-only way to fetch transactions for people who want
   it. Needs a check that it works from a browser without a relay server.
-- **Investments.** Brokerage exports are recognised, but buys and sells are only listed, not tracked
-  as holdings.
+- **Investments, further.** Holdings are tracked by average cost with prices you enter. Open
+  questions: counting holdings in net worth, tax lots, splits and dividends reinvested, and reading
+  trades from brokers other than Robinhood.
 - **More bank presets**, added as people supply header rows. A layout confirmed once is already
   remembered, so presets only save that first step.
 

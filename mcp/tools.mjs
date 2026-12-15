@@ -334,7 +334,7 @@ export function createFlowFinanceServer({
   const saved = (savedTo) => ({
     savedTo,
     nextStep:
-      'Restore this file in FlowFinance (Import & backup → Restore V3 backup) to apply the change.',
+      'Restore this file in FlowFinance (Backup & data → Restore V3 backup) to apply the change.',
   });
 
   tool(

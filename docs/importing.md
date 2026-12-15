@@ -10,11 +10,13 @@ Everything below happens on your device; no file is uploaded.
 | ---------------------------- | ----------------------------------------------------------- | ------------------------------------------------- |
 | **OFX / QFX**                | Exactly, including the bank's own transaction IDs           | Least. Often labelled Quicken, Money, Web Connect |
 | **CSV / TSV**                | By column. Chase, Bank of America, Mint, Robinhood built in | Columns once per bank, then none                  |
+| **Excel (.xlsx)**            | First sheet, like a CSV. Date cells are read exactly        | Columns once per bank, then none                  |
 | **PDF with selectable text** | From the PDF's text                                         | Every row is shown for review                     |
 | **Scanned PDF, screenshot**  | On-device text recognition (OCR)                            | Every row; unclear ones are not selected          |
 
-Limits: 5 MB for CSV, TSV, OFX and QFX; 20 MB for PDFs and images; 30 PDF pages, of which 10 may
-be scanned. Native Excel files are not supported yet: save as CSV.
+Limits: 5 MB for CSV, TSV, Excel, OFX and QFX; 20 MB for PDFs and images; 30 PDF pages, of which 10 may
+be scanned. Old `.xls` workbooks and password-protected workbooks cannot be read: save as `.xlsx`
+or CSV.
 
 If your bank offers OFX or QFX, use it. It carries the account number and a stable ID for each
 transaction, so FlowFinance can tell which account a file belongs to and which transactions it has
@@ -22,7 +24,7 @@ seen before without guessing.
 
 ## Three ways to hand a file over
 
-- **Statement inbox folder** (Chrome and Edge). On Import & backup, choose the folder your downloads
+- **Statement inbox folder** (Chrome and Edge). On Import, choose the folder your downloads
   land in. FlowFinance lists the statements in it and marks which are new. It only reads the folder.
   Browsers ask again for permission after a restart: select **Check for new files**.
 - **Pick files.** Works in every browser. Pick several at once to see which are new.
@@ -69,6 +71,15 @@ One-button import is never offered when something would have to be guessed. The 
 | Two rows in this file look identical                            | Review; tick both if they are two real purchases         |
 | A row has the date and amount of a transaction you already have | Review; untick it if it is the same transaction, renamed |
 | PDFs are always reviewed row by row                             | Review; check amounts and money-in/money-out on each row |
+
+## Brokerage exports
+
+A Robinhood activity export is recognised. Deposits, dividends, interest and fees import as cash
+transactions as usual. Buys and sells are not spending or income, so they are not selected as cash
+rows; they are recorded on the **Investments** page as holdings instead. Importing an overlapping
+export does not double a position, and rolling back the import removes its trades.
+
+For any other broker, record trades by hand on the Investments page.
 
 ## Undoing and re-importing
 

@@ -9,7 +9,7 @@ export function replaceWorkspace(target, source) {
     for (const key of Object.keys(record))
         delete record[key];
     Object.assign(target, { schema: copy.schema, revision, accounts: copy.accounts, entries: copy.entries, budgets: copy.budgets });
-    for (const key of ['planning', 'receipts', 'statements', 'tax', 'credit', 'opportunities']) {
+    for (const key of ['planning', 'receipts', 'statements', 'tax', 'credit', 'opportunities', 'investments']) {
         if (copy[key] !== undefined)
             record[key] = copy[key];
     }

@@ -42,10 +42,12 @@ They use separate browser databases, so V3 never touches V2 data. V3 can import 
 
 - **Ledger.** Several accounts in 26 currencies, exact integer money, double-entry transfers, split
   transactions, refunds, in-place editing, reconciliation.
-- **Importing.** CSV/TSV, OFX/QFX, PDF statements, screenshots and photos, with a statement inbox
+- **Importing.** CSV/TSV, Excel, OFX/QFX, PDF statements, screenshots and photos, with a statement inbox
   and one-button import for routine files. See [Getting statements in](#getting-statements-in).
 - **Planning.** Monthly category budgets with alerts, recurring schedules, goals, cash-flow forecast
   and what-if stress tests.
+- **Investments.** Positions, average cost and gains from buys and sells you enter or import from
+  a brokerage export. No price feed: you enter prices, or the latest trade price is used.
 - **Review.** Flow Intelligence signals, Decision Studio with tamper-evident receipts, Year in
   Review, FlowTax review, savings and CD offer comparison.
 - **Safekeeping.** Encrypted AES-256-GCM backups, a locally encrypted credit-report vault, statement
@@ -59,7 +61,7 @@ They use separate browser databases, so V3 never touches V2 data. V3 can import 
 Full guide: [`docs/importing.md`](docs/importing.md). In short:
 
 1. **Download statements from your bank as usual.** OFX/QFX (often labelled Quicken, Money or Web
-   Connect) is the most reliable; CSV works for any bank; PDFs and screenshots are read on your
+   Connect) is the most reliable; CSV or Excel works for any bank; PDFs and screenshots are read on your
    device.
 2. **Hand them to FlowFinance** in whichever way suits you: point the statement inbox at your
    Downloads folder (Chrome and Edge), pick files, or drop them anywhere on the page.
@@ -88,8 +90,10 @@ All screenshots use the built-in synthetic sample workspace; no real financial d
 | ![Reports](docs/screenshots/v3-reports.png)                  | ![Year in Review](docs/screenshots/v3-annual.png)     |
 | **FlowTax**                                                  | **FlowCredit**                                        |
 | ![FlowTax](docs/screenshots/v3-tax.png)                      | ![FlowCredit](docs/screenshots/v3-credit.png)         |
-| **Flow Opportunities**                                       | **Import & backup**                                   |
-| ![Flow Opportunities](docs/screenshots/v3-opportunities.png) | ![Import and backup](docs/screenshots/v3-imports.png) |
+| **Flow Opportunities**                                       | **Import**                                            |
+| ![Flow Opportunities](docs/screenshots/v3-opportunities.png) | ![Import](docs/screenshots/v3-imports.png)            |
+| **Investments**                                              | **Backup & data**                                     |
+| ![Investments](docs/screenshots/v3-investments.png)          | ![Backup and data](docs/screenshots/v3-data.png)      |
 
 <p>
   <img src="docs/screenshots/v3-mobile-overview.png" alt="V3 overview on mobile" width="260">
@@ -162,7 +166,7 @@ npm run fmt:check
 | `npm run serve`               | Serve the repository root (V2) at <http://127.0.0.1:8767/>     |
 | `npm run v3:release`          | Regenerate `v3/sw.js` digests and `v3/SHA256SUMS`              |
 | `npm run test:v3`             | Manifest check and V3 unit tests (`test/v3/*.test.mjs`)        |
-| `npm run test:v3:browser`     | 34 V3 end-to-end scenarios (`test/v3/browser*.mjs`)            |
+| `npm run test:v3:browser`     | 36 V3 end-to-end scenarios (`test/v3/browser*.mjs`)            |
 | `npm run test:v2`             | V2 quality, parser stress and security suites (`test/v2/*.py`) |
 | `npm run test:worker`         | Cloudflare Worker tests                                        |
 | `npm run test:mcp`            | MCP server tests                                               |
@@ -208,7 +212,7 @@ Flowfinance/
 ├── flowfinance-beast.html   # V2: the complete application in one file
 ├── v3/                      # V3: deployable as-is
 │   ├── index.html, style.css, sw.js, manifest.webmanifest, _headers, SHA256SUMS
-│   ├── dist/                # ES modules (domain, import, intake, backup, tax, credit, ...)
+│   ├── dist/                # ES modules (domain, import, intake, investments, xlsx, backup, ...)
 │   └── vendor/              # pdf.js and Tesseract OCR, unmodified, loaded on demand
 ├── mcp/                     # MCP server for local AI models
 ├── worker/                  # Optional Cloudflare AI Worker for V2
