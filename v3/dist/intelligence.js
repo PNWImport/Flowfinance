@@ -109,17 +109,55 @@ export function recurringCandidates(w, today) { dateISO(today); const groups = n
 } return out.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.merchant.localeCompare(b.merchant)); }
 const normalizeDescription = (s) => s.normalize('NFKC').toLocaleLowerCase('en-US').trim().replace(/\s+/g, ' ');
 const isDefaultCategory = (kind, category) => category === 'Uncategorized' || (kind === 'income' && category === 'Income');
-/** Learns description → category from the user's own income/expense history. Needs >=2 matching past entries and a strict majority; never guesses from other users or remote models. */
+const US_STATES = new Set('al ak az ar ca co ct de fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx ut vt va wa wv wi wy dc'.split(' '));
+const GENERIC_DESCRIPTIONS = new Set(['check', 'cheque', 'deposit', 'transfer', 'withdrawal', 'atm', 'payment', 'purchase', 'debit', 'credit', 'fee', 'interest', 'cash', 'mobile', 'online', 'to', 'from', 'thank', 'you']);
+/**
+ * The merchant in a bank description, with the parts that change from one purchase to the next removed:
+ * card-processor prefixes ("SQ *", "TST*", "PAYPAL *"), bank boilerplate ("POS DEBIT", "PURCHASE
+ * AUTHORIZED ON 03/14"), store numbers, dates, reference codes, masked card numbers and a trailing
+ * state or country. "SQ *CORNER CAFE 0423 Seattle WA" and "Corner Cafe #12 SEATTLE WA" both give
+ * "corner cafe seattle". Plain rules, no model. Returns '' when too little is left to identify anyone.
+ */
+export function merchantKey(description) {
+    let v = normalizeDescription(description);
+    v = v.replace(/^(?:(?:pos|debit card|check ?card|card|visa|mastercard|recurring|online|ach)\s+)+(?:(?:purchase|payment|debit|withdrawal|transaction)\s+)?/, '');
+    v = v.replace(/^(?:purchase|payment)\s+authorized\s+on\s+/, '');
+    v = v.replace(/\bcard\s+\d{4}\b/g, ' ');
+    v = v.replace(/^(?:sq|tst|pp|py|sp|dd|paypal|googlepay|google|apple pay|zelle to|venmo)\s*\*\s*/, '');
+    v = v.replace(/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/g, ' '); // dates
+    v = v.replace(/[x*]{2,}\d{2,}/g, ' '); // masked card numbers
+    v = v.replace(/\*\s*\S*\d\S*/g, ' '); // order code after an asterisk
+    v = v.replace(/#\s*\d+|\b(?:store|ref|id|no|trace|conf|auth)\b[\s#:.]*\d+/g, ' ');
+    v = v.replace(/\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{6,}\b/g, ' '); // mixed letter-digit reference codes
+    v = v.replace(/\b\d{3,}\b/g, ' '); // store and terminal numbers
+    v = v.replace(/[^\p{L}\p{N}&'.]+/gu, ' ').replace(/\s+/g, ' ').trim();
+    const words = v.split(' ');
+    while (words.length > 1 && (words.at(-1) === 'us' || words.at(-1) === 'usa'))
+        words.pop();
+    if (words.length > 2 && US_STATES.has(words.at(-1)))
+        words.pop();
+    v = words.join(' ');
+    // A bare "check", "deposit" or "transfer" names no one: every cheque would look like the same merchant.
+    if (words.every(x => GENERIC_DESCRIPTIONS.has(x)))
+        return '';
+    return (v.match(/\p{L}/gu) ?? []).length >= 2 ? v : '';
+}
+/**
+ * Learns description → category from the user's own income/expense history. Needs >=2 matching past
+ * entries and a strict majority; never guesses from other users or remote models. Keys are the exact
+ * description (JSON [kind, description]) and, as a fallback, the merchant (JSON [kind, 'm', merchantKey]).
+ */
 export function learnedCategories(w) {
     const counts = new Map();
+    const bump = (key, category) => { let m = counts.get(key); if (!m)
+        counts.set(key, m = new Map()); m.set(category, (m.get(category) ?? 0) + 1); };
     for (const e of w.entries) {
         if ((e.kind !== 'income' && e.kind !== 'expense') || isDefaultCategory(e.kind, e.category))
             continue;
-        const key = JSON.stringify([e.kind, normalizeDescription(e.description)]);
-        let m = counts.get(key);
-        if (!m)
-            counts.set(key, m = new Map());
-        m.set(e.category, (m.get(e.category) ?? 0) + 1);
+        bump(JSON.stringify([e.kind, normalizeDescription(e.description)]), e.category);
+        const merchant = merchantKey(e.description);
+        if (merchant)
+            bump(JSON.stringify([e.kind, 'm', merchant]), e.category);
     }
     const out = new Map();
     for (const [key, m] of counts) {
@@ -134,14 +172,22 @@ export function learnedCategories(w) {
     }
     return out;
 }
-/** Returns preview rows with default categories filled from history. Rows are copied; `learned` explains each change. Category is not part of duplicate fingerprints. */
+/**
+ * Returns preview rows with default categories filled from history: the exact description first, then
+ * the same merchant written differently. Rows are copied; `learned` explains each change (`merchant`
+ * is set when the match was by merchant). Category is not part of duplicate fingerprints.
+ */
 export function suggestCategories(w, rows, learned = learnedCategories(w)) {
     return rows.map(row => {
         const e = row.entry;
         if (!e || !isDefaultCategory(e.kind, e.category))
             return row;
-        const hit = learned.get(JSON.stringify([e.kind, normalizeDescription(e.description)]));
-        return hit ? { ...row, entry: { ...e, category: hit.category }, learned: { from: e.category, count: hit.count, total: hit.total } } : row;
+        let hit = learned.get(JSON.stringify([e.kind, normalizeDescription(e.description)])), merchant;
+        if (!hit) {
+            merchant = merchantKey(e.description);
+            hit = merchant ? learned.get(JSON.stringify([e.kind, 'm', merchant])) : undefined;
+        }
+        return hit ? { ...row, entry: { ...e, category: hit.category }, learned: { from: e.category, count: hit.count, total: hit.total, ...(merchant ? { merchant } : {}) } } : row;
     });
 }
 /** Budgets for the current month that are at least `threshold` percent used (default 80), with days left in the month. Over-budget rows are included. */

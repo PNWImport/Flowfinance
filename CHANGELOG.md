@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: category suggestions recognise a merchant under different spellings. Card-processor prefixes
+  (`SQ *`, `TST*`, `PAYPAL *`), bank boilerplate (`POS DEBIT`, `PURCHASE AUTHORIZED ON 03/14`), store
+  numbers, dates, reference codes, masked card numbers and a trailing state are ignored, so
+  `SQ *CORNER CAFE 0423 Seattle WA` and `Corner Cafe #12 SEATTLE WA` count as one merchant. The exact
+  description is still tried first, the same two-match majority rule applies, and generic lines such
+  as `CHECK 1234` are never treated as a merchant. Plain rules on your device; no model.
 - V3: one-button import for routine statements. In the statement inbox, a file shows **Import N
   transactions** when nothing is left to ask: the destination account is known from your own import
   history, the layout is OFX/QFX, a recognised bank export with unambiguous dates or columns you
