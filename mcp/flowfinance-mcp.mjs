@@ -15,7 +15,7 @@ import { createFlowFinanceServer } from './tools.mjs';
 
 const USAGE = `Usage: FLOWFINANCE_PASSPHRASE=<passphrase> flowfinance-mcp --backup <file> [--allow-writes] [--out <file>]
 
-  --backup <file>   Encrypted backup from FlowFinance V3 (Import & backup → Download encrypted backup).
+  --backup <file>   Encrypted backup from FlowFinance V3 (Backup & data → Download encrypted backup).
                     Also read from FLOWFINANCE_BACKUP.
   --allow-writes    Register add_transaction, update_transaction and set_budget. Off by default.
   --out <file>      Where writes are saved. Default: a new timestamped file beside the backup.

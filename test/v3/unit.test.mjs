@@ -57,7 +57,19 @@ import {
   budgetAlerts,
   insights,
 } from '../../v3/dist/intelligence.js';
-import { bigWorkspace } from './fixture.mjs';
+import {
+  addTrade,
+  removeTrade,
+  setPrice,
+  holdings,
+  investmentTotals,
+  quantity,
+  quantityText,
+  price,
+  valueOf,
+} from '../../v3/dist/investments.js';
+import { readXLSX, isXLSX, toCSV } from '../../v3/dist/xlsx.js';
+import { bigWorkspace, makeXLSX } from './fixture.mjs';
 import { encryptBackup, decryptBackup } from '../../v3/dist/backup.js';
 import { migrateLegacy } from '../../v3/dist/migration.js';
 import { replaceWorkspace, resetWorkspace, isPristine } from '../../v3/dist/lifecycle.js';
@@ -1724,5 +1736,208 @@ describe('one-button import plan', () => {
       fileNameKey('Chase2019_Activity_20240229 (1).CSV')
     );
     assert.equal(fileNameKey('statement-2024-01-31.csv'), fileNameKey('statement-2025-02-28.csv'));
+  });
+});
+
+describe('investments', () => {
+  const trade = (w, side, date, symbol, qty, amountMinor, accountId = 'chk') =>
+    addTrade(w, { accountId, date, side, symbol, quantity: qty, amountMinor });
+  test('quantities and prices are exact decimals', () => {
+    assert.equal(quantity('1.5'), 150000000);
+    assert.equal(quantity('0.00000001'), 1);
+    assert.equal(quantityText(quantity('12.340')), '12.34');
+    assert.equal(price('101.2345'), 101234500);
+    assert.equal(valueOf(quantity('1.5'), price('100.01'), 'USD'), 15002); // 150.015 rounds half up
+    assert.equal(valueOf(quantity('3'), price('1200'), 'JPY'), 3600);
+    for (const bad of ['0', '-1', '1e3', '1.123456789', 'abc', ''])
+      assert.throws(() => quantity(bad), /quantity/i, bad);
+  });
+  test('average cost, realised and unrealised gain', () => {
+    const { w } = ws();
+    trade(w, 'buy', '2024-01-10', 'vti', '10', 200000); // 10 @ 200.00
+    trade(w, 'buy', '2024-02-10', 'VTI', '10', 240000); // 10 @ 240.00 → avg 220.00
+    let [h] = holdings(w);
+    assert.deepEqual(
+      [h.symbol, h.qty, h.costMinor, h.realizedMinor],
+      ['VTI', 2000000000, 440000, 0]
+    );
+    assert.deepEqual(
+      [h.price.source, h.valueMinor, h.unrealizedMinor],
+      ['last-trade', 480000, 40000]
+    );
+    trade(w, 'sell', '2024-03-10', 'VTI', '5', 125000); // 5 @ 250.00; cost out 5 × 220.00
+    [h] = holdings(w);
+    assert.deepEqual([h.qty, h.costMinor, h.realizedMinor], [1500000000, 330000, 15000]);
+    setPrice(w, { symbol: 'vti', currency: 'USD', date: '2024-03-31', price: '260' });
+    [h] = holdings(w);
+    assert.deepEqual([h.price.source, h.valueMinor, h.unrealizedMinor], ['quote', 390000, 60000]);
+    const t = investmentTotals(w).get('USD');
+    assert.deepEqual(
+      [t.costMinor, t.valueMinor, t.unrealizedMinor, t.realizedMinor, t.positions, t.quoted],
+      [330000, 390000, 60000, 15000, 1, true]
+    );
+    validate(w);
+    // Selling everything leaves no cost behind, whatever the rounding on the way.
+    trade(w, 'sell', '2024-04-01', 'VTI', '15', 400000);
+    [h] = holdings(w);
+    assert.deepEqual([h.qty, h.costMinor, h.realizedMinor, h.valueMinor], [0, 0, 85000, 0]);
+  });
+  test('refuses what it cannot account for', () => {
+    const { w, sav } = ws();
+    trade(w, 'buy', '2024-01-10', 'ABC', '1', 1000);
+    assert.throws(() => trade(w, 'buy', '2024-01-10', 'ABC', '1', 1000), /already recorded/);
+    assert.throws(() => trade(w, 'sell', '2024-01-11', 'ABC', '2', 3000), /You hold 1 ABC/);
+    assert.throws(() => trade(w, 'sell', '2024-01-11', 'ABC', '1', 3000, sav.id), /You hold 0 ABC/);
+    assert.throws(() => trade(w, 'buy', '2024-01-11', 'not a symbol!', '1', 1), /ticker symbol/);
+    const t = trade(w, 'buy', '2024-01-12', 'XYZ', '2', 500);
+    removeTrade(w, t.id);
+    assert.equal(holdings(w).length, 1);
+    w.investments.trades[0].currency = 'EUR';
+    assert.throws(() => validate(w), /Trade account or currency mismatch/);
+  });
+  test('Robinhood export: trades become holdings, overlap is not doubled, rollback removes them', async () => {
+    const { w } = ws();
+    const file = (rows) =>
+      new TextEncoder().encode(
+        'Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount\n' +
+          rows.join('\n') +
+          '\n'
+      );
+    const jan = file([
+      '1/5/2024,1/5/2024,1/5/2024,,ACH Deposit,ACH,,,$500.00',
+      '1/8/2024,1/8/2024,1/10/2024,VTI,Vanguard Total Stock Market,Buy,1.5,$200.00,($300.00)',
+      '1/20/2024,1/20/2024,1/22/2024,VTI,Vanguard Total Stock Market,Sell,0.5,$220.00,$110.00',
+      '1/25/2024,1/25/2024,1/25/2024,VTI,Cash Div,CDIV,,,$1.20',
+    ]);
+    const s = suggestImport(parseCSV(new TextDecoder().decode(jan)), w);
+    assert.equal(s.profile, 'robinhood');
+    const p = await prepareStatement(
+      w,
+      jan,
+      'robinhood jan.csv',
+      s.profile,
+      'chk',
+      s.mapping,
+      undefined
+    );
+    const trades = p.preview.rows.filter((r) => r.trade);
+    assert.deepEqual(
+      trades.map((r) => [r.trade.symbol, r.trade.side, r.trade.qty, r.trade.amountMinor]),
+      [
+        ['VTI', 'buy', 150000000, 30000],
+        ['VTI', 'sell', 50000000, 11000],
+      ]
+    );
+    const cash = p.preview.rows.filter((r) => r.entry && !r.trade).map((r) => r.line);
+    const batch = commitStatement(w, p, cash);
+    assert.equal(batch.trades, 2);
+    validate(w);
+    w.revision++;
+    const [h] = holdings(w);
+    assert.deepEqual([h.qty, h.costMinor, h.realizedMinor], [100000000, 20000, 1000]);
+    // February's export repeats January's sell.
+    const feb = file([
+      '1/20/2024,1/20/2024,1/22/2024,VTI,Vanguard Total Stock Market,Sell,0.5,$220.00,$110.00',
+      '2/2/2024,2/2/2024,2/2/2024,,Interest Payment,INT,,,$0.40',
+    ]);
+    const p2 = await prepareStatement(
+      w,
+      feb,
+      'robinhood feb.csv',
+      s.profile,
+      'chk',
+      s.mapping,
+      undefined
+    );
+    const batch2 = commitStatement(
+      w,
+      p2,
+      p2.preview.rows.filter((r) => r.entry && !r.trade && !r.duplicate).map((r) => r.line)
+    );
+    assert.equal(batch2.trades, 0);
+    validate(w);
+    undoStatement(w, batch.id);
+    validate(w);
+    assert.equal(holdings(w).length, 0, 'rolling back the import removes its trades');
+  });
+});
+
+describe('Excel (.xlsx) import', () => {
+  const styles =
+    '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00"/></numFmts>' +
+    '<cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>';
+  const sheet =
+    '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row>' +
+    '<row r="2"><c r="A2" s="1"><v>45356</v></c><c r="B2" t="s"><v>3</v></c><c r="C2" s="3"><v>-19.989999999999998</v></c></row>' +
+    '<row r="3"><c r="A3" s="2"><v>45366.75</v></c><c r="B3" t="inlineStr"><is><t>Pay &amp; "bonus"</t></is></c><c r="C3"><v>1500</v></c></row>' +
+    '<row r="4"></row>' +
+    '<row r="5"><c r="A5" s="1"><v>45370</v></c><c r="C5" t="str"><f>C2*2</f><v>-39.98</v></c></row>';
+  const shared = ['Date', 'Description', 'Amount', 'Hardware &lt;store&gt;'];
+  test('reads the first sheet: shared and inline text, dates by cell format, saved formula values', async () => {
+    for (const store of [false, true]) {
+      const bytes = makeXLSX(sheet, { shared, styles, store });
+      assert.ok(isXLSX('March.XLSX', bytes));
+      assert.deepEqual(await readXLSX(bytes), [
+        ['Date', 'Description', 'Amount'],
+        ['2024-03-05', 'Hardware <store>', '-19.99'],
+        ['2024-03-15', 'Pay & "bonus"', '1500'],
+        ['2024-03-19', '', '-39.98'],
+      ]);
+    }
+    assert.equal(
+      (
+        await readXLSX(makeXLSX('<row><c s="1"><v>43894</v></c></row>', { styles, date1904: true }))
+      )[0][0],
+      '2024-03-05',
+      'the 1904 date system is honoured'
+    );
+    assert.equal(toCSV([['a "b"', 'c,d']]), '"a ""b""","c,d"\n');
+  });
+  test('refuses what is not a readable workbook', async () => {
+    await assert.rejects(
+      readXLSX(new TextEncoder().encode('PK not really a zip')),
+      /Not an Excel workbook/
+    );
+    await assert.rejects(
+      readXLSX(makeXLSX('', { shared, styles })),
+      /first sheet of the workbook is empty/
+    );
+    const { w } = ws();
+    await assert.rejects(
+      prepareStatement(w, new Uint8Array([0xd0, 0xcf]), 'old.xls', 'generic', 'chk', {}, undefined),
+      /Old \.xls workbooks cannot be read/
+    );
+  });
+  test('a workbook imports like the same CSV, and is remembered for one-button import', async () => {
+    const { w } = ws();
+    const bytes = makeXLSX(sheet.replace(/<row r="5">.*<\/row>/, ''), { shared, styles });
+    const s = suggestImport(parseCSV(toCSV(await readXLSX(bytes))), w);
+    assert.equal(s.mapping.dateFormat, 'iso');
+    const p = await prepareStatement(
+      w,
+      bytes,
+      'Harbor CU Mar 2024.xlsx',
+      s.profile,
+      'chk',
+      s.mapping,
+      undefined
+    );
+    assert.deepEqual(
+      p.preview.rows.map((r) => [r.entry.date, r.entry.description, r.entry.deltaMinor]),
+      [
+        ['2024-03-05', 'Hardware <store>', -1999],
+        ['2024-03-15', 'Pay & "bonus"', 150000],
+      ]
+    );
+    commitStatement(w, p, [2, 3]);
+    validate(w);
+    w.revision++;
+    const next = makeXLSX(
+      '<row><c t="s"><v>0</v></c><c t="s"><v>1</v></c><c t="s"><v>2</v></c></row><row><c s="1"><v>45390</v></c><c t="s"><v>3</v></c><c><v>-5</v></c></row>',
+      { shared, styles }
+    );
+    const plan = await planImport(w, next, 'Harbor CU Apr 2024.xlsx');
+    assert.deepEqual([plan.ready, plan.accountId, plan.lines], [true, 'chk', [2]]);
+    assert.equal(plan.prepared.preview.rows[0].entry.date, '2024-04-08');
   });
 });

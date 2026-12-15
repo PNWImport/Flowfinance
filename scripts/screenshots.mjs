@@ -114,6 +114,8 @@ async function fillInbox(page) {
     'tax',
     'credit',
     'opportunities',
+    'investments',
+    'data',
     'imports',
   ];
   for (const p of pages) {

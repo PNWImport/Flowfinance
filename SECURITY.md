@@ -53,6 +53,9 @@ account or server holding user data.
   the page keeps `script-src 'self'`. The browser suites run under these headers and fail on any
   off-origin request. If the OCR engine cannot start (for example because the exception is missing),
   import stops with an explanation after a time limit rather than hanging.
+- Excel workbooks are read by built-in code, not a library: the zip container is parsed by hand,
+  unpacked size is capped while inflating (a small file cannot expand without limit), formulas are
+  never evaluated and external references are never followed.
 - OFX/QFX parsing is text-only (no XML entity expansion beyond the five standard entities and
   numeric references, no external DTDs). Investment, multi-account and foreign-currency records are
   refused rather than guessed at, and only the last 4 digits of the bank account number are kept.

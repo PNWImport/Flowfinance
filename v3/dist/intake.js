@@ -2,6 +2,8 @@ import { account, assert, dateISO, add, uid, validate, liability } from './domai
 import { parseStatement } from './statementtext.js';
 import { parseCSV, previewCSV, previewTable, commitPreview, rollbackImport } from './import.js';
 import { isOFX, decodeOFX, parseOFX } from './ofx.js';
+import { isXLSX, readXLSX, toCSV } from './xlsx.js';
+import { robinhoodTrades, recordImportedTrades, removeBatchTrades } from './investments.js';
 const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint', 'robinhood', 'ofx', 'pdf', 'image'];
 const normalized = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 const MAPPING_KEYS = ['date', 'description', 'amount', 'debit', 'credit', 'direction', 'category', 'sourceId', 'dateFormat', 'positive'];
@@ -208,6 +210,13 @@ export function isOFXFile(fileName, bytes) {
 }
 /** Bank presets are suggestions, never a silent sign or date inference. Chase and BofA card fixtures use negative purchases. */
 export function readStatement(text, delimiter = ',') { return parseCSV(text, delimiter); }
+/** A table statement as delimited text: CSV and TSV as they are, an Excel workbook's first sheet converted to CSV. */
+export async function statementTable(bytes, fileName) {
+    assert(!/\.xls$/i.test(fileName), 'Old .xls workbooks cannot be read. In Excel, save as .xlsx or CSV.');
+    if (isXLSX(fileName, bytes))
+        return { text: toCSV(await readXLSX(bytes)), delimiter: ',' };
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), delimiter: fileName.toLowerCase().endsWith('.tsv') ? '\t' : ',' };
+}
 export async function prepareStatement(w, bytes, fileName, profile, accountId, mapping, period, confirmed = false, delimiter = ',') {
     assert(bytes.byteLength <= 5_000_000, 'Statement exceeds 5 MB');
     assert(fileName.length > 0 && fileName.length <= 255, 'Invalid file name');
@@ -229,14 +238,16 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
     }
     else {
         assert(profile !== 'ofx', 'Not an OFX/QFX file');
-        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        const table = await statementTable(bytes, fileName), text = table.text;
+        if (isXLSX(fileName, bytes))
+            delimiter = table.delimiter;
         preview = previewCSV(w, text, accountId, mapping, delimiter);
         const header = headerKey(parseCSV(text.slice(0, 20000).split(/\r?\n/)[0] ?? '', delimiter)[0] ?? []);
         const names = parseCSV(text.slice(0, 20000).split(/\r?\n/)[0] ?? '', delimiter)[0] ?? [];
         if (header && header.length <= 4000 && new Set(names.map(normalized)).size === names.length)
             layout = { header, delimiter, mapping: Object.fromEntries(MAPPING_KEYS.filter(k => typeof mapping[k] === 'string' && mapping[k] !== '').map(k => [k, mapping[k]])) };
         if (profile === 'robinhood')
-            preview = { ...preview, rows: robinhoodRows(preview.rows) };
+            preview = { ...preview, rows: robinhoodTrades(robinhoodRows(preview.rows), parseCSV(text, delimiter)) };
     }
     if (period)
         for (const row of preview.rows) {
@@ -269,8 +280,7 @@ export async function planImport(w, bytes, fileName) {
         prepared = await prepareStatement(w, bytes, fileName, 'ofx', accountId, {});
     }
     else {
-        const delimiter = fileName.toLowerCase().endsWith('.tsv') ? '\t' : ',';
-        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        const { text, delimiter } = await statementTable(bytes, fileName);
         accountId = suggestAccount(w, { fileName })?.accountId;
         if (!accountId)
             return review('Choose the destination account once; it is remembered after that');
@@ -310,11 +320,16 @@ export async function planImport(w, bytes, fileName) {
     const lines = rows.filter(r => r.entry && !r.duplicate).map(r => r.line);
     return { ready: true, prepared, accountId, lines, duplicates: rows.length - lines.length };
 }
-export function commitStatement(w, p, selected, batchId = uid()) { assert(!(w.statements ?? []).some(b => b.id === batchId), 'Statement batch already exists'); const clone = structuredClone(w); commitPreview(clone, p.preview, selected, batchId); const selectedSet = new Set(selected); const complete = p.preview.rows.every(r => selectedSet.has(r.line)); const batch = { ...p.meta, id: batchId, selected: selected.length, coverageConfirmed: p.meta.coverageConfirmed && complete }; clone.statements = [...(clone.statements ?? []), batch]; validate(clone); w.entries = clone.entries; w.statements = clone.statements; return batch; }
+export function commitStatement(w, p, selected, batchId = uid()) { assert(!(w.statements ?? []).some(b => b.id === batchId), 'Statement batch already exists'); const clone = structuredClone(w); commitPreview(clone, p.preview, selected, batchId); const selectedSet = new Set(selected); const complete = p.preview.rows.every(r => selectedSet.has(r.line)); const batch = { ...p.meta, id: batchId, selected: selected.length, coverageConfirmed: p.meta.coverageConfirmed && complete }; clone.statements = [...(clone.statements ?? []), batch];
+    // Buys and sells in the file become holdings, whether or not their rows were also selected as cash movements.
+    const trades = recordImportedTrades(clone, p.preview.rows.filter(r => r.trade && typeof r.trade === 'object').map(r => r.trade), batchId);
+    validate(clone); w.entries = clone.entries; w.statements = clone.statements; if (clone.investments)
+        w.investments = clone.investments; return { ...batch, trades }; }
 export function undoStatement(w, id) { const clone = structuredClone(w); const removed = rollbackImport(clone, id); const batch = clone.statements?.find(b => b.id === id); if (batch) {
     batch.rolledBack = true;
     batch.coverageConfirmed = false;
-} validate(clone); w.entries = clone.entries; w.statements = clone.statements; return removed; }
+} removeBatchTrades(clone, id); validate(clone); w.entries = clone.entries; w.statements = clone.statements; if (clone.investments)
+    w.investments = clone.investments; return removed; }
 /** Coverage is user-attested, never inferred. Deleting a selected record invalidates coverage. */
 export function batchCounts(w) { const counts = new Map(); for (const e of w.entries)
     if (e.batchId)

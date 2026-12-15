@@ -2,7 +2,7 @@ import { isPristine } from './lifecycle.js';
 import { emptyOpportunities, compareOffer, saveOffer, removeOffer, toggleSaved, loadSampleOffers, readSEC, readTreasury } from './opportunities.js';
 import { emptyCredit, newCreditSession, sealCredit, openCredit, archivePDF, recoverPDF, addReport, addObservation, addInquiry, removeReport, removeObservation, removeInquiry, utilization, compareReports, refreshStatus, addCase, updateCase, disputeDraft } from './credit.js';
 import { taxReport, taxBasis, reviewTax, taxCSV, taxSummaryCSV, taxCoverageCSV, acceptTaxSuggestions } from './tax.js';
-import { detectMapping, suggestImport, suggestAccount, planImport, readStatement, isOFXFile, prepareStatement, prepareDocument, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
+import { detectMapping, suggestImport, suggestAccount, planImport, readStatement, statementTable, isOFXFile, prepareStatement, prepareDocument, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
 import { annualComparison, annualCSV, annualTimeline, suggestCategory, addAnnualSample } from './annual.js';
 import { EvidenceIndex } from './evidence.js';
 import { propose, prepareApproval, verifyReceipts, dueCandidates, decisionsAsOf } from './decisions.js';
@@ -10,6 +10,7 @@ import { decodeOFX, parseOFX } from './ofx.js';
 import { readPDF, readImage, releaseOcr, isPDF, isImage } from './docread.js';
 import { folderSupported, saveFolder, loadFolder, forgetFolder, folderPermission, listFolder, pickFiles, inboxStatus } from './inbox.js';
 import { simulate, insights, recurringCandidates, suggestCategories, budgetAlerts } from './intelligence.js';
+import { addTrade, removeTrade, setPrice, clearPrice, holdings, investmentTotals, quantityText, priceText } from './investments.js';
 import { loadDemo } from './demo.js';
 import { addSchedule, upcoming, addGoal, contribute, goalProgress, balanceAt, markCleared, reconcile, forecast, monthlyHistory, planning } from './planning.js';
 import { CURRENCIES, account, assert, balances, budgetRows, createAccount, decimal, liability, minor as strictMinor, netWorth, record, updateEntry, removeEntries, report, restoreEntries, setBudget, transfer, emptyWorkspace } from './domain.js';
@@ -142,12 +143,12 @@ const sections = [
     ['transactions', renderEntries],
     ['accounts', renderBalances], ['accounts', renderPlanning],
     ['budget', renderBudget],
-    ['recurring', renderPlanning], ['goals', renderPlanning], ['reports', renderPlanning],
+    ['recurring', renderPlanning], ['goals', renderPlanning], ['reports', renderPlanning], ['investments', renderInvestments],
     ['intelligence', renderIntelligence],
     ['decisions', renderDecisions], ['decisions', renderEvidence],
     ['annual', renderAnnual],
     ['tax', renderTax], ['credit', renderCredit], ['opportunities', renderOpportunities],
-    ['imports', renderImports], ['imports', renderInbox]
+    ['imports', renderImports], ['imports', renderInbox], ['data', renderMigration]
 ];
 const dirty = new Set(sections);
 function flush() {
@@ -408,7 +409,7 @@ function renderInbox(permission) {
     where.textContent = inbox.scanning ? 'Checking files…' : inbox.source === 'picked' ? `Files you picked: ${inbox.files.length}.${inbox.folder ? ` Select Check for new files to go back to “${inbox.folder.name}”.` : ''}` : inbox.folder ? `Watching folder “${inbox.folder.name}”.${folderNote}` : 'No folder chosen yet.';
     const root = el('inbox-list');
     if (!inbox.files.length) {
-        empty(root, inbox.folder || inbox.source ? 'No CSV, TSV, OFX, QFX or PDF statements found.' : 'New statements will be listed here. You can also drop files anywhere in FlowFinance.');
+        empty(root, inbox.folder || inbox.source ? 'No CSV, TSV, Excel, OFX, QFX or PDF statements found.' : 'New statements will be listed here. You can also drop files anywhere in FlowFinance.');
         return;
     }
     const rows = inbox.files.map(x => [x, inboxRow(x)]);
@@ -462,7 +463,6 @@ function renderImports() {
         empty(batches, 'No imported batches.');
     renderStatementRegistry();
     renderPreview();
-    renderMigration();
 }
 function renderBudgetAlerts() {
     const root = el('budget-alerts'), today = localDay(), alerts = masked ? [] : budgetAlerts(w, today);
@@ -508,7 +508,7 @@ function renderPreview() { const root = el('preview'); const summary = el('impor
     summary.append(make('p', `${learned} ${learned === 1 ? 'category' : 'categories'} filled in from your own history${byMerchant ? ` (${byMerchant} by recognising the merchant under a different spelling)` : ''}. Review them below; nothing leaves this device.`)); const totalPages = Math.max(1, Math.ceil(rows.length / 100)); previewPage = Math.min(previewPage, totalPages - 1); const refresh = () => { el('commit-import').disabled = !chosen.size; summary.querySelector('p').textContent = `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`; }; table(root, ['Select', 'Row', 'Date', 'Description', 'Category', 'Amount', 'Review'], rows.slice(previewPage * 100, (previewPage + 1) * 100).map(row => { const check = make('input'); check.type = 'checkbox'; check.dataset.line = String(row.line); check.checked = !!row.entry && chosen.has(row.line); check.addEventListener('change', () => { if (check.checked)
     chosen.add(row.line);
 else
-    chosen.delete(row.line); refresh(); }); check.disabled = !row.entry || row.duplicateReason === 'source-conflict' || row.duplicateReason === 'source-match'; check.setAttribute('aria-label', `Import row ${row.line}`); return [check, String(row.line), row.entry?.date ?? '', row.entry?.description ?? '', row.learned ? `${row.entry.category} · learned from ${row.learned.count} past` : row.entry?.category ?? '', row.entry ? money(row.entry.deltaMinor, row.entry.currency) : '', row.error ?? (row.duplicateReason === 'source-conflict' ? 'Source ID conflict' : row.duplicateReason === 'source-match' ? 'Source ID already imported' : row.duplicate ? 'Possible duplicate' : row.trade ? 'Trade: not selected by default' : row.signGuessed ? 'Check: money in or out? Guessed out, not selected' : row.lowConfidence ? 'Check the amount: unclear scan, not selected' : 'Ready')]; })); const prev = btn('Previous', () => { previewPage--; renderPreview(); }), next = btn('Next', () => { previewPage++; renderPreview(); }); prev.disabled = previewPage === 0; next.disabled = previewPage === totalPages - 1; nav.append(prev, make('span', `Page ${previewPage + 1} / ${totalPages}`), next, btn('Select ready rows', () => { chosen = new Set(rows.filter(r => r.entry && !r.duplicate && !r.trade && !r.signGuessed && !r.lowConfidence).map(r => r.line)); renderPreview(); }), btn('Clear selection', () => { chosen.clear(); renderPreview(); })); }
+    chosen.delete(row.line); refresh(); }); check.disabled = !row.entry || row.duplicateReason === 'source-conflict' || row.duplicateReason === 'source-match'; check.setAttribute('aria-label', `Import row ${row.line}`); return [check, String(row.line), row.entry?.date ?? '', row.entry?.description ?? '', row.learned ? `${row.entry.category} · learned from ${row.learned.count} past` : row.entry?.category ?? '', row.entry ? money(row.entry.deltaMinor, row.entry.currency) : '', row.error ?? (row.duplicateReason === 'source-conflict' ? 'Source ID conflict' : row.duplicateReason === 'source-match' ? 'Source ID already imported' : row.duplicate ? 'Possible duplicate' : row.tradeError ? `Trade not read (${row.tradeError}); listed only` : row.trade ? 'Trade: goes to Investments, not selected as spending' : row.signGuessed ? 'Check: money in or out? Guessed out, not selected' : row.lowConfidence ? 'Check the amount: unclear scan, not selected' : 'Ready')]; })); const prev = btn('Previous', () => { previewPage--; renderPreview(); }), next = btn('Next', () => { previewPage++; renderPreview(); }); prev.disabled = previewPage === 0; next.disabled = previewPage === totalPages - 1; nav.append(prev, make('span', `Page ${previewPage + 1} / ${totalPages}`), next, btn('Select ready rows', () => { chosen = new Set(rows.filter(r => r.entry && !r.duplicate && !r.trade && !r.signGuessed && !r.lowConfidence).map(r => r.line)); renderPreview(); }), btn('Clear selection', () => { chosen.clear(); renderPreview(); })); }
 function renderStatementRegistry() { const root = el('statement-registry'); const year = Number(el('coverage-year').value) || new Date().getFullYear(); root.replaceChildren(); if (!Number.isInteger(year) || year < 2 || year > 9999) {
     empty(root, 'Enter a valid year.');
     return;
@@ -564,6 +564,7 @@ async function init() {
     for (const b of document.querySelectorAll('[data-toggle]'))
         b.addEventListener('click', () => openEditor(b.dataset.toggle));
     bindPlanning();
+    bindInvestments();
     bindIntelligence();
     bindDecisions();
     bindAnnual();
@@ -608,7 +609,7 @@ async function init() {
     intakeForm.addEventListener('invalid', () => { el('import-columns').open = true; }, true);
     const applyMapping = (mapping) => { for (const name of ['date', 'description', 'amount', 'debit', 'credit', 'direction', 'category', 'sourceId', 'dateFormat', 'positive'])
         intakeForm.elements.namedItem(name).value = mapping[name] ?? ''; };
-    const fileAndFormat = (f) => { const file = f.get('file'); assert(file instanceof File && file.size > 0, 'Choose a statement file'); assert(file.size <= (/\.(pdf|png|jpe?g|webp)$/i.test(file.name) ? 20_000_000 : 5_000_000), /\.(pdf|png|jpe?g|webp)$/i.test(file.name) ? 'PDF and image statements must be under 20 MB' : 'CSV, TSV, OFX and QFX files must be under 5 MB'); return { file, delimiter: (file.name.toLowerCase().endsWith('.tsv') ? '\t' : ',') }; };
+    const fileAndFormat = (f) => { const file = f.get('file'); assert(file instanceof File && file.size > 0, 'Choose a statement file'); assert(file.size <= (/\.(pdf|png|jpe?g|webp)$/i.test(file.name) ? 20_000_000 : 5_000_000), /\.(pdf|png|jpe?g|webp)$/i.test(file.name) ? 'PDF and image statements must be under 20 MB' : 'CSV, TSV, Excel, OFX and QFX files must be under 5 MB'); return { file, delimiter: (file.name.toLowerCase().endsWith('.tsv') ? '\t' : ',') }; };
     el('inbox-choose').addEventListener('click', () => void run(async () => {
         let handle;
         try {
@@ -662,8 +663,8 @@ async function init() {
         if (!files.length)
             return;
         assert(w.accounts.some(a => !a.archived), 'Add an account first, then drop your statement again.');
-        const usable = files.filter(f => /\.(csv|tsv|ofx|qfx|pdf|png|jpe?g|webp)$/i.test(f.name));
-        assert(usable.length, `FlowFinance imports CSV, TSV, OFX, QFX, PDF and image statements. ${files.length === 1 ? `“${files[0].name}” is` : 'Those files are'} not one of those.`);
+        const usable = files.filter(f => /\.(csv|tsv|xlsx|ofx|qfx|pdf|png|jpe?g|webp)$/i.test(f.name));
+        assert(usable.length, `FlowFinance imports CSV, TSV, Excel (.xlsx), OFX, QFX, PDF and image statements. ${files.length === 1 ? `“${files[0].name}” is` : 'Those files are'} not one of those.`);
         navigate('imports');
         if (usable.length === 1) {
             loadIntoImport(usable[0]);
@@ -686,13 +687,13 @@ async function init() {
     window.addEventListener('drop', (ev) => { clearTimeout(dragTimer); overlay.hidden = true; if (!carriesFiles(ev) || ownInput(ev))
         return; ev.preventDefault(); if (currentPage !== 'credit')
         void run(() => takeFiles([...ev.dataTransfer.files])); });
-    el('detect-columns').addEventListener('click', () => void run(async () => { const f = new FormData(intakeForm), { file, delimiter } = fileAndFormat(f); if (isOFXFile(file.name, new Uint8Array(await file.slice(0, 4096).arrayBuffer()))) {
+    el('detect-columns').addEventListener('click', () => void run(async () => { const f = new FormData(intakeForm), { file } = fileAndFormat(f); if (isOFXFile(file.name, new Uint8Array(await file.slice(0, 4096).arrayBuffer()))) {
         status('OFX and QFX files need no column mapping. Select Preview import.');
         return;
     } if (isPDF(file.name, new Uint8Array(await file.slice(0, 8).arrayBuffer())) || isImage(file.name, file.type)) {
         status('PDF and image statements need no column mapping. Select Preview import.');
         return;
-    } const rows = readStatement(await file.text(), delimiter); assert(rows[0], 'File has no header'); const mapping = detectMapping(rows[0], value(f, 'profile')); preview = undefined; intake = undefined; chosen.clear(); renderPreview(); applyMapping(mapping); status('Columns suggested. Verify mapping, sign convention and date format before preview.'); }));
+    } const table = await statementTable(new Uint8Array(await file.arrayBuffer()), file.name), rows = readStatement(table.text, table.delimiter); assert(rows[0], 'File has no header'); const mapping = detectMapping(rows[0], value(f, 'profile')); preview = undefined; intake = undefined; chosen.clear(); renderPreview(); applyMapping(mapping); status('Columns suggested. Verify mapping, sign convention and date format before preview.'); }));
     // Picking a file (directly or from the statement inbox) reads its header row and fills in the preset and columns.
     // Nothing is imported: the user still checks the form and the preview.
     intakeForm.elements.namedItem('file').addEventListener('change', () => void run(async () => {
@@ -739,7 +740,8 @@ async function init() {
         const destination = remember();
         let s;
         try {
-            s = suggestImport(readStatement(await file.text(), file.name.toLowerCase().endsWith('.tsv') ? '\t' : ','), w, destination ? intakeForm.elements.namedItem('accountId').value : undefined);
+            const table = await statementTable(new Uint8Array(await file.arrayBuffer()), file.name);
+            s = suggestImport(readStatement(table.text, table.delimiter), w, destination ? intakeForm.elements.namedItem('accountId').value : undefined);
         }
         catch {
             columns(true, '· fill these in');
@@ -778,7 +780,7 @@ async function init() {
         return;
     } const mapping = { date: value(f, 'date'), description: value(f, 'description'), amount: value(f, 'amount'), debit: value(f, 'debit') || undefined, credit: value(f, 'credit') || undefined, direction: value(f, 'direction') || undefined, category: value(f, 'category') || undefined, sourceId: value(f, 'sourceId') || undefined, dateFormat: value(f, 'dateFormat'), positive: value(f, 'positive') }; const from = value(f, 'coverageFrom'), to = value(f, 'coverageTo'); assert(!!from === !!to, 'Enter both statement dates or neither'); intake = await prepareStatement(w, new Uint8Array(await file.arrayBuffer()), file.name, value(f, 'profile'), value(f, 'accountId'), mapping, from ? { from, to } : undefined, f.has('coverageConfirmed'), delimiter); if (f.has('learnCategories'))
         intake = { ...intake, preview: { ...intake.preview, rows: suggestCategories(w, intake.preview.rows) } }; preview = intake.preview; previewPage = 0; chosen = new Set(preview.rows.filter(r => r.entry && !r.duplicate && !r.trade && !r.signGuessed && !r.lowConfidence).map(r => r.line)); renderPreview(); status(`${preview.rows.length} rows reviewed. Select the rows you want to import.`); });
-    el('commit-import').addEventListener('click', () => void run(async () => { assert(intake, 'Preview missing'); const p = intake, selected = [...chosen]; await mutate(x => commitStatement(x, p, selected), `${selected.length} rows imported.`); }, el('commit-import')).finally(() => renderPreview()));
+    el('commit-import').addEventListener('click', () => void run(async () => { assert(intake, 'Preview missing'); const p = intake, selected = [...chosen]; const tradeRows = p.preview.rows.filter(r => r.trade && typeof r.trade === 'object').length; await mutate(x => commitStatement(x, p, selected), `${selected.length} rows imported.${tradeRows ? ` ${count(tradeRows, 'buy or sell', 'buys and sells')} recorded on Investments (ones already there are skipped).` : ''}`); }, el('commit-import')).finally(() => renderPreview()));
     bindForm('migration-form', async (f) => { assert(isPristine(w), 'Migration requires an empty V3 workspace including no ancillary records'); const file = f.get('file'); assert(file instanceof File && file.size <= 20_000_000, 'Choose a legacy JSON export under 20 MB'); const revision = w.revision; const data = migrateLegacy(await file.text(), { currency: value(f, 'currency'), balanceMode: value(f, 'balanceMode') }); migration = { data, revision }; renderMigration(); status('Review the migrated balances and limitations before importing.'); });
     el('commit-migration').addEventListener('click', () => void run(async () => { assert(migration, 'Migration preview missing'); assert(isPristine(w), 'Migration requires an empty V3 workspace including no ancillary records'); if (!confirm('Import these core records into the separate V3 database? Keep the original export.'))
         return; w = (await store.replace(migration.data.snapshot, migration.revision)).workspace; migration = undefined; preview = undefined; intake = undefined; undo = []; render(); status('Legacy core records imported. Verify balances before use.'); }));
@@ -841,7 +843,7 @@ function openEditor(id) { if (id === 'entry-editor' && editing)
 const svgNS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs = {}) { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs))
     e.setAttribute(k, String(v)); return e; }
-function addNavIcon(b) { const paths = { overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z', transactions: 'M4 7h16 M4 12h16 M4 17h10', accounts: 'M3 6h18v14H3z M3 10h18 M15 16h3', budget: 'M4 20V9 M10 20V4 M16 20v-7 M22 20H2', recurring: 'M20 7a9 9 0 0 0-15-2L3 7 M3 3v4h4 M4 17a9 9 0 0 0 15 2l2-2 M21 21v-4h-4', goals: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10 M12 12h.01', intelligence: 'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6 6l3 3 M15 15l3 3 M6 18l3-3 M15 9l3-3 M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6', decisions: 'M4 5h6v6H4z M14 13h6v6h-6z M10 8h7v5 M7 11v5h7', credit: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z M8 12l3 3 5-6', tax: 'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5', reports: 'M4 20V4 M4 20h16 M7 15l4-5 4 2 5-7', imports: 'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5' }; const e = svg('svg', { viewBox: '0 0 24 24', width: 19, height: 19, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'aria-hidden': 'true' }); e.append(svg('path', { d: paths[b.dataset.icon ?? ''] ?? '' })); b.prepend(e); }
+function addNavIcon(b) { const paths = { data: 'M12 3l8 3v6c0 4.5-3.4 7.6-8 9-4.6-1.4-8-4.5-8-9V6z M9 12l2 2 4-4', investments: 'M4 19h16 M6 15l4-5 4 3 5-7 M15 6h4v4', overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z', transactions: 'M4 7h16 M4 12h16 M4 17h10', accounts: 'M3 6h18v14H3z M3 10h18 M15 16h3', budget: 'M4 20V9 M10 20V4 M16 20v-7 M22 20H2', recurring: 'M20 7a9 9 0 0 0-15-2L3 7 M3 3v4h4 M4 17a9 9 0 0 0 15 2l2-2 M21 21v-4h-4', goals: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10 M12 12h.01', intelligence: 'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6 6l3 3 M15 15l3 3 M6 18l3-3 M15 9l3-3 M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6', decisions: 'M4 5h6v6H4z M14 13h6v6h-6z M10 8h7v5 M7 11v5h7', credit: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z M8 12l3 3 5-6', tax: 'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5', reports: 'M4 20V4 M4 20h16 M7 15l4-5 4 2 5-7', imports: 'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5' }; const e = svg('svg', { viewBox: '0 0 24 24', width: 19, height: 19, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'aria-hidden': 'true' }); e.append(svg('path', { d: paths[b.dataset.icon ?? ''] ?? '' })); b.prepend(e); }
 function progress(root, percent) { const p = make('progress'); p.max = 100; p.value = Math.max(0, Math.min(100, percent)); p.setAttribute('aria-label', 'Goal progress'); root.append(p); }
 function cashChart(month) { const root = el('cash-chart'); root.replaceChildren(); if (masked) {
     empty(root, 'Chart hidden by privacy mode.');
@@ -871,6 +873,65 @@ function cashChart(month) { const root = el('cash-chart'); root.replaceChildren(
     chart.append(t);
 } root.append(chart); }
 /** Planning views span five pages; each call builds only the blocks of the visible page. */
+let pricing;
+function renderInvestments() {
+    const names = derived(w).names;
+    const totals = el('investment-totals');
+    totals.replaceChildren();
+    for (const [code, t] of investmentTotals(w)) {
+        const tile = (label, text, note, cls = '') => { const m = make('div', '', 'metric'); m.append(make('small', `${label} · ${code}`), make('strong', text, cls), make('small', note)); totals.append(m); };
+        tile('Value', t.valued ? money(t.valueMinor, code) : 'Not priced', !t.valued ? 'Some positions have no price yet' : t.quoted ? 'At prices you entered' : 'Some at latest trade price');
+        tile('Cost basis', money(t.costMinor, code), `${count(t.positions, 'open position')}`);
+        tile('Unrealised gain', t.valued ? money(t.unrealizedMinor, code) : '—', 'Value minus cost basis', t.valued && t.unrealizedMinor < 0 ? 'negative' : '');
+        tile('Realised gain', money(t.realizedMinor, code), 'From recorded sells', t.realizedMinor < 0 ? 'negative' : '');
+    }
+    const rows = holdings(w);
+    if (!rows.length)
+        empty(el('holdings-list'), 'No trades yet. Record one above, or import a brokerage export (Robinhood activity CSV) on Import.');
+    else
+        table(el('holdings-list'), ['Symbol', 'Account', 'Quantity', 'Avg cost', 'Cost basis', 'Price', 'Value', 'Gain', ''], rows.map(h => {
+            const avg = h.qty > 0 ? money(Math.round(h.costMinor / (h.qty / 1e8)), h.currency) : '';
+            const priceCell = h.price ? stack(make('span', masked ? '••••' : `${h.currency} ${priceText(h.price.priceMicro)}`), h.price.source === 'quote' ? `You entered · ${h.price.date}` : `Latest trade · ${h.price.date}`) : 'No price';
+            const set = btn('Set price', () => { pricing = { symbol: h.symbol, currency: h.currency }; renderInvestments(); el('price-form').querySelector('[name=price]').focus(); });
+            set.setAttribute('aria-label', `Set price for ${h.symbol}`);
+            const gain = h.qty > 0 ? (h.unrealizedMinor === undefined ? '' : make('span', money(h.unrealizedMinor, h.currency), h.unrealizedMinor < 0 ? 'negative' : 'positive')) : stack(make('span', money(h.realizedMinor, h.currency), h.realizedMinor < 0 ? 'negative' : 'positive'), 'Closed · realised');
+            return [stack(make('strong', h.symbol), h.incomplete ? 'Earlier buys missing: sold more than recorded' : ''), names.get(h.accountId) ?? '', masked ? '••••' : quantityText(h.qty), avg, money(h.costMinor, h.currency), priceCell, h.qty > 0 && h.valueMinor !== undefined ? money(h.valueMinor, h.currency) : '', gain, h.qty > 0 ? set : ''];
+        }));
+    const form = el('price-form');
+    form.hidden = !pricing;
+    if (pricing) {
+        form.elements.namedItem('symbol').value = pricing.symbol;
+        form.elements.namedItem('currency').value = pricing.currency;
+        if (!form.elements.namedItem('date').value)
+            form.elements.namedItem('date').value = localDay();
+    }
+    const trades = [...(w.investments?.trades ?? [])].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    if (!trades.length)
+        empty(el('trade-list'), 'Nothing to display yet.');
+    else
+        table(el('trade-list'), ['Date', 'Account', 'Trade', 'Quantity', 'Total', 'Source', ''], trades.slice(0, 200).map(t => {
+            const del = btn('Delete', async () => { if (confirm(`Delete the ${t.side} of ${quantityText(t.qty)} ${t.symbol} on ${t.date}?`))
+                await mutate(x => removeTrade(x, t.id), 'Trade deleted.'); });
+            del.setAttribute('aria-label', `Delete ${t.side} ${t.symbol} ${t.date}`);
+            return [t.date, names.get(t.accountId) ?? '', `${t.side === 'buy' ? 'Buy' : 'Sell'} ${t.symbol}`, masked ? '••••' : quantityText(t.qty), money(t.amountMinor, t.currency), t.batchId ? 'Imported' : 'Entered', t.batchId ? '' : del];
+        }));
+    if (trades.length > 200)
+        el('trade-list').append(make('p', `Showing the latest 200 of ${trades.length} trades.`, 'muted'));
+}
+function bindInvestments() {
+    el('trade-form').elements.namedItem('date').value = localDay();
+    bindForm('trade-form', async (f, form) => {
+        const a = account(w, value(f, 'accountId'));
+        const t = await mutate(x => addTrade(x, { accountId: a.id, date: value(f, 'date'), side: value(f, 'side'), symbol: value(f, 'symbol'), quantity: value(f, 'quantity'), amountMinor: minor(value(f, 'total'), a.currency) }), 'Trade saved.');
+        status(`${t.side === 'buy' ? 'Bought' : 'Sold'} ${quantityText(t.qty)} ${t.symbol} recorded.`);
+        for (const n of ['symbol', 'quantity', 'total'])
+            form.elements.namedItem(n).value = '';
+    });
+    bindForm('price-form', async (f) => { const p = { symbol: value(f, 'symbol'), currency: value(f, 'currency'), date: value(f, 'date'), price: value(f, 'price') }; pricing = undefined; el('price-form').elements.namedItem('price').value = ''; await mutate(x => setPrice(x, p), `Price for ${p.symbol} saved.`); });
+    el('price-clear').addEventListener('click', () => void run(async () => { const p = pricing; if (!p)
+        return; pricing = undefined; await mutate(x => clearPrice(x, p.symbol, p.currency), `${p.symbol} is valued at its latest trade price again.`); }));
+    el('price-cancel').addEventListener('click', () => { pricing = undefined; renderInvestments(); });
+}
 function renderPlanning() {
     const page = currentPage, month = reportMonth(), today = localDay();
     if (page === 'overview')

@@ -27,6 +27,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: **Investments**. A new page works out positions from buys and sells: quantity, average cost,
+  cost basis, value, unrealised and realised gain, per account and symbol. Trades are entered by
+  hand or read from a Robinhood activity export during a normal import (the cash rows import as
+  before; buys and sells become holdings, repeats in overlapping exports are skipped, and rolling
+  back the import removes its trades). There is no price feed: a holding is valued at a price you
+  enter, or else at the price of its latest trade, and the page says which. Quantities are exact to
+  8 decimal places. Cost basis is average cost, for planning, not a tax-lot report; holdings are not
+  added to net worth. Included in encrypted backups. The sample workspace has made-up holdings.
+- V3: **Excel (.xlsx) import**. The first sheet of a workbook goes through the same path as a CSV:
+  bank detection, remembered layouts, the inbox and one-button import. Date cells are read by their
+  cell format, so they are never ambiguous; formulas are not evaluated (the saved value is used).
+  Built in, with no library: old `.xls` and password-protected workbooks are refused with a reason.
+- V3: **Backup & data** page. Encrypted backup and restore, the V2 migration and Delete all moved
+  off the Import page, which is now only about statements. Import & backup is renamed Import.
 - V3: one-button import was hardened after an independent review, before any release. A remembered
   column layout is reused only for the account it was confirmed for (two banks can share a header
   row and differ in date order or sign). Identical rows in a file always go to review, including
