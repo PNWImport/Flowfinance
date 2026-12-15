@@ -1330,11 +1330,21 @@ await scenario(
       entries
     );
 
-    // The same file again: every row is recognised by its bank transaction ID.
+    // The same file again. The bank account number is now remembered, so even with another account
+    // selected the right destination is chosen and the preview opens without another click; every
+    // row is recognised by its bank transaction ID.
+    await go(page, 'accounts');
+    await open(page, 'account-editor');
+    await page.fill('#account-form [name=name]', 'Another account');
+    await act(page, () => page.click('#account-form button[type=submit]'), /account created/);
     await go(page, 'imports');
+    await page.selectOption('#import-form [name=accountId]', { label: 'Another account · USD' });
     await page.getByRole('button', { name: 'Review again march.ofx' }).click();
-    await page.click('#import-form button[type=submit]');
     await expectStatus(page, /2 rows reviewed/);
+    assert(
+      /Destination account: Inbox checking\./.test(await text(page, '#import-summary')),
+      'remembered account should be the destination'
+    );
     assert(
       (await text(page, '#preview')).match(/Source ID already imported/g)?.length === 2,
       'duplicate OFX rows should be blocked by FITID'

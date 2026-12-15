@@ -21,6 +21,7 @@ export function validateStatements(w) { if (w.statements === undefined)
         assert(b.from <= b.to, 'Invalid statement period');
     }
     assert(!b.coverageConfirmed || !!b.from, 'Coverage requires statement dates');
+    assert(b.sourceAccount === undefined || (typeof b.sourceAccount === 'string' && b.sourceAccount.length >= 1 && b.sourceAccount.length <= 4), 'Invalid source account');
 } }
 export function detectMapping(headers, profile) { assert(profiles.includes(profile), 'Unknown bank profile'); const h = new Map(headers.map(v => [normalized(v), v])); assert(h.size === headers.length, 'Ambiguous headers'); const pick = (names, required = true) => { for (const n of names) {
     const x = h.get(n);
@@ -89,6 +90,40 @@ function robinhoodRows(rows) {
         const category = ROBINHOOD_CATEGORIES[code] ?? (/DIV$/.test(code) ? 'Dividends' : row.entry.category);
         return { ...row, entry: { ...row.entry, category }, ...(code === 'BUY' || code === 'SELL' ? { trade: true } : {}) };
     });
+}
+/** File name with the parts that change between downloads (dates, counters, copy numbers) blanked out. */
+/**
+ * File name with the parts that change between downloads blanked out: dates, month names, counters and
+ * "(2)" copy numbers. A 4-digit run that is not a year is kept, since banks put account endings there.
+ */
+export const fileNameKey = (name) => name.toLowerCase()
+    .replace(/\s*\(\d+\)(?=\.[a-z0-9]+$)/, '')
+    .replace(/(?<![a-z])(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?)(?![a-z])/g, ' ')
+    .replace(/\d+/g, d => (d.length === 4 && !/^(19|20)\d\d$/.test(d) ? d : ' '))
+    .replace(/[\s_.-]+(?=.*\.)/g, '-')
+    .replace(/^-|-(?=\.[a-z0-9]+$)/g, '');
+/** Words many banks use in download names; on their own they say nothing about which account a file belongs to. */
+const GENERIC_WORDS = new Set(['statement', 'statements', 'estatement', 'stmt', 'estmt', 'download', 'export', 'transactions', 'transaction', 'activity', 'history', 'report', 'data', 'account', 'acct', 'document', 'scan', 'screenshot', 'image', 'img', 'photo', 'at', 'my', 'bank', 'copy']);
+/**
+ * Which account did files like this one go to before? Answers only from the user's own import history:
+ * the bank's account number (OFX, last 4 digits) first, then the file-name pattern. Any disagreement
+ * in the history, an archived account or a currency mismatch means no suggestion.
+ */
+export function suggestAccount(w, file) {
+    const open = new Map(w.accounts.filter(a => !a.archived).map(a => [a.id, a]));
+    const history = (w.statements ?? []).filter(b => !b.rolledBack && open.has(b.accountId) && (!file.currency || open.get(b.accountId).currency === file.currency));
+    const agreed = (matches) => (matches.length && matches.every(b => b.accountId === matches[0].accountId) ? matches[0].accountId : undefined);
+    if (file.sourceAccount) {
+        const byNumber = history.filter(b => b.sourceAccount === file.sourceAccount);
+        // A different account number seen under this file name must not fall through to the name match.
+        return byNumber.length ? (agreed(byNumber) ? { accountId: agreed(byNumber), reason: 'account-number' } : undefined) : undefined;
+    }
+    const key = fileNameKey(file.fileName);
+    const telling = key.replace(/\.[a-z0-9]+$/, '').split('-').filter(t => t.length >= 3 && !GENERIC_WORDS.has(t));
+    if (!telling.length)
+        return undefined;
+    const id = agreed(history.filter(b => !b.sourceAccount && fileNameKey(b.fileName) === key));
+    return id ? { accountId: id, reason: 'file-name' } : undefined;
 }
 /**
  * PDF or image statement, already read into positioned words by docread.js (pdf.js text layer or OCR).
@@ -161,7 +196,7 @@ export async function prepareStatement(w, bytes, fileName, profile, accountId, m
             }
         }
     const prior = (w.statements ?? []).filter(b => b.accountId === accountId && !b.rolledBack);
-    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...period }, ofx: ofx && { kind: ofx.kind, account: ofx.account, period: ofx.period, currency: ofx.currency }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
+    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...(ofx?.account ? { sourceAccount: ofx.account } : {}), ...period }, ofx: ofx && { kind: ofx.kind, account: ofx.account, period: ofx.period, currency: ofx.currency }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
 }
 export function commitStatement(w, p, selected, batchId = uid()) { assert(!(w.statements ?? []).some(b => b.id === batchId), 'Statement batch already exists'); const clone = structuredClone(w); commitPreview(clone, p.preview, selected, batchId); const selectedSet = new Set(selected); const complete = p.preview.rows.every(r => selectedSet.has(r.line)); const batch = { ...p.meta, id: batchId, selected: selected.length, coverageConfirmed: p.meta.coverageConfirmed && complete }; clone.statements = [...(clone.statements ?? []), batch]; validate(clone); w.entries = clone.entries; w.statements = clone.statements; return batch; }
 export function undoStatement(w, id) { const clone = structuredClone(w); const removed = rollbackImport(clone, id); const batch = clone.statements?.find(b => b.id === id); if (batch) {

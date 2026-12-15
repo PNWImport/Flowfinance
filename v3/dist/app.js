@@ -2,10 +2,11 @@ import { isPristine } from './lifecycle.js';
 import { emptyOpportunities, compareOffer, saveOffer, removeOffer, toggleSaved, loadSampleOffers, readSEC, readTreasury } from './opportunities.js';
 import { emptyCredit, newCreditSession, sealCredit, openCredit, archivePDF, recoverPDF, addReport, addObservation, addInquiry, removeReport, removeObservation, removeInquiry, utilization, compareReports, refreshStatus, addCase, updateCase, disputeDraft } from './credit.js';
 import { taxReport, taxBasis, reviewTax, taxCSV, taxSummaryCSV, taxCoverageCSV, acceptTaxSuggestions } from './tax.js';
-import { detectMapping, suggestImport, readStatement, isOFXFile, prepareStatement, prepareDocument, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
+import { detectMapping, suggestImport, suggestAccount, readStatement, isOFXFile, prepareStatement, prepareDocument, commitStatement, undoStatement, coverage as statementCoverage, transferCandidates, matchTransfer, unmatchTransfer } from './intake.js';
 import { annualComparison, annualCSV, annualTimeline, suggestCategory, addAnnualSample } from './annual.js';
 import { EvidenceIndex } from './evidence.js';
 import { propose, prepareApproval, verifyReceipts, dueCandidates, decisionsAsOf } from './decisions.js';
+import { decodeOFX, parseOFX } from './ofx.js';
 import { readPDF, readImage, releaseOcr, isPDF, isImage } from './docread.js';
 import { folderSupported, saveFolder, loadFolder, forgetFolder, folderPermission, listFolder, pickFiles, inboxStatus } from './inbox.js';
 import { simulate, insights, recurringCandidates, suggestCategories, budgetAlerts } from './intelligence.js';
@@ -329,8 +330,10 @@ function renderInbox(permission) {
     }));
     root.prepend(make('p', fresh ? `${fresh} new ${fresh === 1 ? 'statement' : 'statements'} to review.` : 'Everything here has been imported.'));
 }
+let autoPreview = false; // set by the inbox: preview straight away when the destination account is remembered
 function loadIntoImport(file) {
     const input = document.querySelector('#import-form [name=file]');
+    autoPreview = true;
     const dt = new DataTransfer();
     dt.items.add(file);
     input.files = dt.files;
@@ -383,6 +386,7 @@ function renderPreview() { const root = el('preview'); const summary = el('impor
     root.replaceChildren();
     return;
 } const rows = preview.rows; const errors = rows.filter(r => r.error).length, dups = rows.filter(r => r.duplicate).length; summary.append(make('p', `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`)); if (intake) {
+    summary.append(make('p', `Destination account: ${account(w, preview.accountId).name}.`));
     if (intake.priorFiles.length)
         summary.append(make('p', 'This exact file was imported before for this account. Review carefully.', 'negative'));
     if (intake.overlaps.length)
@@ -545,16 +549,38 @@ async function init() {
     // Picking a file (directly or from the statement inbox) reads its header row and fills in the preset and columns.
     // Nothing is imported: the user still checks the form and the preview.
     intakeForm.elements.namedItem('file').addEventListener('change', () => void run(async () => {
+        const auto = autoPreview;
+        autoPreview = false;
         const file = intakeForm.elements.namedItem('file').files?.[0];
         if (!file || file.size === 0 || file.size > 20_000_000)
             return;
+        // Files like this one went to a particular account before: preselect it, and say why.
+        const remember = (extra = {}) => {
+            const hit = suggestAccount(w, { fileName: file.name, ...extra });
+            if (!hit)
+                return '';
+            intakeForm.elements.namedItem('accountId').value = hit.accountId;
+            return ` Destination set to “${account(w, hit.accountId).name}”, where ${hit.reason === 'account-number' ? 'this bank account\'s statements' : 'files with this name'} went before.`;
+        };
+        const finish = (message, remembered, certain = true) => {
+            status(message + remembered);
+            if (auto && remembered && certain)
+                intakeForm.requestSubmit();
+        };
         const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
         if (isPDF(file.name, head) || isImage(file.name, file.type)) {
-            status(`${file.name}: ${isPDF(file.name, head) ? 'PDF' : 'image'} statement. No column mapping needed; it is read on this device when you select Preview import. Check the destination account and, if the dates have no year, the statement start and end.`);
+            const remembered = remember();
+            finish(`${file.name}: ${isPDF(file.name, head) ? 'PDF' : 'image'} statement. No column mapping needed; it is read on this device when you select Preview import. ${remembered ? 'If' : 'Check the destination account and, if'} the dates have no year, enter the statement start and end.`, remembered);
             return;
         }
         if (isOFXFile(file.name, new Uint8Array(await file.slice(0, 4096).arrayBuffer()))) {
-            status(`${file.name}: OFX/QFX statement detected. No column mapping needed; check the destination account, then select Preview import.`);
+            let remembered = '';
+            try {
+                const ofx = parseOFX(decodeOFX(new Uint8Array(await file.arrayBuffer())));
+                remembered = remember({ sourceAccount: ofx.account, currency: ofx.currency });
+            }
+            catch { /* Preview import reports what is wrong with the file */ }
+            finish(`${file.name}: OFX/QFX statement detected. No column mapping needed; ${remembered ? 'select Preview import.' : 'check the destination account, then select Preview import.'}`, remembered);
             return;
         }
         let s;
@@ -569,7 +595,7 @@ async function init() {
         applyMapping(s.mapping);
         const dates = s.datesCertain ? '' : ` Dates could be month-first or day-first; check Date format (set to ${s.mapping.dateFormat === 'dmy' ? 'DD/MM/YYYY' : s.mapping.dateFormat === 'iso' ? 'YYYY-MM-DD' : 'MM/DD/YYYY'}).`;
         const trades = s.profile === 'robinhood' ? ' Buys and sells will be listed but not selected, because they are not spending or income.' : '';
-        status(`${file.name}: ${s.label ? `looks like a ${s.label} export` : 'columns recognised'}. Preset, columns and date format filled in; check them, then select Preview import.${dates}${trades}`);
+        finish(`${file.name}: ${s.label ? `looks like a ${s.label} export` : 'columns recognised'}. Preset, columns and date format filled in; check them, then select Preview import.${dates}${trades}`, remember(), s.datesCertain);
     }));
     intakeForm.addEventListener('change', () => { preview = undefined; intake = undefined; chosen.clear(); renderPreview(); });
     bindForm('import-form', async (f) => { const { file, delimiter } = fileAndFormat(f); const head = new Uint8Array(await file.slice(0, 8).arrayBuffer()); if (isPDF(file.name, head) || isImage(file.name, file.type)) {

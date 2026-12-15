@@ -4,7 +4,7 @@
 
 ## Verification
 
-<!-- Commands run and results. CI runs lint, format, V2, V3 unit, worker and browser suites (Chromium, Firefox, WebKit). -->
+<!-- Commands run and results. CI runs lint, format, V2, V3 unit, worker, MCP and Chromium browser suites on PRs; Firefox and WebKit run on main. -->
 
 ## Checklist
 

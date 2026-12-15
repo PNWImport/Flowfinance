@@ -87,8 +87,9 @@ npm run bench:v3 -- 50000 4   # interaction benchmark: 50k entries, 4x CPU slowd
 
 Performance notes, complexity changes and the scaling plan are in [`docs/v3-performance.md`](docs/v3-performance.md).
 
-CI (`.github/workflows/ci.yml`) runs lint, format, the V2 suites, worker tests, V3 unit tests and
-the V3 browser suites on Chromium, Firefox and WebKit for every pull request and push to `main`.
+CI (`.github/workflows/ci.yml`) runs lint, format, the V2 suites, worker and MCP tests, V3 unit tests
+and the V3 browser suites on Chromium for every pull request. Firefox and WebKit run on pushes to
+`main`, on releases and on manual runs (Actions → CI → Run workflow), to keep Actions minutes down.
 Run a suite on another engine locally with `FF_BROWSER=firefox npm run test:v3:browser` (after
 `npx playwright install firefox`).
 Set `FF_EXECUTABLE=/path/to/browser` to launch a browser binary installed outside Playwright's

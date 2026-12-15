@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: remembered destination account. When a file is picked, FlowFinance looks at your own import
+  history and preselects the account that statements like it went to before: by the bank account
+  number for OFX/QFX (last 4 digits), otherwise by the file name with dates and counters ignored.
+  Generic names such as `transactions.csv`, a history that disagrees, archived accounts and currency
+  mismatches give no suggestion. From the statement inbox, a remembered file opens its preview
+  straight away, so a routine download is Review, check, Import. The preview now names the
+  destination account.
 - V3: PDF statements, screenshots and photos. Most bank PDFs are read exactly from their text; scanned
   pages and images go through Tesseract OCR running in the browser. Both engines are bundled in
   `v3/vendor/` and load only when such a file is imported, so nothing is uploaded and no CDN is
@@ -120,6 +127,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- CI uses fewer Actions minutes: pull requests run the Chromium job only; Firefox and WebKit run on
+  pushes to `main`, releases and manual runs. The MCP server tests, previously only in `npm test`,
+  now run in CI too.
 - Prettier 3.10.3. CI and release workflows move to Node 26 (current LTS; the full suite, browser
   tests and MCP CLI were run on 26.15.0 first) and Python 3.13. `npm audit` and `pip-audit` (for the
   V2 test dependencies) report no known vulnerabilities.

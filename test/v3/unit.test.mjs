@@ -26,6 +26,8 @@ import {
   detectProfile,
   suggestImport,
   prepareDocument,
+  suggestAccount,
+  fileNameKey,
   prepareStatement,
   commitStatement,
   undoStatement,
@@ -1230,5 +1232,101 @@ describe('PDF / OCR statement text', () => {
     const again = await prepareDocument(w, bytes, 'jan.pdf', 'chk', { pages, method: 'text' });
     assert.equal(again.preview.rows[0].duplicate, true);
     assert.equal(again.priorFiles.length, 1);
+  });
+});
+
+describe('remembered destination account', () => {
+  const csv = (d) => new TextEncoder().encode(`Date,Description,Amount\n${d},Thing,-1.00\n`);
+  const map = {
+    date: 'Date',
+    description: 'Description',
+    amount: 'Amount',
+    dateFormat: 'iso',
+    positive: 'income',
+  };
+  const importCsv = async (w, name, accountId, date) => {
+    const p = await prepareStatement(w, csv(date), name, 'generic', accountId, map, undefined);
+    commitStatement(w, p, [2]);
+    w.revision++;
+  };
+  test('fileNameKey ignores dates, months and copy numbers but keeps account endings', () => {
+    assert.equal(fileNameKey('Chase1234_Activity_20240131.CSV'), 'chase1234-activity.csv');
+    assert.notEqual(
+      fileNameKey('Chase1234_Activity_20240131.CSV'),
+      fileNameKey('Chase5678_Activity_20240131.CSV')
+    );
+    assert.equal(
+      fileNameKey('SoFi Checking Jan 2024.csv'),
+      fileNameKey('SoFi Checking February 2025 (2).csv')
+    );
+  });
+  test('file-name history suggests the account; generic names and conflicts do not', async () => {
+    const { w } = ws();
+    assert.equal(
+      suggestAccount(w, { fileName: 'SoFi Checking Jan 2024.csv' }),
+      undefined,
+      'no history yet'
+    );
+    await importCsv(w, 'SoFi Checking Jan 2024.csv', 'chk', '2024-01-05');
+    assert.deepEqual(suggestAccount(w, { fileName: 'SoFi Checking Feb 2024.csv' }), {
+      accountId: 'chk',
+      reason: 'file-name',
+    });
+    assert.equal(suggestAccount(w, { fileName: 'SoFi Savings Feb 2024.csv' }), undefined);
+    await importCsv(w, 'transactions.csv', 'chk', '2024-01-06');
+    assert.equal(
+      suggestAccount(w, { fileName: 'transactions (3).csv' }),
+      undefined,
+      'generic names are never trusted'
+    );
+    await importCsv(w, 'SoFi Checking Mar 2024.csv', 'sav', '2024-03-05');
+    assert.equal(
+      suggestAccount(w, { fileName: 'SoFi Checking Apr 2024.csv' }),
+      undefined,
+      'history disagrees'
+    );
+  });
+  test('rolled-back imports and archived accounts are ignored', async () => {
+    const { w } = ws();
+    await importCsv(w, 'Credit Union Export 2024-01.csv', 'chk', '2024-01-05');
+    assert.ok(suggestAccount(w, { fileName: 'Credit Union Export 2024-02.csv' }));
+    undoStatement(w, w.statements[0].id);
+    assert.equal(suggestAccount(w, { fileName: 'Credit Union Export 2024-02.csv' }), undefined);
+    await importCsv(w, 'Credit Union Export 2024-03.csv', 'sav', '2024-03-05');
+    w.accounts.find((a) => a.id === 'sav').archived = true;
+    assert.equal(suggestAccount(w, { fileName: 'Credit Union Export 2024-04.csv' }), undefined);
+  });
+  test('OFX files are matched by the bank account number, not the file name', async () => {
+    const { w } = ws();
+    const p = await prepareStatement(
+      w,
+      new TextEncoder().encode(OFX1),
+      'download.qfx',
+      'generic',
+      'sav',
+      {},
+      undefined
+    );
+    assert.equal(p.meta.sourceAccount, '2333');
+    commitStatement(w, p, [1]);
+    validate(w);
+    w.revision++;
+    assert.deepEqual(
+      suggestAccount(w, { fileName: 'anything.qfx', sourceAccount: '2333', currency: 'USD' }),
+      {
+        accountId: 'sav',
+        reason: 'account-number',
+      }
+    );
+    assert.equal(
+      suggestAccount(w, { fileName: 'download.qfx', sourceAccount: '9999', currency: 'USD' }),
+      undefined
+    );
+    assert.equal(
+      suggestAccount(w, { fileName: 'anything.qfx', sourceAccount: '2333', currency: 'EUR' }),
+      undefined
+    );
+    w.statements[0].sourceAccount = '12345';
+    assert.throws(() => validate(w), /Invalid source account/);
   });
 });
