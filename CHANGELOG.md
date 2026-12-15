@@ -111,6 +111,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- Prettier 3.10.3. CI and release workflows move to Node 26 (current LTS; the full suite, browser
+  tests and MCP CLI were run on 26.15.0 first) and Python 3.13. `npm audit` and `pip-audit` (for the
+  V2 test dependencies) report no known vulnerabilities.
 - Dev tooling updated to the latest releases: eslint 10.17.0, playwright 1.66.0, prettier 3.10.2
   (exact pins, lockfile committed, `npm audit` clean). GitHub Actions bumped to current majors.
 - V2: lint is now warning-free. Removed the unused `ZeroBasedBudget` class, an unused `CryptoEngine`
