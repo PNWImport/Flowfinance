@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: shorter import form. The ten column and date-format fields fold into one "Columns and date
+  format" section that closes itself when there is nothing in it to check (a recognised bank layout,
+  OFX/QFX, PDFs and images) and says what filled it in. A best-effort guess stays open for checking,
+  and a missing required column reopens it.
 - V3: remembered destination account. When a file is picked, FlowFinance looks at your own import
   history and preselects the account that statements like it went to before: by the bank account
   number for OFX/QFX (last 4 digits), otherwise by the file name with dates and counters ignored.
@@ -141,6 +145,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reformatted once to match (no logic changes).
 - `npm run test:browser` runs every browser suite (V2 and V3); it previously pointed at a script
   that was never committed.
+
+### Fixed (import)
+
+- PDF/OCR reader: balance tables such as "Daily ledger balances" were read as transactions; rows
+  with no words and rows under a balance heading are now skipped. On credit-card statements a
+  "Payments" section counts as money in.
+- The two checkboxes on the import form sat above their labels; they are inline now.
 
 ### Fixed (tooling)
 
