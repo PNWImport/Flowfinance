@@ -27,6 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: PDF statements, screenshots and photos. Most bank PDFs are read exactly from their text; scanned
+  pages and images go through Tesseract OCR running in the browser. Both engines are bundled in
+  `v3/vendor/` and load only when such a file is imported, so nothing is uploaded and no CDN is
+  contacted. The reader finds "date … description … amount" lines, takes the year from the
+  statement period (or the dates you enter), skips balance and total lines, and decides money in or
+  out from Withdrawals/Deposits columns, the running balance, CR/DR markers, minus signs or section
+  headings, treating credit-card statements the right way round. Rows whose direction had to be
+  guessed or whose scan was unclear are listed but not selected. PDFs and the inbox accept files up
+  to 20 MB; 30 pages and 10 scanned pages per statement.
 - V3: import auto-detection. Picking a CSV or TSV (directly or from the statement inbox) reads its
   header row and fills in the bank preset, the column mapping and the date format; it says which
   layout it recognised and flags dates that could be month-first or day-first. Nothing is imported
@@ -125,6 +134,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (tooling)
 
+- The V3 browser suites now run under the production headers from `v3/_headers` (the test server
+  previously sent none), so the security policy, including the OCR worker's narrower exception, is
+  exercised by every scenario.
 - The statement inbox browser test used a browser-only global without `window.`, which failed lint
   on main. Lint results in local checks are now read from the exit code.
 

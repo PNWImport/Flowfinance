@@ -1,6 +1,7 @@
 // Feature-page and cross-cutting end-to-end checks for V3. Run: node test/v3/browser-features.mjs [name filter]
 import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   createSuite,
   assert,
@@ -1414,6 +1415,57 @@ await scenario(
     await page.click('#import-form button[type=submit]');
     await expectStatus(page, /2 rows reviewed/);
     assert(/2024-02-03/.test(await text(page, '#preview')), '03/02/2024 should read as 3 February');
+  }
+);
+
+await scenario(
+  'PDF statements and screenshots: text layer, scanned page and image all read on the device',
+  async (page) => {
+    const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+    const expected = [
+      ['2024-01-03', 'CORNER CAFE 1042', 'USD -4.50'],
+      ['2024-01-09', 'CITY WATER UTILITY', 'USD -61.25'],
+      ['2024-01-15', 'PAYROLL ACME INC', 'USD 2,000.00'],
+      ['2024-01-22', 'HARDWARE STORE 7', 'USD -19.99'],
+    ];
+    for (const [account, file, method, timeout] of [
+      ['PDF checking', 'statement-text.pdf', /Read from the PDF's text/, 20000],
+      ['Scan checking', 'statement-scan.pdf', /Read with on-device text recognition/, 120000],
+      [
+        'Photo checking',
+        'statement-screenshot.png',
+        /Read with on-device text recognition/,
+        120000,
+      ],
+    ]) {
+      await go(page, 'accounts');
+      await open(page, 'account-editor');
+      await page.fill('#account-form [name=name]', account);
+      await act(page, () => page.click('#account-form button[type=submit]'), /account created/);
+      await go(page, 'imports');
+      await page.selectOption('#import-form [name=accountId]', { label: `${account} · USD` });
+      await page.setInputFiles('#import-form [name=file]', join(fixtures, file));
+      await expectStatus(page, /statement\. No column mapping needed/);
+      await page.click('#import-form button[type=submit]');
+      await expectStatus(page, /4 rows reviewed from/, { timeout });
+      const summary = await text(page, '#import-summary');
+      assert(method.test(summary), `${file}: wrong method: ${summary}`);
+      assert(
+        /Statement period 2024-01-01 to 2024-01-31/.test(summary),
+        `${file}: period: ${summary}`
+      );
+      const preview = await text(page, '#preview');
+      for (const [date, desc, amount] of expected)
+        assert(
+          preview.includes(date) && preview.includes(desc) && preview.includes(amount),
+          `${file}: missing ${date} ${desc} ${amount} in ${preview}`
+        );
+      assert(!/Beginning balance|Ending balance/.test(preview), `${file}: balance lines imported`);
+      assert(/4 selected/.test(summary), `${file}: all four rows should be ready: ${summary}`);
+      await page.click('#commit-import');
+      await expectStatus(page, /4 rows imported/);
+    }
+    // Every import ran locally: the harness fails this scenario on any request off this origin.
   }
 );
 

@@ -19,7 +19,7 @@ IndexedDB database, so it never touches V2 data. It is a **development preview**
 until release validation is complete.
 
 **What's new in V3:** exact integer money in minor units across 26 currencies, double-entry transfers,
-split transactions and refunds, in-place editing with category suggestions, budget alerts, CSV and OFX/QFX intake that auto-detects the bank layout (Chase, Bank of America, Mint, Robinhood) and learns categories from your history, a statement inbox folder, duplicate detection and per-batch rollback,
+split transactions and refunds, in-place editing with category suggestions, budget alerts, CSV, OFX/QFX, PDF and screenshot intake (bank layout auto-detected for Chase, Bank of America, Mint and Robinhood; scans read by on-device OCR) that learns categories from your history, a statement inbox folder, duplicate detection and per-batch rollback,
 statement coverage tracking, encrypted AES-256-GCM backups, a core-only V2 → V3 migration, recurring
 schedules and goals, cash-flow forecasting and what-if stress tests, Year in Review, FlowTax review,
 a locally encrypted credit-report vault, and savings/CD offer comparison. It has a strict
@@ -58,7 +58,11 @@ V3 follows your system's light or dark setting (Toggle theme overrides it and is
 Regenerate them after UI changes with `npm run docs:screenshots` (writes `docs/screenshots/`).
 
 Deploy by publishing the contents of `v3/` to any static host. `v3/_headers` carries the security
-headers for hosts that support it (e.g. Cloudflare Pages, Netlify).
+headers for hosts that support it (e.g. Cloudflare Pages, Netlify). PDF and screenshot import use
+engines bundled in `v3/vendor/` (pdf.js and Tesseract OCR; see `v3/vendor/README.md`), loaded only
+when such a file is imported. OCR needs `/vendor/tesseract/*` served with the narrower policy in
+`_headers`, which uses Cloudflare Pages' `!` syntax to replace the site-wide one; on hosts that merge
+duplicate policies instead, OCR stops with an explanation and text PDFs still work.
 
 ### Use FlowFinance with a local AI model
 
@@ -77,7 +81,7 @@ install the new release:
 ```bash
 npm run v3:release        # rewrites v3/sw.js digests + cache name and v3/SHA256SUMS
 npm run test:v3           # manifest check + Node unit tests (test/v3/*.test.mjs)
-npm run test:v3:browser   # end-to-end tests, Chromium by default (32 scenarios in test/v3/browser*.mjs)
+npm run test:v3:browser   # end-to-end tests, Chromium by default (33 scenarios in test/v3/browser*.mjs)
 npm run bench:v3 -- 50000 4   # interaction benchmark: 50k entries, 4x CPU slowdown
 ```
 
@@ -285,7 +289,8 @@ Flowfinance/
 ├── redteam_test.py          # Security red team tests
 ├── v3/                      # V3 modular preview (deployable as-is)
 │   ├── index.html, style.css, sw.js, _headers, SHA256SUMS
-│   └── dist/                # ES modules (domain, import, backup, tax, credit, ...)
+│   ├── dist/                # ES modules (domain, import, backup, tax, credit, ...)
+│   └── vendor/              # pdf.js and Tesseract OCR, unmodified, loaded on demand
 ├── test/                    # v2/ browser regression, v3/ unit + browser suites, worker/ tests
 ├── scripts/                 # lint-html, v3-release, v3-version, v3-package, screenshots
 ├── docs/                    # v3-performance.md, screenshots/

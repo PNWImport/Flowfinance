@@ -38,6 +38,13 @@ account or server holding user data.
 - The statement inbox asks for read-only folder access, reads only top-level CSV, TSV, OFX and QFX
   files of 5 MB or less, and never writes, moves or uploads them. The folder handle is kept in its own
   IndexedDB database, outside workspace data and backups, and Forget folder removes it.
+- PDF and image statements are read entirely in the browser with pdf.js (`isEvalSupported: false`)
+  and Tesseract OCR, both vendored unmodified with recorded SHA-256s in `v3/vendor/README.md` and
+  covered by `SHA256SUMS`. Only the OCR worker files under `/vendor/tesseract/` are served with
+  `'wasm-unsafe-eval'`, under a policy otherwise stricter than the page's (`default-src 'none'`);
+  the page keeps `script-src 'self'`. The browser suites run under these headers and fail on any
+  off-origin request. If the OCR engine cannot start (for example because the exception is missing),
+  import stops with an explanation after a time limit rather than hanging.
 - OFX/QFX parsing is text-only (no XML entity expansion beyond the five standard entities and
   numeric references, no external DTDs). Investment, multi-account and foreign-currency records are
   refused rather than guessed at, and only the last 4 digits of the bank account number are kept.

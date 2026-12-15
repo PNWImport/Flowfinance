@@ -25,6 +25,7 @@ import {
   detectMapping,
   detectProfile,
   suggestImport,
+  prepareDocument,
   prepareStatement,
   commitStatement,
   undoStatement,
@@ -43,6 +44,7 @@ import {
 } from '../../v3/dist/planning.js';
 import { reviewTax, latestReviews, taxBasis } from '../../v3/dist/tax.js';
 import { parseOFX, isOFX, decodeOFX } from '../../v3/dist/ofx.js';
+import { parseStatement, findPeriod, money } from '../../v3/dist/statementtext.js';
 import {
   recurringCandidates,
   learnedCategories,
@@ -1058,5 +1060,175 @@ describe('import auto-detection', () => {
       ]
     );
     assert.match(r[4].error, /No amount on this row/);
+  });
+});
+
+// Synthetic pdf.js pages: each line is [y, [x, text], [x, text], ...]; words are ~5 units per character.
+const pdfPage = (...lines) => ({
+  items: lines.flatMap(([y, ...cells]) =>
+    cells.map(([x, str]) => ({ str, x, y, w: str.length * 5, h: 10 }))
+  ),
+});
+const rows = (r) => r.transactions.map((t) => [t.date, t.description, t.amount, t.sign]);
+
+describe('PDF / OCR statement text', () => {
+  test('money tokens need two decimals and read signs and CR/DR markers', () => {
+    assert.deepEqual(money('$1,234.56'), {
+      value: '1234.56',
+      negative: false,
+      credit: false,
+      debit: false,
+    });
+    assert.equal(money('(12.00)').negative, true);
+    assert.equal(money('12.00-').negative, true);
+    assert.equal(money('12.00CR').credit, true);
+    for (const bad of ['12', '12.5', '1,23.45', '(12.00', '2024', '01/05'])
+      assert.equal(money(bad), undefined, bad);
+  });
+  test('statement periods: numeric, named, and across a year end', () => {
+    assert.deepEqual(findPeriod('Statement period 01/01/2024 - 01/31/2024'), {
+      from: '2024-01-01',
+      to: '2024-01-31',
+    });
+    assert.deepEqual(findPeriod('January 1, 2024 through January 31, 2024'), {
+      from: '2024-01-01',
+      to: '2024-01-31',
+    });
+    assert.deepEqual(findPeriod('Dec 15 - Jan 14, 2025'), { from: '2024-12-15', to: '2025-01-14' });
+    assert.equal(findPeriod('no dates here'), undefined);
+  });
+  test('column layout: withdrawals, deposits and balance columns decide the sign', () => {
+    const r = parseStatement([
+      pdfPage(
+        [10, [20, 'Statement period January 1, 2024 through January 31, 2024']],
+        [
+          40,
+          [20, 'Date'],
+          [80, 'Description'],
+          [300, 'Withdrawals'],
+          [380, 'Deposits'],
+          [460, 'Balance'],
+        ],
+        [60, [20, '01/02'], [80, 'Beginning balance'], [460, '1,000.00']],
+        [80, [20, '01/03'], [80, 'CORNER CAFE #12'], [305, '4.50'], [460, '995.50']],
+        [100, [20, '01/15'], [80, 'PAYROLL ACME INC'], [385, '2,000.00'], [460, '2,995.50']],
+        [120, [20, '01/31'], [80, 'Ending balance'], [460, '2,995.50']],
+        [140, [20, 'Total withdrawals'], [305, '4.50']]
+      ),
+    ]);
+    assert.deepEqual(r.period, { from: '2024-01-01', to: '2024-01-31' });
+    assert.deepEqual(rows(r), [
+      ['2024-01-03', 'CORNER CAFE #12', '-4.50', 'column'],
+      ['2024-01-15', 'PAYROLL ACME INC', '2000.00', 'column'],
+    ]);
+  });
+  test('running balance decides the sign when there are no column headers', () => {
+    const r = parseStatement([
+      pdfPage(
+        [10, [20, 'Account activity 03/01/2024 - 03/31/2024']],
+        [30, [20, 'Beginning balance'], [400, '500.00']],
+        [50, [20, '03/04/2024'], [80, 'Grocery Mart'], [330, '45.10'], [400, '454.90']],
+        [70, [20, '03/09/2024'], [80, 'Refund from Shop'], [330, '10.00'], [400, '464.90']]
+      ),
+    ]);
+    assert.deepEqual(rows(r), [
+      ['2024-03-04', 'Grocery Mart', '-45.10', 'balance'],
+      ['2024-03-09', 'Refund from Shop', '10.00', 'balance'],
+    ]);
+  });
+  test('credit card: section headings and printed positive purchases', () => {
+    const r = parseStatement(
+      [
+        pdfPage(
+          [10, [20, 'Opening/Closing Date Dec 15 - Jan 14, 2025']],
+          [30, [20, 'Payments and Other Credits']],
+          [50, [20, 'Dec 20'], [80, 'PAYMENT THANK YOU'], [400, '-250.00']],
+          [70, [20, 'Purchases']],
+          [90, [20, 'Dec 28'], [80, 'BOOK STORE'], [400, '23.99']],
+          [110, [20, 'Jan 3'], [80, 'GAS STATION 55'], [400, '40.00']]
+        ),
+      ],
+      { liability: true }
+    );
+    assert.deepEqual(rows(r), [
+      ['2024-12-20', 'PAYMENT THANK YOU', '250.00', 'sign'],
+      ['2024-12-28', 'BOOK STORE', '-23.99', 'section'],
+      ['2025-01-03', 'GAS STATION 55', '-40.00', 'section'],
+    ]);
+  });
+  test('two dates, CR markers, guesses, day-first dates and missing years', () => {
+    const r = parseStatement(
+      [
+        pdfPage(
+          [10, [20, 'Period 01/02/2024 - 29/02/2024']],
+          [
+            30,
+            [20, '05/02/2024'],
+            [80, '06/02/2024'],
+            [140, 'Interest'],
+            [400, '1.25'],
+            [440, 'CR'],
+          ],
+          [50, [20, '10/02/2024'], [80, 'Mystery'], [400, '9.99']]
+        ),
+      ],
+      { dateOrder: 'dmy' }
+    );
+    assert.deepEqual(rows(r), [
+      ['2024-02-05', 'Interest', '1.25', 'marker'],
+      ['2024-02-10', 'Mystery', '-9.99', 'guess'],
+    ]);
+    const noYear = parseStatement([pdfPage([10, [20, '01/05'], [80, 'Coffee'], [400, '3.00']])]);
+    assert.match(noYear.transactions[0].error, /Year not shown/);
+    const given = parseStatement([pdfPage([10, [20, '01/05'], [80, 'Coffee'], [400, '3.00']])], {
+      period: { from: '2024-01-01', to: '2024-01-31' },
+    });
+    assert.equal(given.transactions[0].date, '2024-01-05');
+  });
+  test('OCR lines carry confidence; unrecognised layouts are refused', () => {
+    const r = parseStatement([
+      {
+        lines: [
+          { y: 5, tokens: [{ t: '01/01/2024-01/31/2024', x0: 0, x1: 100, conf: 95 }] },
+          {
+            y: 10,
+            tokens: [
+              { t: '01/05/2024', x0: 0, x1: 50, conf: 96 },
+              { t: 'Bakery', x0: 60, x1: 100, conf: 90 },
+              { t: '(3.20)', x0: 300, x1: 330, conf: 62 },
+            ],
+          },
+        ],
+      },
+    ]);
+    assert.equal(r.transactions[0].amount, '-3.20');
+    assert.equal(r.transactions[0].lowConfidence, true);
+    assert.throws(
+      () => parseStatement([pdfPage([10, [20, 'Thank you for banking with us']])]),
+      /No transactions found/
+    );
+  });
+  test('prepareDocument flags guessed signs and dedupes against the ledger', async () => {
+    const { w } = ws();
+    const pages = [
+      pdfPage(
+        [10, [20, 'Statement 01/01/2024 - 01/31/2024']],
+        [30, [20, 'Date'], [80, 'Description'], [300, 'Withdrawals'], [380, 'Deposits']],
+        [50, [20, '01/03'], [80, 'Cafe'], [305, '4.50']],
+        [70, [20, 'Notes']],
+        [90, [20, '01/09'], [80, 'Unknown'], [600, '7.00']]
+      ),
+    ];
+    const bytes = new TextEncoder().encode('%PDF-1.7 synthetic');
+    const p = await prepareDocument(w, bytes, 'jan.pdf', 'chk', { pages, method: 'text' });
+    assert.equal(p.meta.profile, 'pdf');
+    assert.equal(p.preview.rows[0].entry.deltaMinor, -450);
+    assert.ok(p.preview.rows.every((r) => r.entry));
+    commitStatement(w, p, [p.preview.rows[0].line]);
+    validate(w);
+    w.revision++;
+    const again = await prepareDocument(w, bytes, 'jan.pdf', 'chk', { pages, method: 'text' });
+    assert.equal(again.preview.rows[0].duplicate, true);
+    assert.equal(again.priorFiles.length, 1);
   });
 });

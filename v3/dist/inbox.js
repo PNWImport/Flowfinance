@@ -3,9 +3,10 @@
  * one-off multi-file pick elsewhere. Files are only read, never written, moved or deleted. The folder
  * handle is kept in its own IndexedDB database so the workspace schema is untouched.
  */
-export const INBOX_EXTENSIONS = /\.(csv|tsv|ofx|qfx)$/i;
+export const INBOX_EXTENSIONS = /\.(csv|tsv|ofx|qfx|pdf)$/i;
 export const MAX_INBOX_FILES = 200;
 export const MAX_FILE_BYTES = 5_000_000;
+export const MAX_PDF_BYTES = 20_000_000;
 const DB = 'flowfinance-v3-inbox', STORE = 'handles', KEY = 'folder';
 export const folderSupported = () => typeof globalThis.showDirectoryPicker === 'function';
 function open() {
@@ -81,7 +82,7 @@ export async function inboxStatus(files, statements = []) {
     const imported = new Map((statements ?? []).filter(b => !b.rolledBack).map(b => [b.sha256, b]));
     const out = [];
     for (const file of files) {
-        if (file.size === 0 || file.size > MAX_FILE_BYTES) {
+        if (file.size === 0 || file.size > (/\.pdf$/i.test(file.name) ? MAX_PDF_BYTES : MAX_FILE_BYTES)) {
             out.push({ file, status: file.size ? 'too-large' : 'empty' });
             continue;
         }

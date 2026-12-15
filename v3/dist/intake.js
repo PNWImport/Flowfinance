@@ -1,7 +1,8 @@
-import { account, assert, dateISO, add, uid, validate } from './domain.js';
+import { account, assert, dateISO, add, uid, validate, liability } from './domain.js';
+import { parseStatement } from './statementtext.js';
 import { parseCSV, previewCSV, previewTable, commitPreview, rollbackImport } from './import.js';
 import { isOFX, decodeOFX, parseOFX } from './ofx.js';
-const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint', 'robinhood', 'ofx'];
+const profiles = ['generic', 'chase-checking', 'chase-card', 'bofa-checking', 'bofa-card', 'mint', 'robinhood', 'ofx', 'pdf', 'image'];
 const normalized = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 export function validateStatements(w) { if (w.statements === undefined)
     return; assert(Array.isArray(w.statements) && w.statements.length <= 10000, 'Invalid statement registry'); const ids = new Set(); for (const b of w.statements) {
@@ -88,6 +89,35 @@ function robinhoodRows(rows) {
         const category = ROBINHOOD_CATEGORIES[code] ?? (/DIV$/.test(code) ? 'Dividends' : row.entry.category);
         return { ...row, entry: { ...row.entry, category }, ...(code === 'BUY' || code === 'SELL' ? { trade: true } : {}) };
     });
+}
+/**
+ * PDF or image statement, already read into positioned words by docread.js (pdf.js text layer or OCR).
+ * `extracted` is { pages, method }. Rows whose sign was guessed or whose OCR confidence is low are
+ * flagged so they are not selected by default.
+ */
+export async function prepareDocument(w, bytes, fileName, accountId, extracted, period, confirmed = false, dateOrder = 'mdy') {
+    assert(bytes.byteLength <= 20_000_000, 'Statement exceeds 20 MB');
+    assert(fileName.length > 0 && fileName.length <= 255, 'Invalid file name');
+    if (period) {
+        dateISO(period.from);
+        dateISO(period.to);
+        assert(period.from <= period.to, 'Invalid statement period');
+    }
+    assert(!confirmed || period, 'Choose a statement period before confirming coverage');
+    const a = account(w, accountId);
+    const parsed = parseStatement(extracted.pages, { liability: liability(a.kind), period, dateOrder });
+    const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))), x => x.toString(16).padStart(2, '0')).join('');
+    const tx = parsed.transactions;
+    let preview = previewTable(w, ['Date', 'Description', 'Amount'], tx.map(t => t.error ? { error: t.error } : [t.date, t.description, t.amount]), accountId, { date: 'Date', description: 'Description', amount: 'Amount', dateFormat: 'iso', positive: 'income' }, 1);
+    preview = { ...preview, rows: preview.rows.map((row, i) => {
+            const t = tx[i];
+            if (row.entry && period && (row.entry.date < period.from || row.entry.date > period.to))
+                return { line: row.line, error: 'Transaction outside declared statement period', duplicate: false };
+            return { ...row, page: t.page, sign: t.sign, ...(t.sign === 'guess' ? { signGuessed: true } : {}), ...(t.lowConfidence ? { lowConfidence: true } : {}) };
+        }) };
+    const profile = extracted.method === 'ocr' && !/\.pdf$/i.test(fileName) ? 'image' : 'pdf';
+    const prior = (w.statements ?? []).filter(b => b.accountId === accountId && !b.rolledBack);
+    return { preview, meta: { accountId, sha256, fileName, profile, importedAt: new Date().toISOString(), rows: preview.rows.length, errors: preview.rows.filter(r => r.error).length, coverageConfirmed: confirmed, ...period }, document: { method: extracted.method, period: parsed.period, skipped: parsed.skipped }, priorFiles: prior.filter(b => b.sha256 === sha256).map(b => b.id), overlaps: period ? prior.filter(b => b.from && b.to && b.from <= period.to && b.to >= period.from) : [] };
 }
 /** OFX/QFX by extension, or by content for files saved without one. */
 export function isOFXFile(fileName, bytes) {
