@@ -18,7 +18,9 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 function b64(buf) {
-  return btoa(String.fromCharCode(...new Uint8Array(buf)));
+  let s = '';
+  for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
+  return btoa(s);
 }
 function bytes(s) {
   return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -119,6 +121,10 @@ export function vaultDisable() {
 export async function vaultChangePassphrase(currentKey, newPassphrase, plaintext) {
   if (newPassphrase.length < 8)
     throw new Error('Use at least 8 characters for your vault passphrase');
+  // Verify the current key is correct before committing a passphrase change.
+  const meta = JSON.parse(localStorage.getItem(VAULT_META_KEY) ?? 'null');
+  if (!meta) throw new Error('Vault not configured');
+  await decryptData(currentKey, meta.iv, meta.ct); // throws DOMException on wrong key
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const newKey = await deriveKey(newPassphrase, salt);
   const { iv, ct } = await encryptData(newKey, enc.encode('FlowFinance:vault:ok'));

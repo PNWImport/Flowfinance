@@ -277,7 +277,16 @@ export async function simplefinUnbindVault(vaultKey) {
  */
 export async function simplefinClaim(setupToken) {
   const decoded = atob(setupToken.trim());
-  const resp = await fetch(decoded, { method: 'POST' });
+  // Validate the decoded claim URL before making any network request.
+  let claimUrl;
+  try {
+    claimUrl = new URL(decoded);
+  } catch {
+    throw new Error('SimpleFIN setup token does not decode to a valid URL.');
+  }
+  if (claimUrl.protocol !== 'https:')
+    throw new Error('SimpleFIN setup token must decode to an https:// URL.');
+  const resp = await fetch(claimUrl.toString(), { method: 'POST' });
   if (!resp.ok) throw new Error(`SimpleFIN claim failed: ${resp.status} ${resp.statusText}`);
   const url = (await resp.text()).trim();
   if (!url.startsWith('https://'))
@@ -316,11 +325,13 @@ export async function simplefinAccounts(accessUrl) {
  * @param {string} startDate   ISO date string YYYY-MM-DD
  */
 export async function simplefinTransactions(accessUrl, accountId, startDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate))
+    throw new Error(`simplefinTransactions: invalid startDate "${startDate}" — expected YYYY-MM-DD`);
+  const ts = new Date(startDate + 'T00:00:00Z').getTime();
+  if (Number.isNaN(ts))
+    throw new Error(`simplefinTransactions: startDate "${startDate}" is not a valid date`);
   const url = new URL('/accounts', withoutCredentials(accessUrl));
-  url.searchParams.set(
-    'start-date',
-    String(Math.floor(new Date(startDate + 'T00:00:00Z').getTime() / 1000))
-  );
+  url.searchParams.set('start-date', String(Math.floor(ts / 1000)));
   const resp = await fetch(url.toString(), { headers: basicAuthHeaders(accessUrl) });
   if (!resp.ok) throw new Error(`SimpleFIN transactions failed: ${resp.status}`);
   const data = await resp.json();
@@ -340,8 +351,11 @@ export async function simplefinTransactions(accessUrl, accountId, startDate) {
 function basicAuthHeaders(accessUrl) {
   const u = new URL(accessUrl);
   if (!u.username) return {};
-  const creds = btoa(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`);
-  return { Authorization: `Basic ${creds}` };
+  // btoa() rejects non-Latin-1; encode to UTF-8 bytes first then base64 each byte.
+  const raw = `${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`;
+  let s = '';
+  for (const b of new TextEncoder().encode(raw)) s += String.fromCharCode(b);
+  return { Authorization: `Basic ${btoa(s)}` };
 }
 
 /** Strip credentials from URL before using it as a fetch target (sent in header instead). */
