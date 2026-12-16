@@ -1571,6 +1571,34 @@
               Enable notifications
             </button>
           </div>
+          <div id="simplefin-settings" class="form-grid">
+            <h3>Bank sync · SimpleFIN Bridge</h3>
+            <p id="simplefin-status">
+              Not connected. Paste a setup token from simplefin.org to link your bank accounts.
+            </p>
+            <p class="muted">
+              SimpleFIN is a user-managed bank aggregator (~$1.50/month, billed directly by
+              SimpleFIN). FlowFinance never sees your bank credentials.
+            </p>
+            <div id="simplefin-token-wrap">
+              <form id="simplefin-claim-form" class="form-grid">
+                <label
+                  >Setup token<input
+                    name="token"
+                    type="password"
+                    autocomplete="off"
+                    required
+                    placeholder="Paste token from simplefin.org/token" /></label
+                ><button id="simplefin-claim-btn" class="primary" type="submit">Connect</button>
+              </form>
+              <p id="simplefin-claim-error" class="lock-error" aria-live="polite"></p>
+            </div>
+            <div id="simplefin-sync-wrap" hidden>
+              <button id="simplefin-sync-btn" type="button" class="primary">Sync now</button>
+              <p id="simplefin-sync-status" aria-live="polite"></p>
+            </div>
+            <button id="simplefin-disconnect-btn" type="button" hidden>Disconnect SimpleFIN</button>
+          </div>
           <article>
             <h2>Move from FlowFinance 2.0 (core only)</h2>
             <p>

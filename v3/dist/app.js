@@ -153,6 +153,15 @@ import {
   requestNotificationPermission,
   runNotificationCheck,
 } from './notify.js';
+import {
+  simplefinStored,
+  simplefinGetUrl,
+  simplefinSetUrl,
+  simplefinClear,
+  simplefinClaim,
+  simplefinAccounts,
+  simplefinTransactions,
+} from './simplefin.js';
 const el = (id) => document.getElementById(id);
 const make = (tag, text = '', cls = '') => {
   const e = document.createElement(tag);
@@ -1511,6 +1520,101 @@ function bindNotifySettings() {
   });
 }
 
+function renderSimplefinSettings() {
+  const wrap = el('simplefin-settings');
+  if (!wrap) return;
+  const connected = simplefinStored();
+  el('simplefin-status').textContent = connected
+    ? 'Connected — your bank accounts sync via SimpleFIN Bridge.'
+    : 'Not connected. Paste a setup token from simplefin.org to link your bank accounts.';
+  el('simplefin-token-wrap').hidden = connected;
+  el('simplefin-sync-wrap').hidden = !connected;
+  el('simplefin-disconnect-btn').hidden = !connected;
+}
+
+function bindSimplefinSettings() {
+  const wrap = el('simplefin-settings');
+  if (!wrap) return;
+
+  // Claim token
+  el('simplefin-claim-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const token = new FormData(e.target).get('token')?.toString().trim() ?? '';
+    if (!token) return;
+    el('simplefin-claim-error').textContent = '';
+    el('simplefin-claim-btn').disabled = true;
+    try {
+      const accessUrl = await simplefinClaim(token);
+      simplefinSetUrl(accessUrl);
+      e.target.reset();
+      renderSimplefinSettings();
+    } catch (err) {
+      el('simplefin-claim-error').textContent = err.message;
+    } finally {
+      el('simplefin-claim-btn').disabled = false;
+    }
+  });
+
+  // Sync now
+  el('simplefin-sync-btn')?.addEventListener('click', async () => {
+    const btn = el('simplefin-sync-btn');
+    btn.disabled = true;
+    el('simplefin-sync-status').textContent = 'Syncing…';
+    try {
+      const accessUrl = simplefinGetUrl();
+      if (!accessUrl) throw new Error('No access URL stored.');
+      const sfAccounts = await simplefinAccounts(accessUrl);
+      const localAccounts = w.accounts ?? [];
+      let imported = 0;
+      for (const sfa of sfAccounts) {
+        // Find a matching local account by name + currency (case-insensitive)
+        const local = localAccounts.find(
+          (a) => a.name.toLowerCase() === sfa.name.toLowerCase() && a.currency === sfa.currency
+        );
+        if (!local) continue;
+        // Pull transactions from 90 days ago
+        const since = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+        const txns = await simplefinTransactions(accessUrl, sfa.id, since);
+        for (const t of txns) {
+          const alreadyIn = (w.entries ?? []).some((e) => e.sourceId === 'sf:' + t.id);
+          if (alreadyIn) continue;
+          const amountMinor = Math.round(parseFloat(t.amount) * 100);
+          const isExpense = amountMinor < 0;
+          await mutate((ws) => {
+            ws.entries.push({
+              id: crypto.randomUUID(),
+              accountId: local.id,
+              date: t.posted,
+              description: t.description || t.memo || 'SimpleFIN import',
+              deltaMinor: amountMinor,
+              kind: isExpense ? 'expense' : 'income',
+              category: '',
+              sourceId: 'sf:' + t.id,
+              batchId: 'sf-sync-' + t.posted.slice(0, 7),
+            });
+          }, null);
+          imported++;
+        }
+      }
+      el('simplefin-sync-status').textContent =
+        imported > 0
+          ? `Synced ${imported} new transaction${imported === 1 ? '' : 's'}.`
+          : 'Up to date — no new transactions.';
+    } catch (err) {
+      el('simplefin-sync-status').textContent = 'Sync failed: ' + err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Disconnect
+  el('simplefin-disconnect-btn')?.addEventListener('click', () => {
+    if (!confirm('Disconnect SimpleFIN? Existing imported transactions are kept.')) return;
+    simplefinClear();
+    renderSimplefinSettings();
+  });
+}
+
 async function init() {
   store = await WorkspaceStore.open();
   w = await store.read();
@@ -2795,6 +2899,8 @@ void init()
     renderVaultSettings();
     bindNotifySettings();
     renderNotifySettings();
+    bindSimplefinSettings();
+    renderSimplefinSettings();
     return startupVault();
   })
   .catch((e) => status(`Startup failed: ${describeError(e)}`, true));

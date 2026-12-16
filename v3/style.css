@@ -1771,3 +1771,13 @@ article > #batches + h2 {
 #notify-settings h3 {
   margin: 0 0 0.5rem;
 }
+#simplefin-settings {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 1.25rem;
+  margin-bottom: 1.5rem;
+}
+#simplefin-settings h3 {
+  margin: 0 0 0.5rem;
+}
