@@ -52,6 +52,7 @@ const browserGlobals = {
   webkitSpeechRecognition: 'readonly',
   XLSX: 'readonly',
   visualViewport: 'readonly',
+  Notification: 'readonly',
   // App globals exposed only via window.* assignment:
   goalTracker: 'readonly',
   netWorthTracker: 'readonly',

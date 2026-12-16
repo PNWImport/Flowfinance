@@ -1,5 +1,16 @@
 import { isPristine } from './lifecycle.js';
 import {
+  vaultEnabled,
+  vaultHasData,
+  vaultEnable,
+  vaultUnlock,
+  vaultSave,
+  vaultLoad,
+  vaultDisable,
+  vaultChangePassphrase,
+  IdleLock,
+} from './vault.js';
+import {
   emptyOpportunities,
   compareOffer,
   saveOffer,
@@ -136,6 +147,12 @@ import {
 import { WorkspaceStore } from './store.js';
 import { encryptBackup, decryptBackup } from './backup.js';
 import { migrateLegacy } from './migration.js';
+import {
+  notificationsSupported,
+  notificationsGranted,
+  requestNotificationPermission,
+  runNotificationCheck,
+} from './notify.js';
 const el = (id) => document.getElementById(id);
 const make = (tag, text = '', cls = '') => {
   const e = document.createElement(tag);
@@ -159,6 +176,9 @@ let store,
   chosen = new Set(),
   migration,
   undo = [];
+let vaultKey = null; // AES-GCM CryptoKey when vault is active, else null
+let idleLock = null;
+const enc_v = new TextEncoder();
 const value = (f, name) => String(f.get(name) ?? '');
 /** Typed amounts may use thousands separators ("2,500.00"). Only well-formed groups are accepted, so "1,50" stays an
  * error rather than a guess; stored values, CSV intake and exports keep the strict domain format. */
@@ -301,6 +321,10 @@ async function mutate(fn, message) {
   render();
   status(message);
   requestPersistence();
+  // Persist to vault snapshot after every write so the encrypted copy stays current.
+  if (vaultKey) vaultSave(vaultKey, enc_v.encode(JSON.stringify(w))).catch(() => {});
+  // Check for budget/bill alerts after every data change.
+  runNotificationCheck(w, new Date().toISOString().slice(0, 10));
   return r.result;
 }
 /** Read-only views derived from one workspace snapshot. `w` is only ever replaced, never mutated in
@@ -1286,6 +1310,207 @@ function bindForm(id, fn) {
     void run(() => fn(new FormData(form), form), form.querySelector('button[type=submit]'));
   });
 }
+// ── Vault / lock screen ───────────────────────────────────────────────────────
+
+async function lockApp() {
+  vaultKey = null;
+  if (idleLock) idleLock.stop();
+  el('lock-screen').hidden = false;
+  document.querySelector('.shell').hidden = true;
+  el('lock-pass').value = '';
+  el('lock-error').hidden = true;
+  el('lock-pass').focus();
+}
+
+async function unlockApp(key) {
+  vaultKey = key;
+  el('lock-screen').hidden = true;
+  document.querySelector('.shell').hidden = false;
+  if (vaultHasData()) {
+    try {
+      const snap = await vaultLoad(key);
+      await store.replace(snap, undefined);
+      w = await store.read();
+      render();
+    } catch (e) {
+      status('Could not load vault snapshot: ' + describeError(e), true);
+    }
+  }
+  if (idleLock) {
+    idleLock.reset();
+  } else {
+    idleLock = new IdleLock(lockApp);
+    for (const ev of ['click', 'keydown', 'pointerdown', 'scroll'])
+      document.addEventListener(ev, () => idleLock?.reset(), { passive: true });
+    idleLock.reset();
+  }
+}
+
+function bindLockScreen() {
+  el('lock-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pass = el('lock-pass').value;
+    const btn = el('lock-form').querySelector('button[type=submit]');
+    btn.disabled = true;
+    btn.textContent = 'Unlocking…';
+    try {
+      const key = await vaultUnlock(pass);
+      await unlockApp(key);
+    } catch {
+      el('lock-error').textContent = 'Wrong passphrase. Try again.';
+      el('lock-error').hidden = false;
+      el('lock-pass').value = '';
+      el('lock-pass').focus();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Unlock';
+    }
+  });
+  el('lock-destroy').addEventListener('click', () => {
+    if (!confirm('This will permanently delete all FlowFinance data on this device. Are you sure?'))
+      return;
+    vaultDisable();
+    localStorage.clear();
+    indexedDB.deleteDatabase('FlowFinanceV3Development');
+    location.reload();
+  });
+}
+
+function bindVaultSetupModal() {
+  el('vault-setup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pass = el('vault-pass-new').value;
+    const confirm2 = el('vault-pass-confirm').value;
+    if (pass !== confirm2) {
+      el('vault-setup-error').textContent = 'Passphrases do not match.';
+      el('vault-setup-error').hidden = false;
+      return;
+    }
+    try {
+      const key = await vaultEnable(pass);
+      vaultKey = key;
+      const snap = enc_v.encode(JSON.stringify(w));
+      await vaultSave(key, snap);
+      el('vault-setup-modal').hidden = true;
+      if (idleLock) {
+        idleLock.reset();
+      } else {
+        idleLock = new IdleLock(lockApp);
+        for (const ev of ['click', 'keydown', 'pointerdown', 'scroll'])
+          document.addEventListener(ev, () => idleLock?.reset(), { passive: true });
+        idleLock.reset();
+      }
+      status('Vault lock enabled. App will lock after 15 minutes of inactivity.');
+      renderVaultSettings();
+    } catch (err) {
+      el('vault-setup-error').textContent = describeError(err);
+      el('vault-setup-error').hidden = false;
+    }
+  });
+  el('vault-setup-skip').addEventListener('click', () => {
+    el('vault-setup-modal').hidden = true;
+  });
+}
+
+function renderVaultSettings() {
+  const enabled = vaultEnabled();
+  el('vault-status').textContent = enabled
+    ? 'Vault lock is active. App locks after 15 minutes of inactivity.'
+    : 'Not enabled — anyone who opens this browser can see your data.';
+  el('vault-enable-btn').hidden = enabled;
+  el('vault-disable-btn').hidden = !enabled;
+}
+
+function bindVaultSettings() {
+  el('vault-enable-btn').addEventListener('click', () => {
+    el('vault-setup-modal').hidden = false;
+    el('vault-pass-new').focus();
+  });
+  el('vault-disable-btn').addEventListener('click', () => {
+    if (!confirm('Remove vault lock? Your data will no longer be encrypted at rest.')) return;
+    vaultDisable();
+    vaultKey = null;
+    if (idleLock) {
+      idleLock.stop();
+      idleLock = null;
+    }
+    status('Vault lock removed.');
+    renderVaultSettings();
+  });
+  el('vault-change-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(el('vault-change-form'));
+    const current = fd.get('current'),
+      next = fd.get('new'),
+      confirm2 = fd.get('confirm');
+    if (next !== confirm2) {
+      status('New passphrases do not match.', true);
+      return;
+    }
+    try {
+      const currentKey = await vaultUnlock(current);
+      const snap = enc_v.encode(JSON.stringify(w));
+      vaultKey = await vaultChangePassphrase(currentKey, next, snap);
+      el('vault-change-wrap').hidden = true;
+      el('vault-change-form').reset();
+      status('Vault passphrase changed.');
+    } catch {
+      status('Current passphrase is wrong.', true);
+    }
+  });
+}
+
+async function startupVault() {
+  bindLockScreen();
+  bindVaultSetupModal();
+  if (vaultEnabled()) {
+    el('lock-screen').hidden = false;
+    document.querySelector('.shell').hidden = true;
+    el('lock-pass').focus();
+  }
+}
+
+function renderNotifySettings() {
+  const btn = el('notify-enable-btn');
+  const status = el('notify-status');
+  if (!notificationsSupported()) {
+    status.textContent = 'Notifications are not supported in this browser.';
+    btn.hidden = true;
+    return;
+  }
+  if (notificationsGranted()) {
+    status.textContent =
+      'Notifications are enabled — budget alerts and upcoming bills will appear as browser notifications.';
+    btn.textContent = 'Send a test notification';
+    btn.hidden = false;
+  } else if (Notification.permission === 'denied') {
+    status.textContent =
+      'Notifications are blocked. Allow them in your browser site settings, then reload.';
+    btn.hidden = true;
+  } else {
+    status.textContent =
+      'Get browser notifications for budget overruns and upcoming recurring bills.';
+    btn.textContent = 'Enable notifications';
+    btn.hidden = false;
+  }
+}
+
+function bindNotifySettings() {
+  const btn = el('notify-enable-btn');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    if (notificationsGranted()) {
+      // Test notification
+      const { notify } = await import('./notify.js');
+      notify('FlowFinance', { body: 'Notifications are working!', tag: 'ff-test' });
+      return;
+    }
+    const granted = await requestNotificationPermission();
+    renderNotifySettings();
+    if (granted) runNotificationCheck(w, new Date().toISOString().slice(0, 10));
+  });
+}
+
 async function init() {
   store = await WorkspaceStore.open();
   w = await store.read();
@@ -2564,7 +2789,15 @@ function bindPlanning() {
       })
   );
 }
-void init().catch((e) => status(`Startup failed: ${describeError(e)}`, true));
+void init()
+  .then(() => {
+    bindVaultSettings();
+    renderVaultSettings();
+    bindNotifySettings();
+    renderNotifySettings();
+    return startupVault();
+  })
+  .catch((e) => status(`Startup failed: ${describeError(e)}`, true));
 function bindIntelligence() {
   for (const id of [
     'future-days',

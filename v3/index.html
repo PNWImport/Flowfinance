@@ -1,42 +1,1668 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="theme-color" content="#087f62"><title>FlowFinance Local · Development</title><link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="manifest" href="manifest.webmanifest"><script src="dist/theme.js"></script><link rel="stylesheet" href="style.css"><script type="module" src="dist/app.js"></script></head><body>
-<a class="skip" href="#main">Skip to content</a><div class="shell"><aside><div class="brand"><span class="logo">F</span><div><strong>FlowFinance</strong><small>LOCAL · V3 PREVIEW</small></div></div><nav aria-label="Main navigation"><span class="nav-label">WORKSPACE</span><button data-page="overview" aria-current="page" data-icon="overview">Overview</button><button data-page="transactions" data-icon="transactions">Transactions</button><button data-page="accounts" data-icon="accounts">Accounts</button><span class="nav-label">PLAN &amp; GROW</span><button data-page="budget" data-icon="budget">Budget</button><button data-page="recurring" data-icon="recurring">Recurring</button><button data-page="goals" data-icon="goals">Goals</button><button data-page="investments" data-icon="investments">Investments</button><button data-page="intelligence" data-icon="intelligence">Flow Intelligence</button><button data-page="decisions" data-icon="decisions">Decision Studio</button><button data-page="reports" data-icon="reports">Reports</button><button data-page="annual" data-icon="reports">Year in Review</button><button data-page="tax" data-icon="tax">FlowTax</button><button data-page="credit" data-icon="credit">FlowCredit</button><span class="nav-label">YOUR DATA</span><button data-page="opportunities" data-icon="reports">Flow Opportunities</button><button data-page="imports" data-icon="imports">Import</button><button data-page="data" data-icon="data">Backup &amp; data</button></nav><div class="aside-footer"><strong>Local workspace</strong><small>No account or bank connection required.</small><button id="theme" type="button">Toggle theme</button></div></aside><main id="main"><header><div><div class="eyebrow">YOUR MONEY. YOUR DATA. YOUR RULES.</div><h1 id="heading">Overview</h1></div><div class="header-actions"><button type="button" id="privacy" aria-pressed="false">Hide amounts</button><button class="primary" type="button" data-go="transactions" data-open="entry-editor">+ Transaction</button></div></header><div id="status" role="status" aria-live="polite"></div><p class="notice">Development preview · Your V2 database is untouched. Use synthetic data until release validation is complete.</p>
-<section id="overview" class="page"><div class="toolbar"><label>Reporting month <input type="month" id="report-month"></label><label class="check"><input type="checkbox" id="all-time"> All time</label><label class="check"><input type="checkbox" id="invest-in-nw"> Include holdings in net worth</label><button id="demo" type="button">Load sample workspace</button></div><div id="welcome" class="welcome"><div><span class="eyebrow">GET STARTED</span><h2>A clearer picture of your money.</h2><p>Start with an account, import transactions, or explore a sample workspace.</p></div><button class="primary" data-go="accounts" data-open="account-editor">Add your first account</button><button data-go="imports">Import your data</button></div><div id="totals" class="metrics"></div><article class="signal-strip"><div><span class="eyebrow">FLOW INTELLIGENCE · ON DEVICE</span><h2>Your next move</h2><p id="signal-summary">Calculating local signals…</p></div><button data-go="intelligence">Explore outlook</button></article><article id="budget-alerts" class="budget-alerts" aria-label="Budget alerts" hidden></article><article id="inbox-nudge" class="inbox-nudge" aria-label="Statements waiting" hidden><div class="section-head"><div><span class="eyebrow">STATEMENT INBOX</span><h2 id="inbox-nudge-title"></h2></div><button type="button" class="text-button" data-go="imports">Open inbox</button></div><div id="inbox-nudge-list"></div></article><div class="overview-grid"><article class="chart-card"><div class="section-head"><div><span class="eyebrow">MONEY IN / OUT</span><h2>Cash flow history</h2></div><label>Currency<select id="chart-currency" class="currency"></select></label></div><div id="cash-chart"></div><div class="legend"><span><i class="legend-income"></i>Income</span><span><i class="legend-expense"></i>Net spending</span></div></article><article><div class="section-head"><h2>Account balances</h2><button class="text-button" data-go="accounts">View all</button></div><div id="overview-balances"></div></article><article><div class="section-head"><h2>Spending by category</h2><button class="text-button" data-go="budget">Budget</button></div><div id="categories"></div></article><article><div class="section-head"><h2>Upcoming activity</h2><button class="text-button" data-go="recurring">View all</button></div><div id="overview-upcoming"></div></article><article><div class="section-head"><h2>Recent transactions</h2><button class="text-button" data-go="transactions">View all</button></div><div id="recent"></div></article><article><div class="section-head"><h2>Goals</h2><button class="text-button" data-go="goals">View all</button></div><div id="overview-goals"></div></article></div></section>
-<section id="accounts" class="page" hidden><details class="editor" id="account-editor"><summary>Add an account</summary><form id="account-form" class="form-grid"><label>Account name<input name="name" required maxlength="100"></label><label>Type<select name="kind"><option value="checking">Checking</option><option value="savings">Savings</option><option value="cash">Cash</option><option value="credit-card">Credit card</option><option value="brokerage">Brokerage</option><option value="retirement">Retirement</option><option value="mortgage">Mortgage</option><option value="loan">Loan</option><option value="asset">Other asset</option><option value="liability">Other liability</option></select></label><label>Currency<select name="currency" class="currency"></select></label><label>Opening balance / debt owed<input name="opening" inputmode="decimal" required value="0"></label><button class="primary" type="submit">Add account</button></form><small>Debt accounts: enter a positive amount owed or a negative opening balance. All balances use signed asset-equivalent values.</small></details><article><h2>Your accounts</h2><div id="account-list"></div></article><article><h2>Reconcile statement</h2><p>Mark transactions cleared in the transaction list, then compare the signed statement balance. No automatic balance adjustment. Reconciliation history records the matched statement at that time; later edits can change the ledger.</p><form id="reconcile-form" class="form-grid"><label>Account<select name="accountId" class="accounts" required></select></label><label>Statement date<input type="date" name="date" required></label><label>Signed statement balance<input name="amount" inputmode="decimal" required></label><button class="primary" type="submit">Reconcile</button></form><div id="reconcile-preview"></div><div id="reconcile-history"></div></article></section>
-<section id="transactions" class="page" hidden><div class="action-row"><button class="primary" data-toggle="entry-editor">+ Add transaction</button><button data-toggle="transfer-editor">Move money</button><button data-go="imports">Import CSV</button></div><details class="editor" id="entry-editor"><summary>New transaction</summary><form id="entry-form" class="form-grid"><label>Account<select name="accountId" class="accounts" required></select></label><label>Type<select name="kind"><option value="expense">Expense</option><option value="income">Income</option><option value="refund">Refund</option></select></label><label>Date<input type="date" name="date" required></label><label>Description<input name="description" required maxlength="200"></label><label>Amount<input name="amount" inputmode="decimal" required></label><label>Category<input name="category" required value="Uncategorized" maxlength="200" list="category-options" autocomplete="off"></label><label class="full">Optional splits (one per line: category, amount)<textarea name="splits" rows="2" placeholder="Groceries, 25.00"></textarea></label><label class="full">Optional note<input name="note" maxlength="2000"></label><p id="entry-edit-note" class="full" hidden>This transaction is cleared, so its account, date and amount are locked. Mark it pending to change them.</p><button class="primary" type="submit">Save transaction</button><button id="cancel-edit" type="button" hidden>Cancel edit</button></form></details><details class="editor" id="transfer-editor"><summary>Transfer between accounts</summary><form id="transfer-form" class="form-grid"><label>From<select name="from" class="accounts" required></select></label><label>To<select name="to" class="accounts" required></select></label><label>Date<input type="date" name="date" required></label><label>Amount<input name="amount" required inputmode="decimal"></label><label>Description<input name="description" value="Transfer" required maxlength="200"></label><button class="primary" type="submit">Transfer</button></form><small>Same-currency transfers, including credit-card payments, do not count as income or spending.</small></details><article><div class="toolbar"><h2>Transactions</h2><label>Search<input id="search" type="search" placeholder="Description or category"></label><label>Account<select id="filter-account"><option value="">All accounts</option></select></label><label>Status<select id="filter-status"><option value="">Any status</option><option value="cleared">Cleared</option><option value="pending">Pending</option></select></label><button id="undo" type="button" disabled>Undo deletion</button></div><div id="entry-list" class="table-wrap"></div><div id="entry-pagination" class="header-actions"></div></article></section>
-<section id="budget" class="page" hidden><article><h2>Monthly category budget</h2><form id="budget-form" class="form-grid"><label>Month<input name="month" type="month" required></label><label>Currency<select name="currency" class="currency"></select></label><label>Category<input name="category" required maxlength="200" list="category-options" autocomplete="off"></label><label>Planned amount<input name="limit" inputmode="decimal" required></label><button class="primary" type="submit">Save budget</button></form></article><article><h2>Planned vs actual</h2><label>Month <input type="month" id="budget-month"></label><div id="budget-list" class="table-wrap"></div></article></section>
-<section id="recurring" class="page" hidden><div class="section-head"><div><h2>Recurring activity</h2><p>Track bills, subscriptions and regular income. Nothing is posted without your approval.</p></div><button class="primary" data-toggle="schedule-editor">+ Add schedule</button></div><details class="editor" id="schedule-editor"><summary>New recurring schedule</summary><form id="schedule-form" class="form-grid"><label>Description<input name="description" required maxlength="200"></label><label>Account<select name="accountId" class="accounts" required></select></label><label>Type<select name="kind"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Category<input name="category" required value="Bills" list="category-options" autocomplete="off"></label><label>Amount<input name="amount" inputmode="decimal" required></label><label>Start date<input name="start" type="date" required></label><label>Frequency<select name="frequency"><option value="monthly">Monthly</option><option value="weekly">Weekly</option><option value="yearly">Yearly</option></select></label><label>End date (optional)<input name="end" type="date"></label><button class="primary" type="submit">Save schedule</button></form></details><div class="grid"><article><h2>Upcoming / due</h2><div id="recurring-list"></div></article><article><h2>Your schedules</h2><div id="schedule-list"></div></article></div></section>
-<section id="goals" class="page" hidden><div class="section-head"><div><h2>Save with intention</h2><p>Goal allocations track progress only; they never move or create money.</p></div><button class="primary" data-toggle="goal-editor">+ New goal</button></div><details class="editor" id="goal-editor"><summary>Create goal</summary><form id="goal-form" class="form-grid"><label>Name<input name="name" maxlength="100" required></label><label>Currency<select name="currency" class="currency"></select></label><label>Target amount<input name="amount" inputmode="decimal" required></label><label>Target date<input type="date" name="date" required></label><button class="primary" type="submit">Create goal</button></form></details><div id="goal-list" class="goal-grid"></div><article><h2>Allocate savings</h2><form id="contribution-form" class="form-grid"><label>Goal<select name="goalId" id="goal-select" required></select></label><label>Amount (negative to release)<input name="amount" inputmode="decimal" required></label><label>Date<input type="date" name="date" required></label><button class="primary" type="submit">Record allocation</button></form></article></section>
-<section id="investments" class="page" hidden><div class="section-head"><div><h2>Holdings</h2><p>Positions worked out from the buys and sells you record or import. No price feed: enter a price yourself, or holdings are shown at the price of their latest trade.</p></div><button class="primary" data-toggle="trade-editor">+ Record trade</button></div><details class="editor" id="trade-editor"><summary>Record a buy or sell</summary><form id="trade-form" class="form-grid"><label>Account<select name="accountId" class="accounts" required></select></label><label>Date<input name="date" type="date" required></label><label>Buy or sell<select name="side"><option value="buy">Buy</option><option value="sell">Sell</option></select></label><label>Symbol<input name="symbol" maxlength="15" placeholder="VTI" autocapitalize="characters" required></label><label>Quantity<input name="quantity" inputmode="decimal" placeholder="1.5" required></label><label>Total paid or received, fees included<input name="total" inputmode="decimal" placeholder="350.00" required></label><button class="primary" type="submit">Save trade</button></form></details><div id="investment-totals" class="metrics"></div><article><h2>Positions</h2><div id="holdings-list" class="table-wrap"></div><form id="price-form" class="form-grid" hidden><label>Symbol<input name="symbol" readonly></label><label>Currency<input name="currency" readonly></label><label>Price per share<input name="price" inputmode="decimal" required></label><label>As of<input name="date" type="date" required></label><button class="primary" type="submit">Save price</button><button type="button" id="price-clear">Use latest trade price</button><button type="button" id="price-cancel">Cancel</button></form><p class="model-note">Cost basis uses the average-cost method per account and symbol. Gains are estimates for planning, not a tax-lot report. Holdings are excluded from net worth by default; use the Overview toggle to include them. Buys and sells are not counted as spending or income.</p></article><article><h2>Trades</h2><div id="trade-list" class="table-wrap"></div></article></section>
-<section id="intelligence" class="page" hidden>
-<div class="future-hero"><div><span class="eyebrow">FLOW INTELLIGENCE / 01</span><h2>See the road ahead.</h2><p>A living financial outlook, not a credit score. Explore possible futures before you make a decision.</p></div><span class="local-pill">On-device · Read only</span></div>
-<div class="future-grid"><article><div class="section-head"><div><span class="eyebrow">WHAT-IF STUDIO</span><h2>Stress-test your cash</h2></div><label>Currency<select id="future-currency" class="currency"></select></label></div>
-<div class="scenario-controls"><label>Horizon<select id="future-days"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">180 days</option><option value="365">1 year</option></select></label><label>Scheduled income reduction <output id="future-income-out">0%</output><input id="future-income" aria-label="Scheduled income reduction, percent" type="range" min="0" max="100" step="5" value="0"></label><label>Scheduled expense increase <output id="future-expense-out">0%</output><input id="future-expense" aria-label="Scheduled expense increase, percent" type="range" min="0" max="200" step="5" value="0"></label><label>Unexpected expense<input id="future-shock" type="text" inputmode="decimal" value="0"></label><label>Charge to<select id="future-account"></select></label><label>On day<input id="future-shock-day" type="number" min="1" max="90" value="7"></label></div>
-<div class="preset-row"><button id="future-reset">Reset</button><button id="future-stress">Income interruption</button><button id="future-inflation">Cost pressure</button></div><p id="future-error" role="status"></p><div id="future-metrics" class="metrics"></div><div id="future-chart"></div><div class="legend"><span><i class="legend-baseline"></i> Scheduled baseline</span><span><i class="legend-stress"></i> Your scenario</span></div><p class="model-note">End-of-day checking, savings and cash only. Recorded future transfers are included. No automatic movement between accounts, unplanned spending, interest, FX or probabilities. Scenarios do not change records.</p><p id="future-overdue" class="model-note"></p><div id="future-accounts"></div></article>
-<article><span class="eyebrow">EXPLAINABLE SIGNALS</span><h2>What deserves attention</h2><p>Every signal has a reason and a place to review it. No AI writes to your ledger.</p><div id="future-insights" class="insight-list"></div><hr><span class="eyebrow">PATTERN DISCOVERY</span><h2>Possible recurring charges</h2><p>Based on dated ledger history; a candidate is not a confirmed subscription. No schedules are created automatically.</p><div id="future-candidates" class="insight-list"></div></article></div></section>
-<section id="decisions" class="page" hidden>
-<div class="future-hero"><div><span class="eyebrow">FLOW INTELLIGENCE / GOVERNED ACTIONS</span><h2>Think ahead. Act with proof.</h2><p>Preview an isolated financial branch, review the impact, then authorize the exact proposed change.</p></div><span class="local-pill">Local · Approval required</span></div>
-<div class="future-grid"><article><span class="eyebrow">01 / PROPOSE</span><h2>Reallocate budget</h2><p>Move planned allocations between categories in the same month and currency. No money moves.</p><form id="decision-budget" class="form-grid"><label>From budget<select id="decision-from" name="from" required></select></label><label>To budget<select id="decision-to" name="to" required></select></label><label>Amount<input name="amount" inputmode="decimal" required></label><button class="primary" type="submit">Preview financial branch</button></form><hr><h2>Verify a recurring payment</h2><p>Only record a payment or deposit you have independently confirmed. This never contacts a bank.</p><div id="decision-due" class="insight-list"></div></article>
-<article><span class="eyebrow">02 / REVIEW &amp; AUTHORIZE</span><h2>Proposed impact</h2><div id="decision-proposal" class="insight-list"></div><p class="model-note">Proposals expire after five minutes. Any workspace change invalidates approval. The receipt covers only this action, not all manual edits.</p></article></div>
-<article><span class="eyebrow">LOCAL EVIDENCE ROUTER</span><h2>Ask your records</h2><p>Exact words are routed to matching ledger entries. No AI service, no fuzzy inference and no data leaves the device.</p><label>Search financial evidence<input id="evidence-text" maxlength="300" placeholder="e.g. grocery or internet"></label><div id="evidence-results"></div></article><article><div class="section-head"><div><span class="eyebrow">03 / EVIDENCE</span><h2>Decision timeline</h2></div><button id="decision-verify">Verify chain</button></div><p>SHA-256 linked receipts record approved actions. This is local integrity evidence, not a digital signature or independent attestation. Save the head separately to detect history truncation.</p><label>Optional saved head<input id="decision-anchor" placeholder="64-character SHA-256 head" maxlength="64" autocomplete="off"></label><p id="decision-chain" role="status"></p><label>Approvals through (optional)<input type="date" id="decision-asof"></label><div id="decision-log" class="table-wrap"></div></article></section>
-<section id="reports" class="page" hidden><article><div class="section-head"><div><span class="eyebrow">PLAN AHEAD</span><h2>Cash flow forecast</h2></div><label>Through date<input type="date" id="forecast-to"></label></div><p>Estimate of aggregate signed account balances (not spendable cash), based on recorded future transactions and active schedules. Excludes unscheduled spending, interest and exchange-rate changes.</p><div id="forecast-totals" class="metrics"></div><div class="table-wrap" id="forecast-events"></div></article><article><div class="section-head"><h2>Monthly cash flow</h2><button id="export-report">Export CSV</button></div><div id="report-history" class="table-wrap"></div></article></section><section id="annual" class="page" hidden><article><div class="section-head"><div><span class="eyebrow">YOUR FINANCIAL MEMORY</span><h2>Year in Review</h2><p>Compare recorded spending across years, by merchant or category. Prior-year periods match the current year-to-date window.</p></div><div class="header-actions"><button id="annual-sample" hidden>Load 10-year synthetic history</button><button id="annual-export">Export comparison CSV</button></div></div><div class="form-grid"><label>Year<input id="annual-year" type="number" min="2" max="9999"></label><label>Currency<select id="annual-currency" class="currency"></select></label><label>Account<select id="annual-account"></select></label><label>Group by<select id="annual-group"><option value="merchant">Merchant</option><option value="category">Category</option></select></label></div><div id="annual-coverage" class="metrics"></div><p>Recorded activity only. Observed months do not prove statement completeness. Transfers are excluded; refunds reduce spending. No tax deductibility is inferred.</p><div id="annual-rows" class="table-wrap"></div></article><article><h2>Merchant &amp; category history</h2><div id="annual-history" class="table-wrap"></div><h2>Transaction evidence</h2><div id="annual-evidence" class="table-wrap"></div></article><article><h2>Category suggestions</h2><p>Uncategorized expenses with at least two earlier matching, consistently categorized transactions. Review before applying; no automatic ledger changes.</p><div id="annual-suggestions" class="table-wrap"></div></article></section><section id="tax" class="page" hidden>
-<div class="future-hero"><div><span class="eyebrow">FLOWTAX · ANNUAL WORKBENCH</span><h2>Make tax season a review, not a reconstruction.</h2><p>Organize your records, allocate business use, and carry your reviewed decisions forward. No automatic deduction claims.</p></div><span class="local-pill">Local · Your records only</span></div>
-<article><div class="toolbar"><label>Year<input id="tax-year" type="number" min="2" step="1"></label><label>Currency<select id="tax-currency" class="currency"></select></label><label>Account<select id="tax-account"></select></label><button type="button" data-go="imports">Import statements</button></div><p id="tax-period" class="model-note"></p><div id="tax-metrics" class="metrics"></div><div id="tax-progress"></div><div id="tax-coverage" class="table-wrap"></div></article>
-<div class="tax-layout"><article><div class="section-head"><div><span class="eyebrow">STEP 1 · REVIEW</span><h2>Expense &amp; refund inbox</h2></div><button id="tax-show-all" type="button">Show all</button></div><div class="toolbar"><label>Find merchant or category<input id="tax-search" type="search" placeholder="Search transactions"></label></div><p id="tax-queue-summary" class="model-note"></p><div id="tax-queue" class="table-wrap"></div><div class="toolbar" id="tax-pages"></div></article>
-<article id="tax-review-panel"><span class="eyebrow">STEP 2 · CLASSIFY</span><h2>Review transaction</h2><div id="tax-evidence"></div><form id="tax-form" hidden><div class="preset-row"><button id="tax-personal" type="button">All personal</button><button id="tax-business" type="button">All business</button><button id="tax-suggestion" type="button" hidden>Use prior review</button></div><label>Business portion (amount)<input name="amount" inputmode="decimal" required></label><p id="tax-remainder" class="model-note"></p><label>Business purpose<textarea name="purpose" maxlength="500" rows="3" placeholder="Describe the business use"></textarea></label><label>Evidence reference (optional)<input name="reference" maxlength="500" placeholder="Receipt ID, mileage log or note"></label><label class="check"><input name="remember" type="checkbox"> Use this expense as a future suggestion</label><p class="model-note">Suggestions never apply automatically. Refunds must be reviewed separately. An allocation is not a deduction.</p><button class="primary" type="submit">Save reviewed allocation</button></form><div id="tax-history"></div></article></div>
-<article><div class="section-head"><div><span class="eyebrow">STEP 3 · EXPORT</span><h2>Annual expense package</h2></div><div class="preset-row"><button id="tax-summary-export" type="button">Summary CSV</button><button id="tax-export" type="button" class="primary">Detailed CSV</button><button id="tax-coverage-export" type="button">Coverage CSV</button></div></div><p>Exports contain reviewed and unresolved amounts, original descriptions and source references. They are plaintext; handle securely. Not a tax return.</p><div id="tax-categories" class="table-wrap"></div></article>
-</section>
-<section id="credit" class="page" hidden>
-<div class="future-hero"><div><span class="eyebrow">FLOWCREDIT · YOUR PRIVATE CREDIT HISTORY</span><h2>Understand your credit. Own your records.</h2><p>Bring saved credit reports from any year, review changes, and prepare evidence. No subscription, bureau API or credential collection.</p></div><span class="local-pill">Encrypted credit vault</span></div>
-<article><div class="section-head"><div><h2>Get your free reports</h2><p>Request reports from each bureau through the official site. Complete identity verification there; save a PDF locally, then import it below.</p></div><a class="credit-link" href="https://www.annualcreditreport.com/" target="_blank" rel="noopener noreferrer">Official free report site ↗</a></div><p class="model-note">Free weekly reports are available through the consumer program. The service controls actual eligibility. FlowFinance does not request reports for you or collect your SSN. Reminder dates are local, not a live bureau check. <a href="https://consumer.ftc.gov/articles/free-credit-reports" target="_blank" rel="noopener noreferrer">FTC guidance ↗</a></p></article>
-<article><div class="section-head"><div><h2 id="credit-vault-heading">Locked credit vault</h2><p id="credit-vault-note">Separate AES-256-GCM encrypted archive.</p></div><button type="button" id="credit-lock" hidden>Lock vault</button></div><form id="credit-unlock" class="form-grid"><label>Credit vault passphrase<input name="pass" type="password" minlength="12" maxlength="1024" autocomplete="off" required></label><button type="submit" class="primary" id="credit-open">Create vault</button></form><div class="preset-row"><button id="credit-export-vault" type="button" hidden>Export encrypted vault</button><button id="credit-delete-locked" type="button" hidden>Delete locked vault</button></div><form id="credit-restore-vault" class="form-grid"><label>Restore encrypted credit archive<input name="file" type="file" accept=".json" required></label><label>Archive passphrase<input name="pass" type="password" minlength="12" maxlength="1024" autocomplete="off" required></label><button type="submit">Authenticate &amp; restore archive</button></form><p class="model-note">Keep this passphrase separately from your workspace backup passphrase. No recovery service. Credit data is decrypted only for an unlocked session. The general ledger is not encrypted at rest. Use synthetic data until browser/security release gates pass.</p></article>
-<div id="credit-workspace" hidden>
-<article><div class="section-head"><div><span class="eyebrow">01 · REFRESH</span><h2>Report freshness</h2></div><form id="credit-refresh" class="toolbar"><label>Reminder interval (days)<input type="number" name="days" min="7" max="365" required value="7"></label><button type="submit">Save interval</button></form></div><div id="credit-freshness" class="metrics"></div><p class="model-note">Calculated from the original report dates, only when FlowCredit is unlocked and the app is open.</p></article>
-<div class="tax-layout"><article><span class="eyebrow">02 · ARCHIVE</span><h2>Bring a report</h2><form id="credit-report-form"><label>Bureau<select name="bureau"><option>Experian</option><option>Equifax</option><option>TransUnion</option></select></label><label>Original report date<input name="date" type="date" required></label><label>Saved PDF (optional, max 2 MB)<input name="pdf" type="file" accept=".pdf,application/pdf"></label><p class="model-note">Archives original bytes and SHA-256 fingerprint. Does not parse or render the PDF. Enter reviewed account and inquiry details below. Full vault limited to 8 MB before encryption.</p><button type="submit" class="primary">Archive report</button></form><div id="credit-sample-wrap" hidden><button id="credit-sample" type="button">Load synthetic credit history</button></div><h3>Report timeline</h3><div id="credit-reports" class="table-wrap"></div></article>
-<article><span class="eyebrow">03 · REVIEW</span><h2>Record evidence</h2><label>Selected report<select id="credit-selected"></select></label><div id="credit-details"></div><form id="credit-observation" hidden><h3>Account observation</h3><label>Account nickname (consistent across reports)<input name="alias" maxlength="100" placeholder="Example card • 1234" required></label><div class="form-grid"><label>Account type<select name="kind"><option value="revolving">Revolving</option><option value="installment">Installment</option><option value="other">Other</option></select></label><label>Status<select name="status"><option value="unknown">Unknown</option><option value="current">Current</option><option value="late">Late</option><option value="closed">Closed</option></select></label><label>Reported balance (USD)<input name="balance" inputmode="decimal" placeholder="Unknown if blank"></label><label>Reported limit (USD)<input name="limit" inputmode="decimal" placeholder="Unknown if blank"></label><label>Account information as of<input name="asOf" type="date" required></label><label>Evidence page<input name="page" type="number" min="1" max="10000" required value="1"></label></div><button type="submit" class="primary">Save reviewed account</button></form><form id="credit-inquiry" hidden><h3>Hard inquiry observation</h3><label>Lender nickname<input name="alias" maxlength="100" required></label><div class="form-grid"><label>Inquiry date<input name="date" type="date" required></label><label>Evidence page<input name="page" type="number" min="1" max="10000" value="1" required></label></div><button type="submit">Save inquiry</button></form></article></div>
-<article><span class="eyebrow">04 · COMPARE</span><h2>What changed?</h2><p>Match accounts using your own consistent nicknames. Differences may reflect reporting lag, partial review or different reporting practices, not errors. A missing observation is not proof of a deleted or new account.</p><div class="form-grid"><label>Baseline report<select id="credit-from"></select></label><label>Comparison report<select id="credit-to"></select></label></div><div id="credit-differences" class="table-wrap"></div></article>
-<article><span class="eyebrow">05 · DISPUTE EVIDENCE</span><h2>Review, document, follow up</h2><p>Prepare a draft for information you believe is inaccurate. Nothing is sent automatically. <a href="https://www.consumerfinance.gov/consumer-tools/credit-reports-and-scores/sample-letters-dispute-credit-report-information/" target="_blank" rel="noopener noreferrer">CFPB sample letters ↗</a></p><form id="credit-case" class="form-grid"><label>Evidence page<input name="page" type="number" min="1" max="10000" value="1" required></label><label>Issue<input name="issue" maxlength="1000" required></label><label>Requested correction<input name="requested" maxlength="1000" required></label><button type="submit">Create dispute draft for selected report</button></form><div id="credit-cases" class="table-wrap"></div><form id="credit-case-update" class="form-grid"><label>Dispute<select name="id" id="credit-case-id"></select></label><label>Update<select name="state"><option value="sent">Mark sent</option><option value="resolved">Mark resolved</option></select></label><label>Actual submission date<input type="date" name="sentOn" required></label><label>Follow-up reminder (optional)<input type="date" name="dueOn"></label><button type="submit">Save dispute status</button></form><p class="model-note">The bureau generally investigates within 30 days, sometimes 45. Set a reminder using the actual submission/receipt information; this is not a legal deadline calculator.</p></article>
-<article><h2>Archive controls</h2><p>Removing a report also removes its local dispute drafts and observations. Previously exported backups or PDFs remain in your possession. Deleting the vault removes its active ciphertext; storage remnants may remain.</p><button id="credit-purge" type="button">Delete entire credit vault</button></article>
-</div></section><section id="opportunities" class="page" hidden><div class="page-intro"><div><p class="eyebrow">DISCOVER · COMPARE · VERIFY</p><h2>Make idle money work harder</h2><p>Independent opportunity research. No commissions, trades, automatic applications or bank credentials.</p></div></div><p id="market-mask" hidden>Opportunity simulations hidden by privacy mode.</p><div id="market-private"><article><h3>Compare your options</h3><p class="muted">USD-only hypothetical estimates. Default values are illustrative. Keep an emergency reserve; verify APY qualifications separately. Your scenario is never sent to a provider.</p><form id="market-scenario" class="form-grid"><label>Cash balance (USD)<input name="balance" inputmode="decimal" value="10000" required></label><label>Reserve (USD)<input name="reserve" inputmode="decimal" value="0" required></label><label>Current APY (%)<input name="rate" inputmode="decimal" value="1" required></label><label>Comparison days<input name="days" type="number" min="1" max="3660" value="365" required></label><label>Qualifying deposits in offer window (USD)<input name="deposit" inputmode="decimal" value="0" required></label><label>Other bonus conditions confirmed?<select name="conditions"><option value="unknown">Unknown</option><option value="yes">Yes, user-confirmed</option><option value="no">No</option></select></label></form><div class="market-actions"><label>Optional ledger balance<select id="market-account"></select></label><button id="market-use-account" type="button">Use account balance</button></div><p id="market-available" role="status"></p><div class="market-actions"><button id="market-sample" type="button">Load illustrative offers</button><label><input type="checkbox" id="market-saved-only"> Shortlist only</label></div></article><div id="market-results" class="market-grid"></div><article><details><summary>Add reviewed bank offer</summary><p>Enter terms from the provider. Do not enter account numbers or personal details. A reviewed snapshot is not independent verification. Fee is total over the comparison horizon. Cap assumes excess stays at current APY.</p><form id="market-offer" class="form-grid"><label>Provider<input name="provider" required maxlength="200"></label><label>Offer name<input name="name" required maxlength="200"></label><label>Product<select name="kind"><option value="savings">Savings</option><option value="cd">CD</option><option value="bonus">Bank bonus</option></select></label><label>Official source URL<input name="source" type="url" required></label><label>Terms reviewed on<input name="observed" type="date" required></label><label>Offer expiration (optional)<input name="expires" type="date"></label><label>APY (%)<input name="apy" required inputmode="decimal"></label><label>Promotion days (0 if none)<input name="promo" type="number" min="0" value="0"></label><label>APY after promotion (blank if unknown)<input name="after" inputmode="decimal"></label><label>Maximum balance for rate (USD)<input name="cap" inputmode="decimal"></label><label>Total fees (USD)<input name="fee" value="0" inputmode="decimal"></label><label>Potential bonus (USD)<input name="bonus" value="0" inputmode="decimal"></label><label>Required qualifying deposits (USD)<input name="deposit" value="0" inputmode="decimal"></label><label>Bonus holding days<input name="hold" type="number" min="0" value="0"></label><label>CD term days (0 if not CD)<input name="term" type="number" min="0" value="0"></label><label>Estimated early exit penalty (USD; blank unknown)<input name="penalty" inputmode="decimal"></label><label>Terms, qualification window and restrictions<textarea name="notes" maxlength="2000"></textarea></label><button type="submit">Save reviewed offer</button></form></details></article><article><h3>Public market evidence</h3><p>Import official SEC submissions JSON or Treasury auction JSON using the optional public-data fetcher. These are user-supplied snapshots, not live market quotes. A filing is not confirmation of an IPO listing.</p><p class="market-actions"><a href="https://www.sec.gov/search-filings/edgar-application-programming-interfaces" target="_blank" rel="noopener noreferrer">SEC EDGAR ↗</a><a href="https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/" target="_blank" rel="noopener noreferrer">Treasury auctions ↗</a><a href="https://banks.data.fdic.gov/bankfind-suite/bankfind" target="_blank" rel="noopener noreferrer">FDIC BankFind ↗</a></p><form id="market-data" class="form-grid"><label>Data type<select name="type"><option value="sec">SEC submissions</option><option value="treasury">Treasury auction results</option></select></label><label>JSON file<input name="file" type="file" accept=".json,application/json" required></label><label>Snapshot date<input name="observed" type="date" required></label><button type="submit">Import public snapshot</button></form><h3>IPO filing evidence</h3><p id="market-filings-date"></p><div id="market-filings" class="table-wrap"></div><h3>Treasury auction history</h3><p id="market-auctions-date"></p><div id="market-auctions" class="table-wrap"></div></article></div></section><section id="imports" class="page" hidden><article id="inbox-card"><span class="eyebrow">STATEMENT INBOX</span><h2>New statements, without the hunt</h2><p>Choose the folder your bank downloads land in, such as Downloads, or drop statements anywhere in FlowFinance. New files are listed here; ones FlowFinance already knows how to read import with one button. The folder is only read: files are never changed, moved or uploaded.</p><p id="inbox-unsupported" class="muted" hidden>This browser cannot keep a folder (Chrome and Edge can). Pick several files at once instead and FlowFinance will show which are new.</p><div class="row-actions"><button id="inbox-choose" type="button">Choose folder</button><button id="inbox-scan" type="button" hidden>Check for new files</button><button id="inbox-forget" type="button" hidden>Forget folder</button><label class="inbox-pick">Or pick files<input id="inbox-files" type="file" multiple accept=".csv,.tsv,.xlsx,.ofx,.qfx,.pdf,text/csv,text/tab-separated-values,application/x-ofx,application/pdf"></label></div><p id="inbox-where" class="muted"></p><div id="inbox-list" class="table-wrap"></div></article><article><span class="eyebrow">FINANCIAL INTAKE</span><h2>Bring your financial history</h2><p>Choose a statement and FlowFinance fills in what it can; you review every row before anything is saved. Reads CSV, tab-separated and Excel (.xlsx) exports, OFX/QFX downloads (often labelled Quicken, Money or Web Connect), and PDF statements, screenshots and photos, which are read on this device with built-in text recognition. Check scanned rows carefully.</p><form id="import-form" class="form-grid"><label>Destination account<select name="accountId" class="accounts" required></select></label><label>Bank export preset<select name="profile"><option value="generic">Generic CSV / TSV</option><option value="chase-checking">Chase checking</option><option value="chase-card">Chase credit card</option><option value="bofa-checking">Bank of America checking</option><option value="bofa-card">Bank of America credit card</option><option value="mint">Mint</option><option value="robinhood">Robinhood account activity</option></select></label><label>Statement file<input name="file" type="file" accept=".csv,.tsv,.xlsx,.ofx,.qfx,.pdf,.png,.jpg,.jpeg,.webp,text/csv,text/tab-separated-values,application/x-ofx,application/pdf,image/png,image/jpeg,image/webp" required></label><details id="import-columns" class="import-columns"><summary>Columns and date format <small id="import-columns-note">· filled in when you choose a file</small></summary><div class="form-grid"><label>Date column<input name="date" value="Date" required></label><label>Description column<input name="description" value="Description" required></label><label>Signed amount column<input name="amount" value="Amount"></label><label>Debit column (instead of amount)<input name="debit"></label><label>Credit column (instead of amount)<input name="credit"></label><label>Direction column (optional)<input name="direction" placeholder="Transaction Type"></label><label>Category column (optional)<input name="category" placeholder="Category"></label><label>Source ID column (optional)<input name="sourceId" placeholder="Transaction ID"></label><label>Date format<select name="dateFormat"><option value="iso">YYYY-MM-DD</option><option value="mdy">MM/DD/YYYY</option><option value="dmy">DD/MM/YYYY</option></select></label><label>Positive amounts mean<select name="positive"><option value="income">Income (money in)</option><option value="expense">Expense (money out)</option></select></label><button id="detect-columns" type="button">Suggest columns again</button></div></details><label>Statement start (optional)<input name="coverageFrom" type="date"></label><label>Statement end (optional)<input name="coverageTo" type="date"></label><label class="check"><input name="coverageConfirmed" type="checkbox"> I confirm this file covers the complete selected period</label><label class="check"><input name="learnCategories" type="checkbox" checked> Fill in categories from my past transactions</label><button type="submit" class="primary">Preview import</button></form><div id="import-summary" aria-live="polite"></div><div id="preview" class="table-wrap"></div><div id="import-pagination" class="header-actions"></div><button type="button" id="commit-import" class="primary" disabled hidden>Import selected rows</button></article><article><h2>Statement coverage</h2><p>User-confirmed periods only, not proof of account completeness. Missing or partially imported files never imply zero spending.</p><label>Coverage year<input id="coverage-year" type="number" min="2" max="9999"></label><div id="statement-registry" class="table-wrap"></div><h2>Source files</h2><div id="statement-sources" class="table-wrap"></div><h2>Import history</h2><div id="batches"></div></article><article><h2>Possible internal transfers</h2><p>Equal and opposite amounts in different accounts within three days are review candidates, not automatically classified transfers. Up to 100 candidates shown. Same-day candidates can be explicitly confirmed. Different posting dates require manual review.</p><div id="transfer-review" class="table-wrap"></div><h2>Reviewed transfer matches</h2><p>Unlink a match before rolling back one of its source batches.</p><div id="matched-transfers" class="table-wrap"></div></article></section><section id="data" class="page" hidden><article><h2>Move from FlowFinance 2.0 (core only)</h2><p>Use the V2 JSON export, not an encrypted V2 backup. All entries need valid account mappings. This does not transfer settings, goals, investments, tax flags or receipts. Keep the original export.</p><form id="migration-form" class="form-grid"><label>V2 JSON export<input name="file" type="file" accept=".json,application/json" required></label><label>Currency for records without currency<select name="currency" class="currency"></select></label><label>Exported balance represents<select name="balanceMode" required><option value="">Choose explicitly</option><option value="current-snapshot">Current balance at export</option><option value="opening-balance">Opening balance before imported transactions</option></select></label><button type="submit">Preview migration</button></form><div id="migration-preview"></div><button id="commit-migration" type="button" disabled>Import into empty V3 workspace</button></article><article><h2>Encrypted V3 backup</h2><p>Backups use AES-256-GCM with PBKDF2. Live IndexedDB storage is not encrypted. Restore replaces the V3 workspace only, after validation. Keep your passphrase safe.</p><form id="backup-form" class="form-grid"><label>Passphrase<input name="pass" type="password" required minlength="12" autocomplete="new-password"></label><button type="submit">Download encrypted backup</button></form><form id="restore-form" class="form-grid"><label>Backup file<input name="file" type="file" required></label><label>Passphrase<input name="pass" type="password" required minlength="12" autocomplete="off"></label><button type="submit">Restore V3 backup</button></form></article><article><h2>Delete active V3 workspace</h2><p>This removes all active V3 ledger records, archived credit data, tax reviews, decisions and opportunity records. Export an encrypted backup first. Other tabs refresh when focused. Previously downloaded files, browser backups and V2 records are not removed. This is logical deletion, not guaranteed secure erasure.</p><form id="reset-workspace" class="form-grid"><label>Type DELETE ALL<input name="confirm" required autocomplete="off" pattern="DELETE ALL"></label><button type="submit">Delete all V3 data</button></form></article></section>
-<footer>FlowFinance Local · 3.0.0-dev.10 · Not production-ready</footer></main></div><datalist id="category-options"></datalist>
-<div id="drop-overlay" class="drop-overlay" aria-hidden="true" hidden><div><strong>Drop to import</strong><small>CSV, Excel, OFX/QFX, PDF or a screenshot of a statement. Read on this device only.</small></div></div></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="theme-color" content="#087f62" />
+    <title>FlowFinance Local · Development</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <script src="dist/theme.js"></script>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="dist/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <div id="lock-screen" hidden>
+      <div class="lock-card">
+        <div class="brand">
+          <span class="logo">F</span>
+          <div><strong>FlowFinance</strong><small>VAULT LOCKED</small></div>
+        </div>
+        <p id="lock-desc">Enter your vault passphrase to open your financial data.</p>
+        <form id="lock-form" autocomplete="on">
+          <label
+            >Passphrase<input
+              id="lock-pass"
+              name="current-password"
+              type="password"
+              autocomplete="current-password"
+              required
+              minlength="8"
+              placeholder="Your vault passphrase"
+          /></label>
+          <button class="primary" type="submit">Unlock</button>
+        </form>
+        <p id="lock-error" class="lock-error" hidden></p>
+        <details class="lock-help">
+          <summary>Forgot your passphrase?</summary>
+          <p>
+            Your vault passphrase is not stored anywhere — it cannot be reset or recovered. You can
+            delete all data and start fresh below.
+          </p>
+          <button id="lock-destroy" type="button" class="danger-button">
+            Delete all data and reset
+          </button>
+        </details>
+      </div>
+    </div>
+    <div
+      id="vault-setup-modal"
+      hidden
+      role="dialog"
+      aria-modal="true"
+      aria-label="Set vault passphrase"
+    >
+      <div class="lock-card">
+        <h2>Protect your financial data</h2>
+        <p>
+          Set a passphrase to lock the app when idle. Your data is encrypted on this device — only
+          you can open it.
+        </p>
+        <form id="vault-setup-form" autocomplete="on">
+          <label
+            >New passphrase (8+ characters)<input
+              id="vault-pass-new"
+              name="new-password"
+              type="password"
+              autocomplete="new-password"
+              required
+              minlength="8"
+              placeholder="Choose a strong passphrase"
+          /></label>
+          <label
+            >Confirm passphrase<input
+              id="vault-pass-confirm"
+              name="new-password"
+              type="password"
+              autocomplete="new-password"
+              required
+              minlength="8"
+              placeholder="Repeat passphrase"
+          /></label>
+          <button class="primary" type="submit">Enable vault lock</button>
+          <button id="vault-setup-skip" type="button">Not now</button>
+        </form>
+        <p id="vault-setup-error" class="lock-error" hidden></p>
+      </div>
+    </div>
+    <div class="shell">
+      <aside>
+        <div class="brand">
+          <span class="logo">F</span>
+          <div><strong>FlowFinance</strong><small>LOCAL · V3 PREVIEW</small></div>
+        </div>
+        <nav aria-label="Main navigation">
+          <span class="nav-label">WORKSPACE</span
+          ><button data-page="overview" aria-current="page" data-icon="overview">Overview</button
+          ><button data-page="transactions" data-icon="transactions">Transactions</button
+          ><button data-page="accounts" data-icon="accounts">Accounts</button
+          ><span class="nav-label">PLAN &amp; GROW</span
+          ><button data-page="budget" data-icon="budget">Budget</button
+          ><button data-page="recurring" data-icon="recurring">Recurring</button
+          ><button data-page="goals" data-icon="goals">Goals</button
+          ><button data-page="investments" data-icon="investments">Investments</button
+          ><button data-page="intelligence" data-icon="intelligence">Flow Intelligence</button
+          ><button data-page="decisions" data-icon="decisions">Decision Studio</button
+          ><button data-page="reports" data-icon="reports">Reports</button
+          ><button data-page="annual" data-icon="reports">Year in Review</button
+          ><button data-page="tax" data-icon="tax">FlowTax</button
+          ><button data-page="credit" data-icon="credit">FlowCredit</button
+          ><span class="nav-label">YOUR DATA</span
+          ><button data-page="opportunities" data-icon="reports">Flow Opportunities</button
+          ><button data-page="imports" data-icon="imports">Import</button
+          ><button data-page="data" data-icon="data">Backup &amp; data</button>
+        </nav>
+        <div class="aside-footer">
+          <strong>Local workspace</strong><small>No account or bank connection required.</small
+          ><button id="theme" type="button">Toggle theme</button>
+        </div>
+      </aside>
+      <main id="main">
+        <header>
+          <div>
+            <div class="eyebrow">YOUR MONEY. YOUR DATA. YOUR RULES.</div>
+            <h1 id="heading">Overview</h1>
+          </div>
+          <div class="header-actions">
+            <button type="button" id="privacy" aria-pressed="false">Hide amounts</button
+            ><button class="primary" type="button" data-go="transactions" data-open="entry-editor">
+              + Transaction
+            </button>
+          </div>
+        </header>
+        <div id="status" role="status" aria-live="polite"></div>
+        <p class="notice">
+          Development preview · Your V2 database is untouched. Use synthetic data until release
+          validation is complete.
+        </p>
+        <section id="overview" class="page">
+          <div class="toolbar">
+            <label>Reporting month <input type="month" id="report-month" /></label
+            ><label class="check"><input type="checkbox" id="all-time" /> All time</label
+            ><label class="check"
+              ><input type="checkbox" id="invest-in-nw" /> Include holdings in net worth</label
+            ><button id="demo" type="button">Load sample workspace</button>
+          </div>
+          <div id="welcome" class="welcome">
+            <div>
+              <span class="eyebrow">GET STARTED</span>
+              <h2>A clearer picture of your money.</h2>
+              <p>Start with an account, import transactions, or explore a sample workspace.</p>
+            </div>
+            <button class="primary" data-go="accounts" data-open="account-editor">
+              Add your first account</button
+            ><button data-go="imports">Import your data</button>
+          </div>
+          <div id="totals" class="metrics"></div>
+          <article class="signal-strip">
+            <div>
+              <span class="eyebrow">FLOW INTELLIGENCE · ON DEVICE</span>
+              <h2>Your next move</h2>
+              <p id="signal-summary">Calculating local signals…</p>
+            </div>
+            <button data-go="intelligence">Explore outlook</button>
+          </article>
+          <article
+            id="budget-alerts"
+            class="budget-alerts"
+            aria-label="Budget alerts"
+            hidden
+          ></article>
+          <article id="inbox-nudge" class="inbox-nudge" aria-label="Statements waiting" hidden>
+            <div class="section-head">
+              <div>
+                <span class="eyebrow">STATEMENT INBOX</span>
+                <h2 id="inbox-nudge-title"></h2>
+              </div>
+              <button type="button" class="text-button" data-go="imports">Open inbox</button>
+            </div>
+            <div id="inbox-nudge-list"></div>
+          </article>
+          <div class="overview-grid">
+            <article class="chart-card">
+              <div class="section-head">
+                <div>
+                  <span class="eyebrow">MONEY IN / OUT</span>
+                  <h2>Cash flow history</h2>
+                </div>
+                <label>Currency<select id="chart-currency" class="currency"></select></label>
+              </div>
+              <div id="cash-chart"></div>
+              <div class="legend">
+                <span><i class="legend-income"></i>Income</span
+                ><span><i class="legend-expense"></i>Net spending</span>
+              </div>
+            </article>
+            <article>
+              <div class="section-head">
+                <h2>Account balances</h2>
+                <button class="text-button" data-go="accounts">View all</button>
+              </div>
+              <div id="overview-balances"></div>
+            </article>
+            <article>
+              <div class="section-head">
+                <h2>Spending by category</h2>
+                <button class="text-button" data-go="budget">Budget</button>
+              </div>
+              <div id="categories"></div>
+            </article>
+            <article>
+              <div class="section-head">
+                <h2>Upcoming activity</h2>
+                <button class="text-button" data-go="recurring">View all</button>
+              </div>
+              <div id="overview-upcoming"></div>
+            </article>
+            <article>
+              <div class="section-head">
+                <h2>Recent transactions</h2>
+                <button class="text-button" data-go="transactions">View all</button>
+              </div>
+              <div id="recent"></div>
+            </article>
+            <article>
+              <div class="section-head">
+                <h2>Goals</h2>
+                <button class="text-button" data-go="goals">View all</button>
+              </div>
+              <div id="overview-goals"></div>
+            </article>
+          </div>
+        </section>
+        <section id="accounts" class="page" hidden>
+          <details class="editor" id="account-editor">
+            <summary>Add an account</summary>
+            <form id="account-form" class="form-grid">
+              <label>Account name<input name="name" required maxlength="100" /></label
+              ><label
+                >Type<select name="kind">
+                  <option value="checking">Checking</option>
+                  <option value="savings">Savings</option>
+                  <option value="cash">Cash</option>
+                  <option value="credit-card">Credit card</option>
+                  <option value="brokerage">Brokerage</option>
+                  <option value="retirement">Retirement</option>
+                  <option value="mortgage">Mortgage</option>
+                  <option value="loan">Loan</option>
+                  <option value="asset">Other asset</option>
+                  <option value="liability">Other liability</option>
+                </select></label
+              ><label>Currency<select name="currency" class="currency"></select></label
+              ><label
+                >Opening balance / debt owed<input
+                  name="opening"
+                  inputmode="decimal"
+                  required
+                  value="0" /></label
+              ><button class="primary" type="submit">Add account</button>
+            </form>
+            <small
+              >Debt accounts: enter a positive amount owed or a negative opening balance. All
+              balances use signed asset-equivalent values.</small
+            >
+          </details>
+          <article>
+            <h2>Your accounts</h2>
+            <div id="account-list"></div>
+          </article>
+          <article>
+            <h2>Reconcile statement</h2>
+            <p>
+              Mark transactions cleared in the transaction list, then compare the signed statement
+              balance. No automatic balance adjustment. Reconciliation history records the matched
+              statement at that time; later edits can change the ledger.
+            </p>
+            <form id="reconcile-form" class="form-grid">
+              <label>Account<select name="accountId" class="accounts" required></select></label
+              ><label>Statement date<input type="date" name="date" required /></label
+              ><label
+                >Signed statement balance<input name="amount" inputmode="decimal" required /></label
+              ><button class="primary" type="submit">Reconcile</button>
+            </form>
+            <div id="reconcile-preview"></div>
+            <div id="reconcile-history"></div>
+          </article>
+        </section>
+        <section id="transactions" class="page" hidden>
+          <div class="action-row">
+            <button class="primary" data-toggle="entry-editor">+ Add transaction</button
+            ><button data-toggle="transfer-editor">Move money</button
+            ><button data-go="imports">Import CSV</button>
+          </div>
+          <details class="editor" id="entry-editor">
+            <summary>New transaction</summary>
+            <form id="entry-form" class="form-grid">
+              <label>Account<select name="accountId" class="accounts" required></select></label
+              ><label
+                >Type<select name="kind">
+                  <option value="expense">Expense</option>
+                  <option value="income">Income</option>
+                  <option value="refund">Refund</option>
+                </select></label
+              ><label>Date<input type="date" name="date" required /></label
+              ><label>Description<input name="description" required maxlength="200" /></label
+              ><label>Amount<input name="amount" inputmode="decimal" required /></label
+              ><label
+                >Category<input
+                  name="category"
+                  required
+                  value="Uncategorized"
+                  maxlength="200"
+                  list="category-options"
+                  autocomplete="off" /></label
+              ><label class="full"
+                >Optional splits (one per line: category, amount)<textarea
+                  name="splits"
+                  rows="2"
+                  placeholder="Groceries, 25.00"
+                ></textarea></label
+              ><label class="full">Optional note<input name="note" maxlength="2000" /></label>
+              <p id="entry-edit-note" class="full" hidden>
+                This transaction is cleared, so its account, date and amount are locked. Mark it
+                pending to change them.
+              </p>
+              <button class="primary" type="submit">Save transaction</button
+              ><button id="cancel-edit" type="button" hidden>Cancel edit</button>
+            </form>
+          </details>
+          <details class="editor" id="transfer-editor">
+            <summary>Transfer between accounts</summary>
+            <form id="transfer-form" class="form-grid">
+              <label>From<select name="from" class="accounts" required></select></label
+              ><label>To<select name="to" class="accounts" required></select></label
+              ><label>Date<input type="date" name="date" required /></label
+              ><label>Amount<input name="amount" required inputmode="decimal" /></label
+              ><label
+                >Description<input
+                  name="description"
+                  value="Transfer"
+                  required
+                  maxlength="200" /></label
+              ><button class="primary" type="submit">Transfer</button>
+            </form>
+            <small
+              >Same-currency transfers, including credit-card payments, do not count as income or
+              spending.</small
+            >
+          </details>
+          <article>
+            <div class="toolbar">
+              <h2>Transactions</h2>
+              <label
+                >Search<input
+                  id="search"
+                  type="search"
+                  placeholder="Description or category" /></label
+              ><label
+                >Account<select id="filter-account">
+                  <option value="">All accounts</option>
+                </select></label
+              ><label
+                >Status<select id="filter-status">
+                  <option value="">Any status</option>
+                  <option value="cleared">Cleared</option>
+                  <option value="pending">Pending</option>
+                </select></label
+              ><button id="undo" type="button" disabled>Undo deletion</button>
+            </div>
+            <div id="entry-list" class="table-wrap"></div>
+            <div id="entry-pagination" class="header-actions"></div>
+          </article>
+        </section>
+        <section id="budget" class="page" hidden>
+          <article>
+            <h2>Monthly category budget</h2>
+            <form id="budget-form" class="form-grid">
+              <label>Month<input name="month" type="month" required /></label
+              ><label>Currency<select name="currency" class="currency"></select></label
+              ><label
+                >Category<input
+                  name="category"
+                  required
+                  maxlength="200"
+                  list="category-options"
+                  autocomplete="off" /></label
+              ><label>Planned amount<input name="limit" inputmode="decimal" required /></label
+              ><button class="primary" type="submit">Save budget</button>
+            </form>
+          </article>
+          <article>
+            <h2>Planned vs actual</h2>
+            <label>Month <input type="month" id="budget-month" /></label>
+            <div id="budget-list" class="table-wrap"></div>
+          </article>
+        </section>
+        <section id="recurring" class="page" hidden>
+          <div class="section-head">
+            <div>
+              <h2>Recurring activity</h2>
+              <p>
+                Track bills, subscriptions and regular income. Nothing is posted without your
+                approval.
+              </p>
+            </div>
+            <button class="primary" data-toggle="schedule-editor">+ Add schedule</button>
+          </div>
+          <details class="editor" id="schedule-editor">
+            <summary>New recurring schedule</summary>
+            <form id="schedule-form" class="form-grid">
+              <label>Description<input name="description" required maxlength="200" /></label
+              ><label>Account<select name="accountId" class="accounts" required></select></label
+              ><label
+                >Type<select name="kind">
+                  <option value="expense">Expense</option>
+                  <option value="income">Income</option>
+                </select></label
+              ><label
+                >Category<input
+                  name="category"
+                  required
+                  value="Bills"
+                  list="category-options"
+                  autocomplete="off" /></label
+              ><label>Amount<input name="amount" inputmode="decimal" required /></label
+              ><label>Start date<input name="start" type="date" required /></label
+              ><label
+                >Frequency<select name="frequency">
+                  <option value="monthly">Monthly</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="yearly">Yearly</option>
+                </select></label
+              ><label>End date (optional)<input name="end" type="date" /></label
+              ><button class="primary" type="submit">Save schedule</button>
+            </form>
+          </details>
+          <div class="grid">
+            <article>
+              <h2>Upcoming / due</h2>
+              <div id="recurring-list"></div>
+            </article>
+            <article>
+              <h2>Your schedules</h2>
+              <div id="schedule-list"></div>
+            </article>
+          </div>
+        </section>
+        <section id="goals" class="page" hidden>
+          <div class="section-head">
+            <div>
+              <h2>Save with intention</h2>
+              <p>Goal allocations track progress only; they never move or create money.</p>
+            </div>
+            <button class="primary" data-toggle="goal-editor">+ New goal</button>
+          </div>
+          <details class="editor" id="goal-editor">
+            <summary>Create goal</summary>
+            <form id="goal-form" class="form-grid">
+              <label>Name<input name="name" maxlength="100" required /></label
+              ><label>Currency<select name="currency" class="currency"></select></label
+              ><label>Target amount<input name="amount" inputmode="decimal" required /></label
+              ><label>Target date<input type="date" name="date" required /></label
+              ><button class="primary" type="submit">Create goal</button>
+            </form>
+          </details>
+          <div id="goal-list" class="goal-grid"></div>
+          <article>
+            <h2>Allocate savings</h2>
+            <form id="contribution-form" class="form-grid">
+              <label>Goal<select name="goalId" id="goal-select" required></select></label
+              ><label
+                >Amount (negative to release)<input
+                  name="amount"
+                  inputmode="decimal"
+                  required /></label
+              ><label>Date<input type="date" name="date" required /></label
+              ><button class="primary" type="submit">Record allocation</button>
+            </form>
+          </article>
+        </section>
+        <section id="investments" class="page" hidden>
+          <div class="section-head">
+            <div>
+              <h2>Holdings</h2>
+              <p>
+                Positions worked out from the buys and sells you record or import. No price feed:
+                enter a price yourself, or holdings are shown at the price of their latest trade.
+              </p>
+            </div>
+            <button class="primary" data-toggle="trade-editor">+ Record trade</button>
+          </div>
+          <details class="editor" id="trade-editor">
+            <summary>Record a buy or sell</summary>
+            <form id="trade-form" class="form-grid">
+              <label>Account<select name="accountId" class="accounts" required></select></label
+              ><label>Date<input name="date" type="date" required /></label
+              ><label
+                >Buy or sell<select name="side">
+                  <option value="buy">Buy</option>
+                  <option value="sell">Sell</option>
+                </select></label
+              ><label
+                >Symbol<input
+                  name="symbol"
+                  maxlength="15"
+                  placeholder="VTI"
+                  autocapitalize="characters"
+                  required /></label
+              ><label
+                >Quantity<input
+                  name="quantity"
+                  inputmode="decimal"
+                  placeholder="1.5"
+                  required /></label
+              ><label
+                >Total paid or received, fees included<input
+                  name="total"
+                  inputmode="decimal"
+                  placeholder="350.00"
+                  required /></label
+              ><button class="primary" type="submit">Save trade</button>
+            </form>
+          </details>
+          <div id="investment-totals" class="metrics"></div>
+          <article>
+            <h2>Positions</h2>
+            <div id="holdings-list" class="table-wrap"></div>
+            <form id="price-form" class="form-grid" hidden>
+              <label>Symbol<input name="symbol" readonly /></label
+              ><label>Currency<input name="currency" readonly /></label
+              ><label>Price per share<input name="price" inputmode="decimal" required /></label
+              ><label>As of<input name="date" type="date" required /></label
+              ><button class="primary" type="submit">Save price</button
+              ><button type="button" id="price-clear">Use latest trade price</button
+              ><button type="button" id="price-cancel">Cancel</button>
+            </form>
+            <p class="model-note">
+              Cost basis uses the average-cost method per account and symbol. Gains are estimates
+              for planning, not a tax-lot report. Holdings are excluded from net worth by default;
+              use the Overview toggle to include them. Buys and sells are not counted as spending or
+              income.
+            </p>
+          </article>
+          <article>
+            <h2>Trades</h2>
+            <div id="trade-list" class="table-wrap"></div>
+          </article>
+        </section>
+        <section id="intelligence" class="page" hidden>
+          <div class="future-hero">
+            <div>
+              <span class="eyebrow">FLOW INTELLIGENCE / 01</span>
+              <h2>See the road ahead.</h2>
+              <p>
+                A living financial outlook, not a credit score. Explore possible futures before you
+                make a decision.
+              </p>
+            </div>
+            <span class="local-pill">On-device · Read only</span>
+          </div>
+          <div class="future-grid">
+            <article>
+              <div class="section-head">
+                <div>
+                  <span class="eyebrow">WHAT-IF STUDIO</span>
+                  <h2>Stress-test your cash</h2>
+                </div>
+                <label>Currency<select id="future-currency" class="currency"></select></label>
+              </div>
+              <div class="scenario-controls">
+                <label
+                  >Horizon<select id="future-days">
+                    <option value="30">30 days</option>
+                    <option value="90" selected>90 days</option>
+                    <option value="180">180 days</option>
+                    <option value="365">1 year</option>
+                  </select></label
+                ><label
+                  >Scheduled income reduction <output id="future-income-out">0%</output
+                  ><input
+                    id="future-income"
+                    aria-label="Scheduled income reduction, percent"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value="0" /></label
+                ><label
+                  >Scheduled expense increase <output id="future-expense-out">0%</output
+                  ><input
+                    id="future-expense"
+                    aria-label="Scheduled expense increase, percent"
+                    type="range"
+                    min="0"
+                    max="200"
+                    step="5"
+                    value="0" /></label
+                ><label
+                  >Unexpected expense<input
+                    id="future-shock"
+                    type="text"
+                    inputmode="decimal"
+                    value="0" /></label
+                ><label>Charge to<select id="future-account"></select></label
+                ><label
+                  >On day<input id="future-shock-day" type="number" min="1" max="90" value="7"
+                /></label>
+              </div>
+              <div class="preset-row">
+                <button id="future-reset">Reset</button
+                ><button id="future-stress">Income interruption</button
+                ><button id="future-inflation">Cost pressure</button>
+              </div>
+              <p id="future-error" role="status"></p>
+              <div id="future-metrics" class="metrics"></div>
+              <div id="future-chart"></div>
+              <div class="legend">
+                <span><i class="legend-baseline"></i> Scheduled baseline</span
+                ><span><i class="legend-stress"></i> Your scenario</span>
+              </div>
+              <p class="model-note">
+                End-of-day checking, savings and cash only. Recorded future transfers are included.
+                No automatic movement between accounts, unplanned spending, interest, FX or
+                probabilities. Scenarios do not change records.
+              </p>
+              <p id="future-overdue" class="model-note"></p>
+              <div id="future-accounts"></div>
+            </article>
+            <article>
+              <span class="eyebrow">EXPLAINABLE SIGNALS</span>
+              <h2>What deserves attention</h2>
+              <p>
+                Every signal has a reason and a place to review it. No AI writes to your ledger.
+              </p>
+              <div id="future-insights" class="insight-list"></div>
+              <hr />
+              <span class="eyebrow">PATTERN DISCOVERY</span>
+              <h2>Possible recurring charges</h2>
+              <p>
+                Based on dated ledger history; a candidate is not a confirmed subscription. No
+                schedules are created automatically.
+              </p>
+              <div id="future-candidates" class="insight-list"></div>
+            </article>
+          </div>
+        </section>
+        <section id="decisions" class="page" hidden>
+          <div class="future-hero">
+            <div>
+              <span class="eyebrow">FLOW INTELLIGENCE / GOVERNED ACTIONS</span>
+              <h2>Think ahead. Act with proof.</h2>
+              <p>
+                Preview an isolated financial branch, review the impact, then authorize the exact
+                proposed change.
+              </p>
+            </div>
+            <span class="local-pill">Local · Approval required</span>
+          </div>
+          <div class="future-grid">
+            <article>
+              <span class="eyebrow">01 / PROPOSE</span>
+              <h2>Reallocate budget</h2>
+              <p>
+                Move planned allocations between categories in the same month and currency. No money
+                moves.
+              </p>
+              <form id="decision-budget" class="form-grid">
+                <label>From budget<select id="decision-from" name="from" required></select></label
+                ><label>To budget<select id="decision-to" name="to" required></select></label
+                ><label>Amount<input name="amount" inputmode="decimal" required /></label
+                ><button class="primary" type="submit">Preview financial branch</button>
+              </form>
+              <hr />
+              <h2>Verify a recurring payment</h2>
+              <p>
+                Only record a payment or deposit you have independently confirmed. This never
+                contacts a bank.
+              </p>
+              <div id="decision-due" class="insight-list"></div>
+            </article>
+            <article>
+              <span class="eyebrow">02 / REVIEW &amp; AUTHORIZE</span>
+              <h2>Proposed impact</h2>
+              <div id="decision-proposal" class="insight-list"></div>
+              <p class="model-note">
+                Proposals expire after five minutes. Any workspace change invalidates approval. The
+                receipt covers only this action, not all manual edits.
+              </p>
+            </article>
+          </div>
+          <article>
+            <span class="eyebrow">LOCAL EVIDENCE ROUTER</span>
+            <h2>Ask your records</h2>
+            <p>
+              Exact words are routed to matching ledger entries. No AI service, no fuzzy inference
+              and no data leaves the device.
+            </p>
+            <label
+              >Search financial evidence<input
+                id="evidence-text"
+                maxlength="300"
+                placeholder="e.g. grocery or internet"
+            /></label>
+            <div id="evidence-results"></div>
+          </article>
+          <article>
+            <div class="section-head">
+              <div>
+                <span class="eyebrow">03 / EVIDENCE</span>
+                <h2>Decision timeline</h2>
+              </div>
+              <button id="decision-verify">Verify chain</button>
+            </div>
+            <p>
+              SHA-256 linked receipts record approved actions. This is local integrity evidence, not
+              a digital signature or independent attestation. Save the head separately to detect
+              history truncation.
+            </p>
+            <label
+              >Optional saved head<input
+                id="decision-anchor"
+                placeholder="64-character SHA-256 head"
+                maxlength="64"
+                autocomplete="off"
+            /></label>
+            <p id="decision-chain" role="status"></p>
+            <label>Approvals through (optional)<input type="date" id="decision-asof" /></label>
+            <div id="decision-log" class="table-wrap"></div>
+          </article>
+        </section>
+        <section id="reports" class="page" hidden>
+          <article>
+            <div class="section-head">
+              <div>
+                <span class="eyebrow">PLAN AHEAD</span>
+                <h2>Cash flow forecast</h2>
+              </div>
+              <label>Through date<input type="date" id="forecast-to" /></label>
+            </div>
+            <p>
+              Estimate of aggregate signed account balances (not spendable cash), based on recorded
+              future transactions and active schedules. Excludes unscheduled spending, interest and
+              exchange-rate changes.
+            </p>
+            <div id="forecast-totals" class="metrics"></div>
+            <div class="table-wrap" id="forecast-events"></div>
+          </article>
+          <article>
+            <div class="section-head">
+              <h2>Monthly cash flow</h2>
+              <button id="export-report">Export CSV</button>
+            </div>
+            <div id="report-history" class="table-wrap"></div>
+          </article>
+        </section>
+        <section id="annual" class="page" hidden>
+          <article>
+            <div class="section-head">
+              <div>
+                <span class="eyebrow">YOUR FINANCIAL MEMORY</span>
+                <h2>Year in Review</h2>
+                <p>
+                  Compare recorded spending across years, by merchant or category. Prior-year
+                  periods match the current year-to-date window.
+                </p>
+              </div>
+              <div class="header-actions">
+                <button id="annual-sample" hidden>Load 10-year synthetic history</button
+                ><button id="annual-export">Export comparison CSV</button>
+              </div>
+            </div>
+            <div class="form-grid">
+              <label>Year<input id="annual-year" type="number" min="2" max="9999" /></label
+              ><label>Currency<select id="annual-currency" class="currency"></select></label
+              ><label>Account<select id="annual-account"></select></label
+              ><label
+                >Group by<select id="annual-group">
+                  <option value="merchant">Merchant</option>
+                  <option value="category">Category</option>
+                </select></label
+              >
+            </div>
+            <div id="annual-coverage" class="metrics"></div>
+            <p>
+              Recorded activity only. Observed months do not prove statement completeness. Transfers
+              are excluded; refunds reduce spending. No tax deductibility is inferred.
+            </p>
+            <div id="annual-rows" class="table-wrap"></div>
+          </article>
+          <article>
+            <h2>Merchant &amp; category history</h2>
+            <div id="annual-history" class="table-wrap"></div>
+            <h2>Transaction evidence</h2>
+            <div id="annual-evidence" class="table-wrap"></div>
+          </article>
+          <article>
+            <h2>Category suggestions</h2>
+            <p>
+              Uncategorized expenses with at least two earlier matching, consistently categorized
+              transactions. Review before applying; no automatic ledger changes.
+            </p>
+            <div id="annual-suggestions" class="table-wrap"></div>
+          </article>
+        </section>
+        <section id="tax" class="page" hidden>
+          <div class="future-hero">
+            <div>
+              <span class="eyebrow">FLOWTAX · ANNUAL WORKBENCH</span>
+              <h2>Make tax season a review, not a reconstruction.</h2>
+              <p>
+                Organize your records, allocate business use, and carry your reviewed decisions
+                forward. No automatic deduction claims.
+              </p>
+            </div>
+            <span class="local-pill">Local · Your records only</span>
+          </div>
+          <article>
+            <div class="toolbar">
+              <label>Year<input id="tax-year" type="number" min="2" step="1" /></label
+              ><label>Currency<select id="tax-currency" class="currency"></select></label
+              ><label>Account<select id="tax-account"></select></label
+              ><button type="button" data-go="imports">Import statements</button>
+            </div>
+            <p id="tax-period" class="model-note"></p>
+            <div id="tax-metrics" class="metrics"></div>
+            <div id="tax-progress"></div>
+            <div id="tax-coverage" class="table-wrap"></div>
+          </article>
+          <div class="tax-layout">
+            <article>
+              <div class="section-head">
+                <div>
+                  <span class="eyebrow">STEP 1 · REVIEW</span>
+                  <h2>Expense &amp; refund inbox</h2>
+                </div>
+                <button id="tax-show-all" type="button">Show all</button>
+              </div>
+              <div class="toolbar">
+                <label
+                  >Find merchant or category<input
+                    id="tax-search"
+                    type="search"
+                    placeholder="Search transactions"
+                /></label>
+              </div>
+              <p id="tax-queue-summary" class="model-note"></p>
+              <div id="tax-queue" class="table-wrap"></div>
+              <div class="toolbar" id="tax-pages"></div>
+            </article>
+            <article id="tax-review-panel">
+              <span class="eyebrow">STEP 2 · CLASSIFY</span>
+              <h2>Review transaction</h2>
+              <div id="tax-evidence"></div>
+              <form id="tax-form" hidden>
+                <div class="preset-row">
+                  <button id="tax-personal" type="button">All personal</button
+                  ><button id="tax-business" type="button">All business</button
+                  ><button id="tax-suggestion" type="button" hidden>Use prior review</button>
+                </div>
+                <label
+                  >Business portion (amount)<input name="amount" inputmode="decimal" required
+                /></label>
+                <p id="tax-remainder" class="model-note"></p>
+                <label
+                  >Business purpose<textarea
+                    name="purpose"
+                    maxlength="500"
+                    rows="3"
+                    placeholder="Describe the business use"
+                  ></textarea></label
+                ><label
+                  >Evidence reference (optional)<input
+                    name="reference"
+                    maxlength="500"
+                    placeholder="Receipt ID, mileage log or note" /></label
+                ><label class="check"
+                  ><input name="remember" type="checkbox" /> Use this expense as a future
+                  suggestion</label
+                >
+                <p class="model-note">
+                  Suggestions never apply automatically. Refunds must be reviewed separately. An
+                  allocation is not a deduction.
+                </p>
+                <button class="primary" type="submit">Save reviewed allocation</button>
+              </form>
+              <div id="tax-history"></div>
+            </article>
+          </div>
+          <article>
+            <div class="section-head">
+              <div>
+                <span class="eyebrow">STEP 3 · EXPORT</span>
+                <h2>Annual expense package</h2>
+              </div>
+              <div class="preset-row">
+                <button id="tax-summary-export" type="button">Summary CSV</button
+                ><button id="tax-export" type="button" class="primary">Detailed CSV</button
+                ><button id="tax-coverage-export" type="button">Coverage CSV</button>
+              </div>
+            </div>
+            <p>
+              Exports contain reviewed and unresolved amounts, original descriptions and source
+              references. They are plaintext; handle securely. Not a tax return.
+            </p>
+            <div id="tax-categories" class="table-wrap"></div>
+          </article>
+        </section>
+        <section id="credit" class="page" hidden>
+          <div class="future-hero">
+            <div>
+              <span class="eyebrow">FLOWCREDIT · YOUR PRIVATE CREDIT HISTORY</span>
+              <h2>Understand your credit. Own your records.</h2>
+              <p>
+                Bring saved credit reports from any year, review changes, and prepare evidence. No
+                subscription, bureau API or credential collection.
+              </p>
+            </div>
+            <span class="local-pill">Encrypted credit vault</span>
+          </div>
+          <article>
+            <div class="section-head">
+              <div>
+                <h2>Get your free reports</h2>
+                <p>
+                  Request reports from each bureau through the official site. Complete identity
+                  verification there; save a PDF locally, then import it below.
+                </p>
+              </div>
+              <a
+                class="credit-link"
+                href="https://www.annualcreditreport.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Official free report site ↗</a
+              >
+            </div>
+            <p class="model-note">
+              Free weekly reports are available through the consumer program. The service controls
+              actual eligibility. FlowFinance does not request reports for you or collect your SSN.
+              Reminder dates are local, not a live bureau check.
+              <a
+                href="https://consumer.ftc.gov/articles/free-credit-reports"
+                target="_blank"
+                rel="noopener noreferrer"
+                >FTC guidance ↗</a
+              >
+            </p>
+          </article>
+          <article>
+            <div class="section-head">
+              <div>
+                <h2 id="credit-vault-heading">Locked credit vault</h2>
+                <p id="credit-vault-note">Separate AES-256-GCM encrypted archive.</p>
+              </div>
+              <button type="button" id="credit-lock" hidden>Lock vault</button>
+            </div>
+            <form id="credit-unlock" class="form-grid">
+              <label
+                >Credit vault passphrase<input
+                  name="pass"
+                  type="password"
+                  minlength="12"
+                  maxlength="1024"
+                  autocomplete="off"
+                  required /></label
+              ><button type="submit" class="primary" id="credit-open">Create vault</button>
+            </form>
+            <div class="preset-row">
+              <button id="credit-export-vault" type="button" hidden>Export encrypted vault</button
+              ><button id="credit-delete-locked" type="button" hidden>Delete locked vault</button>
+            </div>
+            <form id="credit-restore-vault" class="form-grid">
+              <label
+                >Restore encrypted credit archive<input
+                  name="file"
+                  type="file"
+                  accept=".json"
+                  required /></label
+              ><label
+                >Archive passphrase<input
+                  name="pass"
+                  type="password"
+                  minlength="12"
+                  maxlength="1024"
+                  autocomplete="off"
+                  required /></label
+              ><button type="submit">Authenticate &amp; restore archive</button>
+            </form>
+            <p class="model-note">
+              Keep this passphrase separately from your workspace backup passphrase. No recovery
+              service. Credit data is decrypted only for an unlocked session. The general ledger is
+              not encrypted at rest. Use synthetic data until browser/security release gates pass.
+            </p>
+          </article>
+          <div id="credit-workspace" hidden>
+            <article>
+              <div class="section-head">
+                <div>
+                  <span class="eyebrow">01 · REFRESH</span>
+                  <h2>Report freshness</h2>
+                </div>
+                <form id="credit-refresh" class="toolbar">
+                  <label
+                    >Reminder interval (days)<input
+                      type="number"
+                      name="days"
+                      min="7"
+                      max="365"
+                      required
+                      value="7" /></label
+                  ><button type="submit">Save interval</button>
+                </form>
+              </div>
+              <div id="credit-freshness" class="metrics"></div>
+              <p class="model-note">
+                Calculated from the original report dates, only when FlowCredit is unlocked and the
+                app is open.
+              </p>
+            </article>
+            <div class="tax-layout">
+              <article>
+                <span class="eyebrow">02 · ARCHIVE</span>
+                <h2>Bring a report</h2>
+                <form id="credit-report-form">
+                  <label
+                    >Bureau<select name="bureau">
+                      <option>Experian</option>
+                      <option>Equifax</option>
+                      <option>TransUnion</option>
+                    </select></label
+                  ><label>Original report date<input name="date" type="date" required /></label
+                  ><label
+                    >Saved PDF (optional, max 2 MB)<input
+                      name="pdf"
+                      type="file"
+                      accept=".pdf,application/pdf"
+                  /></label>
+                  <p class="model-note">
+                    Archives original bytes and SHA-256 fingerprint. Does not parse or render the
+                    PDF. Enter reviewed account and inquiry details below. Full vault limited to 8
+                    MB before encryption.
+                  </p>
+                  <button type="submit" class="primary">Archive report</button>
+                </form>
+                <div id="credit-sample-wrap" hidden>
+                  <button id="credit-sample" type="button">Load synthetic credit history</button>
+                </div>
+                <h3>Report timeline</h3>
+                <div id="credit-reports" class="table-wrap"></div>
+              </article>
+              <article>
+                <span class="eyebrow">03 · REVIEW</span>
+                <h2>Record evidence</h2>
+                <label>Selected report<select id="credit-selected"></select></label>
+                <div id="credit-details"></div>
+                <form id="credit-observation" hidden>
+                  <h3>Account observation</h3>
+                  <label
+                    >Account nickname (consistent across reports)<input
+                      name="alias"
+                      maxlength="100"
+                      placeholder="Example card • 1234"
+                      required
+                  /></label>
+                  <div class="form-grid">
+                    <label
+                      >Account type<select name="kind">
+                        <option value="revolving">Revolving</option>
+                        <option value="installment">Installment</option>
+                        <option value="other">Other</option>
+                      </select></label
+                    ><label
+                      >Status<select name="status">
+                        <option value="unknown">Unknown</option>
+                        <option value="current">Current</option>
+                        <option value="late">Late</option>
+                        <option value="closed">Closed</option>
+                      </select></label
+                    ><label
+                      >Reported balance (USD)<input
+                        name="balance"
+                        inputmode="decimal"
+                        placeholder="Unknown if blank" /></label
+                    ><label
+                      >Reported limit (USD)<input
+                        name="limit"
+                        inputmode="decimal"
+                        placeholder="Unknown if blank" /></label
+                    ><label
+                      >Account information as of<input name="asOf" type="date" required /></label
+                    ><label
+                      >Evidence page<input
+                        name="page"
+                        type="number"
+                        min="1"
+                        max="10000"
+                        required
+                        value="1"
+                    /></label>
+                  </div>
+                  <button type="submit" class="primary">Save reviewed account</button>
+                </form>
+                <form id="credit-inquiry" hidden>
+                  <h3>Hard inquiry observation</h3>
+                  <label>Lender nickname<input name="alias" maxlength="100" required /></label>
+                  <div class="form-grid">
+                    <label>Inquiry date<input name="date" type="date" required /></label
+                    ><label
+                      >Evidence page<input
+                        name="page"
+                        type="number"
+                        min="1"
+                        max="10000"
+                        value="1"
+                        required
+                    /></label>
+                  </div>
+                  <button type="submit">Save inquiry</button>
+                </form>
+              </article>
+            </div>
+            <article>
+              <span class="eyebrow">04 · COMPARE</span>
+              <h2>What changed?</h2>
+              <p>
+                Match accounts using your own consistent nicknames. Differences may reflect
+                reporting lag, partial review or different reporting practices, not errors. A
+                missing observation is not proof of a deleted or new account.
+              </p>
+              <div class="form-grid">
+                <label>Baseline report<select id="credit-from"></select></label
+                ><label>Comparison report<select id="credit-to"></select></label>
+              </div>
+              <div id="credit-differences" class="table-wrap"></div>
+            </article>
+            <article>
+              <span class="eyebrow">05 · DISPUTE EVIDENCE</span>
+              <h2>Review, document, follow up</h2>
+              <p>
+                Prepare a draft for information you believe is inaccurate. Nothing is sent
+                automatically.
+                <a
+                  href="https://www.consumerfinance.gov/consumer-tools/credit-reports-and-scores/sample-letters-dispute-credit-report-information/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >CFPB sample letters ↗</a
+                >
+              </p>
+              <form id="credit-case" class="form-grid">
+                <label
+                  >Evidence page<input
+                    name="page"
+                    type="number"
+                    min="1"
+                    max="10000"
+                    value="1"
+                    required /></label
+                ><label>Issue<input name="issue" maxlength="1000" required /></label
+                ><label
+                  >Requested correction<input name="requested" maxlength="1000" required /></label
+                ><button type="submit">Create dispute draft for selected report</button>
+              </form>
+              <div id="credit-cases" class="table-wrap"></div>
+              <form id="credit-case-update" class="form-grid">
+                <label>Dispute<select name="id" id="credit-case-id"></select></label
+                ><label
+                  >Update<select name="state">
+                    <option value="sent">Mark sent</option>
+                    <option value="resolved">Mark resolved</option>
+                  </select></label
+                ><label>Actual submission date<input type="date" name="sentOn" required /></label
+                ><label>Follow-up reminder (optional)<input type="date" name="dueOn" /></label
+                ><button type="submit">Save dispute status</button>
+              </form>
+              <p class="model-note">
+                The bureau generally investigates within 30 days, sometimes 45. Set a reminder using
+                the actual submission/receipt information; this is not a legal deadline calculator.
+              </p>
+            </article>
+            <article>
+              <h2>Archive controls</h2>
+              <p>
+                Removing a report also removes its local dispute drafts and observations. Previously
+                exported backups or PDFs remain in your possession. Deleting the vault removes its
+                active ciphertext; storage remnants may remain.
+              </p>
+              <button id="credit-purge" type="button">Delete entire credit vault</button>
+            </article>
+          </div>
+        </section>
+        <section id="opportunities" class="page" hidden>
+          <div class="page-intro">
+            <div>
+              <p class="eyebrow">DISCOVER · COMPARE · VERIFY</p>
+              <h2>Make idle money work harder</h2>
+              <p>
+                Independent opportunity research. No commissions, trades, automatic applications or
+                bank credentials.
+              </p>
+            </div>
+          </div>
+          <p id="market-mask" hidden>Opportunity simulations hidden by privacy mode.</p>
+          <div id="market-private">
+            <article>
+              <h3>Compare your options</h3>
+              <p class="muted">
+                USD-only hypothetical estimates. Default values are illustrative. Keep an emergency
+                reserve; verify APY qualifications separately. Your scenario is never sent to a
+                provider.
+              </p>
+              <form id="market-scenario" class="form-grid">
+                <label
+                  >Cash balance (USD)<input
+                    name="balance"
+                    inputmode="decimal"
+                    value="10000"
+                    required /></label
+                ><label
+                  >Reserve (USD)<input
+                    name="reserve"
+                    inputmode="decimal"
+                    value="0"
+                    required /></label
+                ><label
+                  >Current APY (%)<input
+                    name="rate"
+                    inputmode="decimal"
+                    value="1"
+                    required /></label
+                ><label
+                  >Comparison days<input
+                    name="days"
+                    type="number"
+                    min="1"
+                    max="3660"
+                    value="365"
+                    required /></label
+                ><label
+                  >Qualifying deposits in offer window (USD)<input
+                    name="deposit"
+                    inputmode="decimal"
+                    value="0"
+                    required /></label
+                ><label
+                  >Other bonus conditions confirmed?<select name="conditions">
+                    <option value="unknown">Unknown</option>
+                    <option value="yes">Yes, user-confirmed</option>
+                    <option value="no">No</option>
+                  </select></label
+                >
+              </form>
+              <div class="market-actions">
+                <label>Optional ledger balance<select id="market-account"></select></label
+                ><button id="market-use-account" type="button">Use account balance</button>
+              </div>
+              <p id="market-available" role="status"></p>
+              <div class="market-actions">
+                <button id="market-sample" type="button">Load illustrative offers</button
+                ><label><input type="checkbox" id="market-saved-only" /> Shortlist only</label>
+              </div>
+            </article>
+            <div id="market-results" class="market-grid"></div>
+            <article>
+              <details>
+                <summary>Add reviewed bank offer</summary>
+                <p>
+                  Enter terms from the provider. Do not enter account numbers or personal details. A
+                  reviewed snapshot is not independent verification. Fee is total over the
+                  comparison horizon. Cap assumes excess stays at current APY.
+                </p>
+                <form id="market-offer" class="form-grid">
+                  <label>Provider<input name="provider" required maxlength="200" /></label
+                  ><label>Offer name<input name="name" required maxlength="200" /></label
+                  ><label
+                    >Product<select name="kind">
+                      <option value="savings">Savings</option>
+                      <option value="cd">CD</option>
+                      <option value="bonus">Bank bonus</option>
+                    </select></label
+                  ><label>Official source URL<input name="source" type="url" required /></label
+                  ><label>Terms reviewed on<input name="observed" type="date" required /></label
+                  ><label>Offer expiration (optional)<input name="expires" type="date" /></label
+                  ><label>APY (%)<input name="apy" required inputmode="decimal" /></label
+                  ><label
+                    >Promotion days (0 if none)<input
+                      name="promo"
+                      type="number"
+                      min="0"
+                      value="0" /></label
+                  ><label
+                    >APY after promotion (blank if unknown)<input
+                      name="after"
+                      inputmode="decimal" /></label
+                  ><label
+                    >Maximum balance for rate (USD)<input name="cap" inputmode="decimal" /></label
+                  ><label>Total fees (USD)<input name="fee" value="0" inputmode="decimal" /></label
+                  ><label
+                    >Potential bonus (USD)<input
+                      name="bonus"
+                      value="0"
+                      inputmode="decimal" /></label
+                  ><label
+                    >Required qualifying deposits (USD)<input
+                      name="deposit"
+                      value="0"
+                      inputmode="decimal" /></label
+                  ><label
+                    >Bonus holding days<input name="hold" type="number" min="0" value="0" /></label
+                  ><label
+                    >CD term days (0 if not CD)<input
+                      name="term"
+                      type="number"
+                      min="0"
+                      value="0" /></label
+                  ><label
+                    >Estimated early exit penalty (USD; blank unknown)<input
+                      name="penalty"
+                      inputmode="decimal" /></label
+                  ><label
+                    >Terms, qualification window and restrictions<textarea
+                      name="notes"
+                      maxlength="2000"
+                    ></textarea></label
+                  ><button type="submit">Save reviewed offer</button>
+                </form>
+              </details>
+            </article>
+            <article>
+              <h3>Public market evidence</h3>
+              <p>
+                Import official SEC submissions JSON or Treasury auction JSON using the optional
+                public-data fetcher. These are user-supplied snapshots, not live market quotes. A
+                filing is not confirmation of an IPO listing.
+              </p>
+              <p class="market-actions">
+                <a
+                  href="https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >SEC EDGAR ↗</a
+                ><a
+                  href="https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >Treasury auctions ↗</a
+                ><a
+                  href="https://banks.data.fdic.gov/bankfind-suite/bankfind"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >FDIC BankFind ↗</a
+                >
+              </p>
+              <form id="market-data" class="form-grid">
+                <label
+                  >Data type<select name="type">
+                    <option value="sec">SEC submissions</option>
+                    <option value="treasury">Treasury auction results</option>
+                  </select></label
+                ><label
+                  >JSON file<input
+                    name="file"
+                    type="file"
+                    accept=".json,application/json"
+                    required /></label
+                ><label>Snapshot date<input name="observed" type="date" required /></label
+                ><button type="submit">Import public snapshot</button>
+              </form>
+              <h3>IPO filing evidence</h3>
+              <p id="market-filings-date"></p>
+              <div id="market-filings" class="table-wrap"></div>
+              <h3>Treasury auction history</h3>
+              <p id="market-auctions-date"></p>
+              <div id="market-auctions" class="table-wrap"></div>
+            </article>
+          </div>
+        </section>
+        <section id="imports" class="page" hidden>
+          <article id="inbox-card">
+            <span class="eyebrow">STATEMENT INBOX</span>
+            <h2>New statements, without the hunt</h2>
+            <p>
+              Choose the folder your bank downloads land in, such as Downloads, or drop statements
+              anywhere in FlowFinance. New files are listed here; ones FlowFinance already knows how
+              to read import with one button. The folder is only read: files are never changed,
+              moved or uploaded.
+            </p>
+            <p id="inbox-unsupported" class="muted" hidden>
+              This browser cannot keep a folder (Chrome and Edge can). Pick several files at once
+              instead and FlowFinance will show which are new.
+            </p>
+            <div class="row-actions">
+              <button id="inbox-choose" type="button">Choose folder</button
+              ><button id="inbox-scan" type="button" hidden>Check for new files</button
+              ><button id="inbox-forget" type="button" hidden>Forget folder</button
+              ><label class="inbox-pick"
+                >Or pick files<input
+                  id="inbox-files"
+                  type="file"
+                  multiple
+                  accept=".csv,.tsv,.xlsx,.ofx,.qfx,.pdf,text/csv,text/tab-separated-values,application/x-ofx,application/pdf"
+              /></label>
+            </div>
+            <p id="inbox-where" class="muted"></p>
+            <div id="inbox-list" class="table-wrap"></div>
+          </article>
+          <article>
+            <span class="eyebrow">FINANCIAL INTAKE</span>
+            <h2>Bring your financial history</h2>
+            <p>
+              Choose a statement and FlowFinance fills in what it can; you review every row before
+              anything is saved. Reads CSV, tab-separated and Excel (.xlsx) exports, OFX/QFX
+              downloads (often labelled Quicken, Money or Web Connect), and PDF statements,
+              screenshots and photos, which are read on this device with built-in text recognition.
+              Check scanned rows carefully.
+            </p>
+            <form id="import-form" class="form-grid">
+              <label
+                >Destination account<select
+                  name="accountId"
+                  class="accounts"
+                  required
+                ></select></label
+              ><label
+                >Bank export preset<select name="profile">
+                  <option value="generic">Generic CSV / TSV</option>
+                  <option value="chase-checking">Chase checking</option>
+                  <option value="chase-card">Chase credit card</option>
+                  <option value="bofa-checking">Bank of America checking</option>
+                  <option value="bofa-card">Bank of America credit card</option>
+                  <option value="mint">Mint</option>
+                  <option value="robinhood">Robinhood account activity</option>
+                </select></label
+              ><label
+                >Statement file<input
+                  name="file"
+                  type="file"
+                  accept=".csv,.tsv,.xlsx,.ofx,.qfx,.pdf,.png,.jpg,.jpeg,.webp,text/csv,text/tab-separated-values,application/x-ofx,application/pdf,image/png,image/jpeg,image/webp"
+                  required
+              /></label>
+              <details id="import-columns" class="import-columns">
+                <summary>
+                  Columns and date format
+                  <small id="import-columns-note">· filled in when you choose a file</small>
+                </summary>
+                <div class="form-grid">
+                  <label>Date column<input name="date" value="Date" required /></label
+                  ><label
+                    >Description column<input
+                      name="description"
+                      value="Description"
+                      required /></label
+                  ><label>Signed amount column<input name="amount" value="Amount" /></label
+                  ><label>Debit column (instead of amount)<input name="debit" /></label
+                  ><label>Credit column (instead of amount)<input name="credit" /></label
+                  ><label
+                    >Direction column (optional)<input
+                      name="direction"
+                      placeholder="Transaction Type" /></label
+                  ><label
+                    >Category column (optional)<input
+                      name="category"
+                      placeholder="Category" /></label
+                  ><label
+                    >Source ID column (optional)<input
+                      name="sourceId"
+                      placeholder="Transaction ID" /></label
+                  ><label
+                    >Date format<select name="dateFormat">
+                      <option value="iso">YYYY-MM-DD</option>
+                      <option value="mdy">MM/DD/YYYY</option>
+                      <option value="dmy">DD/MM/YYYY</option>
+                    </select></label
+                  ><label
+                    >Positive amounts mean<select name="positive">
+                      <option value="income">Income (money in)</option>
+                      <option value="expense">Expense (money out)</option>
+                    </select></label
+                  ><button id="detect-columns" type="button">Suggest columns again</button>
+                </div>
+              </details>
+              <label>Statement start (optional)<input name="coverageFrom" type="date" /></label
+              ><label>Statement end (optional)<input name="coverageTo" type="date" /></label
+              ><label class="check"
+                ><input name="coverageConfirmed" type="checkbox" /> I confirm this file covers the
+                complete selected period</label
+              ><label class="check"
+                ><input name="learnCategories" type="checkbox" checked /> Fill in categories from my
+                past transactions</label
+              ><button type="submit" class="primary">Preview import</button>
+            </form>
+            <div id="import-summary" aria-live="polite"></div>
+            <div id="preview" class="table-wrap"></div>
+            <div id="import-pagination" class="header-actions"></div>
+            <button type="button" id="commit-import" class="primary" disabled hidden>
+              Import selected rows
+            </button>
+          </article>
+          <article>
+            <h2>Statement coverage</h2>
+            <p>
+              User-confirmed periods only, not proof of account completeness. Missing or partially
+              imported files never imply zero spending.
+            </p>
+            <label
+              >Coverage year<input id="coverage-year" type="number" min="2" max="9999"
+            /></label>
+            <div id="statement-registry" class="table-wrap"></div>
+            <h2>Source files</h2>
+            <div id="statement-sources" class="table-wrap"></div>
+            <h2>Import history</h2>
+            <div id="batches"></div>
+          </article>
+          <article>
+            <h2>Possible internal transfers</h2>
+            <p>
+              Equal and opposite amounts in different accounts within three days are review
+              candidates, not automatically classified transfers. Up to 100 candidates shown.
+              Same-day candidates can be explicitly confirmed. Different posting dates require
+              manual review.
+            </p>
+            <div id="transfer-review" class="table-wrap"></div>
+            <h2>Reviewed transfer matches</h2>
+            <p>Unlink a match before rolling back one of its source batches.</p>
+            <div id="matched-transfers" class="table-wrap"></div>
+          </article>
+        </section>
+        <section id="data" class="page" hidden>
+          <div id="vault-settings" class="form-grid">
+            <h3>Vault lock</h3>
+            <p id="vault-status">Not enabled — anyone who opens this browser can see your data.</p>
+            <button id="vault-enable-btn" type="button" class="primary">Enable vault lock</button>
+            <div id="vault-change-wrap" hidden>
+              <form id="vault-change-form" class="form-grid">
+                <label
+                  >Current passphrase<input
+                    name="current"
+                    type="password"
+                    autocomplete="current-password"
+                    required
+                    minlength="8" /></label
+                ><label
+                  >New passphrase<input
+                    name="new"
+                    type="password"
+                    autocomplete="new-password"
+                    required
+                    minlength="8" /></label
+                ><label
+                  >Confirm new<input
+                    name="confirm"
+                    type="password"
+                    autocomplete="new-password"
+                    required
+                    minlength="8" /></label
+                ><button class="primary" type="submit">Change passphrase</button
+                ><button type="button" id="vault-change-cancel">Cancel</button>
+              </form>
+            </div>
+            <button id="vault-disable-btn" type="button" hidden>Disable vault lock</button>
+          </div>
+          <div id="notify-settings" class="form-grid">
+            <h3>Notifications</h3>
+            <p id="notify-status">
+              Get browser notifications for budget overruns and upcoming recurring bills.
+            </p>
+            <button id="notify-enable-btn" type="button" class="primary" hidden>
+              Enable notifications
+            </button>
+          </div>
+          <article>
+            <h2>Move from FlowFinance 2.0 (core only)</h2>
+            <p>
+              Use the V2 JSON export, not an encrypted V2 backup. All entries need valid account
+              mappings. This does not transfer settings, goals, investments, tax flags or receipts.
+              Keep the original export.
+            </p>
+            <form id="migration-form" class="form-grid">
+              <label
+                >V2 JSON export<input
+                  name="file"
+                  type="file"
+                  accept=".json,application/json"
+                  required /></label
+              ><label
+                >Currency for records without currency<select
+                  name="currency"
+                  class="currency"
+                ></select></label
+              ><label
+                >Exported balance represents<select name="balanceMode" required>
+                  <option value="">Choose explicitly</option>
+                  <option value="current-snapshot">Current balance at export</option>
+                  <option value="opening-balance">
+                    Opening balance before imported transactions
+                  </option>
+                </select></label
+              ><button type="submit">Preview migration</button>
+            </form>
+            <div id="migration-preview"></div>
+            <button id="commit-migration" type="button" disabled>
+              Import into empty V3 workspace
+            </button>
+          </article>
+          <article>
+            <h2>Encrypted V3 backup</h2>
+            <p>
+              Backups use AES-256-GCM with PBKDF2. Live IndexedDB storage is not encrypted. Restore
+              replaces the V3 workspace only, after validation. Keep your passphrase safe.
+            </p>
+            <form id="backup-form" class="form-grid">
+              <label
+                >Passphrase<input
+                  name="pass"
+                  type="password"
+                  required
+                  minlength="12"
+                  autocomplete="new-password" /></label
+              ><button type="submit">Download encrypted backup</button>
+            </form>
+            <form id="restore-form" class="form-grid">
+              <label>Backup file<input name="file" type="file" required /></label
+              ><label
+                >Passphrase<input
+                  name="pass"
+                  type="password"
+                  required
+                  minlength="12"
+                  autocomplete="off" /></label
+              ><button type="submit">Restore V3 backup</button>
+            </form>
+          </article>
+          <article>
+            <h2>Delete active V3 workspace</h2>
+            <p>
+              This removes all active V3 ledger records, archived credit data, tax reviews,
+              decisions and opportunity records. Export an encrypted backup first. Other tabs
+              refresh when focused. Previously downloaded files, browser backups and V2 records are
+              not removed. This is logical deletion, not guaranteed secure erasure.
+            </p>
+            <form id="reset-workspace" class="form-grid">
+              <label
+                >Type DELETE ALL<input
+                  name="confirm"
+                  required
+                  autocomplete="off"
+                  pattern="DELETE ALL" /></label
+              ><button type="submit">Delete all V3 data</button>
+            </form>
+          </article>
+        </section>
+        <footer>FlowFinance Local · 3.0.0-dev.10 · Not production-ready</footer>
+      </main>
+    </div>
+    <datalist id="category-options"></datalist>
+    <div id="drop-overlay" class="drop-overlay" aria-hidden="true" hidden>
+      <div>
+        <strong>Drop to import</strong
+        ><small
+          >CSV, Excel, OFX/QFX, PDF or a screenshot of a statement. Read on this device only.</small
+        >
+      </div>
+    </div>
+  </body>
+</html>
