@@ -12,7 +12,8 @@ Where FlowFinance stands and what is likely next. Nothing here is a promise or a
 
 - Try the importers on real statements from several banks, especially PDFs and scans, and fix what
   they get wrong.
-- Run the full browser suites on Firefox and WebKit again; recent work was verified on Chromium only.
+- ~~Run the full browser suites on Firefox and WebKit again; recent work was verified on Chromium
+  only.~~ **Done** — 9/9 and 27/27 scenarios pass on Chromium, Firefox and WebKit (December 2026).
 - Put the V3 source in the repository. Today `v3/dist/` is edited directly.
 
 ## Under consideration

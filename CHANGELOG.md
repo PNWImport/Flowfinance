@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (everyday use)
 
+- V3: **More bank presets**. Auto-detect now recognises Wells Fargo (checking and credit card),
+  Schwab (checking and brokerage), Fidelity, Capital One (checking and credit card), Ally checking,
+  SoFi, USAA, Citibank and PNC. A layout confirmed once is still remembered for one-button import
+  regardless of preset; presets only save that first step on a new account.
+- V3: **Include holdings in net worth**. A new checkbox on the Overview toolbar adds the current
+  value of your investment holdings to the net worth figure. The checkbox is off by default;
+  holdings stay out of the number until you opt in.
+- V3: **Transaction notes visible at a glance**. Transactions with a note now show a 📝 indicator
+  in the list; hover to preview the note text without opening the editor.
+
 - V3: **Investments**. A new page works out positions from buys and sells: quantity, average cost,
   cost basis, value, unrealised and realised gain, per account and symbol. Trades are entered by
   hand or read from a Robinhood activity export during a normal import (the cash rows import as

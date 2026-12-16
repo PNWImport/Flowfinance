@@ -1055,6 +1055,44 @@ describe('import auto-detection', () => {
       'robinhood',
       'extra columns in newer exports still match'
     );
+    // New bank presets
+    assert.equal(
+      p(['Date', 'Amount', 'Asterisk', 'Check Number', 'Description']),
+      'wellsfargo-checking'
+    );
+    assert.equal(p(['Date', 'Description', 'Credit', 'Debit']), 'wellsfargo-card');
+    assert.equal(
+      p(['Date', 'Type', 'Check #', 'Description', 'Withdrawal', 'Deposit', 'RunningBalance']),
+      'schwab-checking'
+    );
+    assert.equal(
+      p(['Date', 'Action', 'Symbol', 'Description', 'Quantity', 'Price', 'Amount']),
+      'schwab-brokerage'
+    );
+    assert.equal(p(['Date', 'Transaction', 'Name', 'Memo', 'Amount']), 'fidelity'); // also matches US Bank export format
+    assert.equal(
+      p(['Transaction Date', 'Posted Date', 'Description', 'Debit', 'Credit']),
+      'capitalone-checking'
+    );
+    assert.equal(
+      p([
+        'Transaction Date',
+        'Posted Date',
+        'Card No.',
+        'Description',
+        'Category',
+        'Debit',
+        'Credit',
+      ]),
+      'capitalone-card'
+    );
+    assert.equal(p(['Date', 'Time', 'Amount', 'Type', 'Description']), 'ally-checking');
+    assert.equal(
+      p(['Date', 'Description', 'Original Description', 'Category', 'Amount', 'Status']),
+      'usaa'
+    );
+    assert.equal(p(['Status', 'Date', 'Description', 'Debit', 'Credit']), 'citibank');
+    assert.equal(p(['Date', 'Description', 'Withdrawals', 'Deposits', 'Balance']), 'pnc');
     assert.equal(p(['Date', 'Description', 'Amount']), 'generic');
     assert.equal(
       p([' DATE ', 'description', 'AMOUNT', 'running  bal.']),
