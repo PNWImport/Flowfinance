@@ -18,10 +18,13 @@
     "bench:v3": "node test/v3/bench.mjs",
     "test:browser": "npm run test:v2:browser && npm run test:v3:browser",
     "v3:release": "node scripts/v3-release.mjs",
+    "v3:build": "node scripts/v3-build.mjs",
+    "v3:build:check": "node scripts/v3-build.mjs --dry-run",
     "v3:version": "node scripts/v3-version.mjs",
-    "v3:package": "node scripts/v3-package.mjs",
+    "v3:package": "node scripts/v3-build.mjs && node scripts/v3-package.mjs",
     "serve": "python3 -m http.server 8767 --bind 127.0.0.1",
     "serve:v3": "python3 -m http.server 8768 --bind 127.0.0.1 --directory v3",
+    "serve:v3:prod": "python3 -m http.server 8769 --bind 127.0.0.1 --directory v3-prod",
     "docs:screenshots": "node scripts/screenshots.mjs",
     "test:mcp": "node --test 'test/mcp/*.test.mjs'",
     "mcp": "node mcp/flowfinance-mcp.mjs"
@@ -32,7 +35,8 @@
   "devDependencies": {
     "eslint": "10.17.0",
     "playwright": "1.66.0",
-    "prettier": "3.10.3"
+    "prettier": "3.10.3",
+    "terser": "^5.51.4"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

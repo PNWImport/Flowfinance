@@ -8,7 +8,16 @@ import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
-const root = join(repo, 'v3');
+// Use the minified production build when available; fall back to source tree.
+const prodDir = join(repo, 'v3-prod');
+const srcDir = join(repo, 'v3');
+let root;
+try {
+  await readdir(prodDir);
+  root = prodDir;
+} catch {
+  root = srcDir;
+}
 const out = join(repo, 'dist-release');
 const version = /<footer>FlowFinance Local · ([^ <]+) · /.exec(
   await readFile(join(root, 'index.html'), 'utf8')
