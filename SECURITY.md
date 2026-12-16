@@ -32,6 +32,9 @@ account or server holding user data.
   An XSS scenario injects markup through account names and CSV imports and checks all 14 pages.
 - Backups and the credit vault use AES-256-GCM with PBKDF2-SHA256 (600,000 iterations). Credit vault
   contents are encrypted at rest in IndexedDB; a test checks the stored record for plaintext.
+- The optional app lock uses the same key derivation and cipher. It keeps an encrypted copy of the
+  workspace in localStorage, refuses a wrong passphrase, and re-encrypts that copy on a passphrase
+  change. It refuses to enable over an existing lock (`test/v3/vault-simplefin.test.mjs`).
 - Decision Studio receipts form a SHA-256 hash chain; a tampered chain fails verification and blocks
   backup export.
 - The offline service worker refuses any asset whose SHA-256 does not match the release manifest.
@@ -72,8 +75,12 @@ file, never over the input backup or an existing file; no network access or list
 ## Known limitations
 
 - **The live V3 ledger in IndexedDB is not encrypted.** Anyone with access to the browser profile can
-  read it. Only backups and the credit vault are encrypted. Use device encryption and an OS account
-  password.
+  read it. Only backups, the credit vault and the encrypted copy kept by the app lock are encrypted.
+  Use device encryption and an OS account password.
+- **The app lock has no attempt limit.** Guesses are slowed only by PBKDF2 cost, and the lock does not
+  stop script already running on the page. Choose a long passphrase; the minimum is 8 characters.
+- **The production build is obfuscated, not protected.** Obfuscation makes the code harder to read. It
+  does not hide the behaviour from anyone who runs the page, and no secrets are placed in the bundle.
 - **Deletion is logical, not secure erasure.** Browsers may retain deleted data on disk.
 - **A forgotten passphrase cannot be recovered.** There is no key escrow.
 - **V2 has a weaker CSP** (`'unsafe-inline'`, a CDN for spreadsheet import). V3 does not.

@@ -1,8 +1,8 @@
 /**
  * Local vault lock for FlowFinance V3.
  *
- * When enabled, the workspace is encrypted at rest in IndexedDB under a user passphrase.
- * The app shows a lock screen before init() until the passphrase is accepted.
+ * When enabled, an encrypted copy of the workspace is kept in localStorage and the app shows a
+ * lock screen until the passphrase is accepted. The live IndexedDB store is not encrypted.
  *
  * Key derivation: PBKDF2-SHA256, 600 000 iterations, 32-byte key → AES-256-GCM.
  * The derived key is kept only in memory; nothing is written to disk in plaintext.
@@ -10,7 +10,7 @@
  * The vault is optional: users who do not set a passphrase see no lock screen.
  */
 
-const VAULT_META_KEY = 'ff-v3-vault'; // localStorage: JSON { salt, iv, test } – no key material
+const VAULT_META_KEY = 'ff-v3-vault'; // localStorage: JSON { salt, iv, ct } – no key material
 const VAULT_DATA_KEY = 'ff-v3-vault-data'; // localStorage: base64 encrypted workspace snapshot
 const IDLE_MS = 15 * 60 * 1000; // lock after 15 min idle
 const ITERATIONS = 600_000;
@@ -71,6 +71,7 @@ export function vaultHasData() {
  */
 export async function vaultEnable(passphrase) {
   if (passphrase.length < 8) throw new Error('Use at least 8 characters for your vault passphrase');
+  if (vaultEnabled()) throw new Error('A vault already exists on this device');
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await deriveKey(passphrase, salt);
   const { iv, ct } = await encryptData(key, enc.encode('FlowFinance:vault:ok'));
@@ -117,19 +118,28 @@ export function vaultDisable() {
   localStorage.removeItem(VAULT_DATA_KEY);
 }
 
-/** Change passphrase: re-encrypts the test payload (call vaultSave separately to re-encrypt data). */
+/**
+ * Change passphrase. `plaintext` is the current workspace; it re-encrypts the saved snapshot under
+ * the new key. Both records are encrypted before either is written, so a failure leaves the old
+ * vault intact.
+ */
 export async function vaultChangePassphrase(currentKey, newPassphrase, plaintext) {
   if (newPassphrase.length < 8)
     throw new Error('Use at least 8 characters for your vault passphrase');
-  // Verify the current key is correct before committing a passphrase change.
   const meta = JSON.parse(localStorage.getItem(VAULT_META_KEY) ?? 'null');
   if (!meta) throw new Error('Vault not configured');
+  if (!plaintext && vaultHasData())
+    throw new Error('Pass the current workspace so the saved snapshot can be re-encrypted');
   await decryptData(currentKey, meta.iv, meta.ct); // throws DOMException on wrong key
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const newKey = await deriveKey(newPassphrase, salt);
-  const { iv, ct } = await encryptData(newKey, enc.encode('FlowFinance:vault:ok'));
-  localStorage.setItem(VAULT_META_KEY, JSON.stringify({ salt: b64(salt), iv, ct }));
-  if (plaintext) await vaultSave(newKey, plaintext);
+  const verifier = await encryptData(newKey, enc.encode('FlowFinance:vault:ok'));
+  const snapshot = plaintext ? await encryptData(newKey, plaintext) : null;
+  localStorage.setItem(
+    VAULT_META_KEY,
+    JSON.stringify({ salt: b64(salt), iv: verifier.iv, ct: verifier.ct })
+  );
+  if (snapshot) localStorage.setItem(VAULT_DATA_KEY, JSON.stringify(snapshot));
   return newKey;
 }
 

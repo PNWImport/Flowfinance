@@ -151,6 +151,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - V3 Flow Intelligence: a recurring charge whose expected date has passed now reads "expected
   2026-12-02, not seen yet" instead of "estimated next" with a past date.
 
+### Fixed
+
+- V3 app lock: enabling a lock when one already exists is refused (it used to orphan the saved
+  workspace copy). A passphrase change is refused unless the current workspace is passed, so the saved
+  copy is always re-encrypted; both records are encrypted before either is written.
+- V3 app lock: encrypting a large workspace no longer throws a `RangeError`.
+- V3 Flow Intelligence: insights with an unrecognised kind sorted in an unpredictable order; they now
+  sort after the known kinds.
+
 ### Security
 
 - **V2: AI insights could execute script (XSS).** The reply was inserted as HTML, and it is shaped by
@@ -169,6 +178,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Release engineering
 
+- `npm run v3:build` writes a production copy to `v3-prod/`: Terser minification, then
+  javascript-obfuscator (string arrays, hexadecimal identifiers, and control-flow flattening and
+  dead-code injection in the vault and SimpleFIN modules). Module exports are preserved. The output is
+  generated and not committed. Obfuscation makes the code harder to read; it is not a security boundary.
 - Toolchain pinned in `devDependencies` with a committed lockfile; CI uses `npm ci`.
 - CI runs the V3 browser suites on **Chromium, Firefox and WebKit**, plus worker tests, a format check
   and the V2 browser regression.
@@ -181,6 +194,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- `test/v3/vault-simplefin.test.mjs` (run by `npm run test:v3`): the app lock round trip, wrong
+  passphrase, the three guards above, and the SimpleFIN endpoint path. The guard and endpoint tests
+  fail on the previous code.
 - Three more browser scenarios: reconciliation (pending rows excluded), credit-report PDF evidence
   (header check, SHA-256 fingerprint, encrypted at rest, byte-identical recovery) and SEC/Treasury
   snapshot import (offering forms only, path traversal in document names refused). 25 browser

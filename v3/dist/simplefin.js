@@ -300,7 +300,7 @@ export async function simplefinClaim(setupToken) {
  * @returns {Promise<Array<{id,name,currency,balance,balanceDate,org}>>}
  */
 export async function simplefinAccounts(accessUrl) {
-  const url = new URL('/accounts', withoutCredentials(accessUrl));
+  const url = accountsUrl(accessUrl);
   const resp = await fetch(url.toString(), { headers: basicAuthHeaders(accessUrl) });
   if (resp.status === 403)
     throw new Error(
@@ -326,11 +326,13 @@ export async function simplefinAccounts(accessUrl) {
  */
 export async function simplefinTransactions(accessUrl, accountId, startDate) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate))
-    throw new Error(`simplefinTransactions: invalid startDate "${startDate}" — expected YYYY-MM-DD`);
+    throw new Error(
+      `simplefinTransactions: invalid startDate "${startDate}" — expected YYYY-MM-DD`
+    );
   const ts = new Date(startDate + 'T00:00:00Z').getTime();
   if (Number.isNaN(ts))
     throw new Error(`simplefinTransactions: startDate "${startDate}" is not a valid date`);
-  const url = new URL('/accounts', withoutCredentials(accessUrl));
+  const url = accountsUrl(accessUrl);
   url.searchParams.set('start-date', String(Math.floor(ts / 1000)));
   const resp = await fetch(url.toString(), { headers: basicAuthHeaders(accessUrl) });
   if (!resp.ok) throw new Error(`SimpleFIN transactions failed: ${resp.status}`);
@@ -364,6 +366,13 @@ function withoutCredentials(accessUrl) {
   u.username = '';
   u.password = '';
   return u.toString();
+}
+
+/** The access URL carries a path (e.g. /simplefin); the accounts endpoint is appended to it. */
+function accountsUrl(accessUrl) {
+  const u = new URL(withoutCredentials(accessUrl));
+  u.pathname = `${u.pathname.replace(/\/+$/, '')}/accounts`;
+  return u;
 }
 
 function isoFromUnix(unix) {
