@@ -155,12 +155,16 @@ import {
 } from './notify.js';
 import {
   simplefinStored,
+  simplefinVaultBound,
   simplefinGetUrl,
   simplefinSetUrl,
   simplefinClear,
   simplefinClaim,
   simplefinAccounts,
   simplefinTransactions,
+  simplefinRewrap,
+  simplefinBindVault,
+  simplefinUnbindVault,
 } from './simplefin.js';
 const el = (id) => document.getElementById(id);
 const make = (tag, text = '', cls = '') => {
@@ -1400,6 +1404,8 @@ function bindVaultSetupModal() {
       vaultKey = key;
       const snap = enc_v.encode(JSON.stringify(w));
       await vaultSave(key, snap);
+      // Upgrade any existing SimpleFIN credential to vault-bound storage.
+      await simplefinBindVault(key);
       el('vault-setup-modal').hidden = true;
       if (idleLock) {
         idleLock.reset();
@@ -1411,6 +1417,7 @@ function bindVaultSetupModal() {
       }
       status('Vault lock enabled. App will lock after 15 minutes of inactivity.');
       renderVaultSettings();
+      renderSimplefinSettings();
     } catch (err) {
       el('vault-setup-error').textContent = describeError(err);
       el('vault-setup-error').hidden = false;
@@ -1435,8 +1442,10 @@ function bindVaultSettings() {
     el('vault-setup-modal').hidden = false;
     el('vault-pass-new').focus();
   });
-  el('vault-disable-btn').addEventListener('click', () => {
+  el('vault-disable-btn').addEventListener('click', async () => {
     if (!confirm('Remove vault lock? Your data will no longer be encrypted at rest.')) return;
+    // Downgrade SimpleFIN credential to plain device key before clearing vault key.
+    if (vaultKey) await simplefinUnbindVault(vaultKey);
     vaultDisable();
     vaultKey = null;
     if (idleLock) {
@@ -1445,6 +1454,7 @@ function bindVaultSettings() {
     }
     status('Vault lock removed.');
     renderVaultSettings();
+    renderSimplefinSettings();
   });
   el('vault-change-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1459,7 +1469,10 @@ function bindVaultSettings() {
     try {
       const currentKey = await vaultUnlock(current);
       const snap = enc_v.encode(JSON.stringify(w));
-      vaultKey = await vaultChangePassphrase(currentKey, next, snap);
+      const newKey = await vaultChangePassphrase(currentKey, next, snap);
+      // Re-wrap SimpleFIN device key with the new vault key.
+      await simplefinRewrap(currentKey, newKey);
+      vaultKey = newKey;
       el('vault-change-wrap').hidden = true;
       el('vault-change-form').reset();
       status('Vault passphrase changed.');
@@ -1524,8 +1537,16 @@ function renderSimplefinSettings() {
   const wrap = el('simplefin-settings');
   if (!wrap) return;
   const connected = simplefinStored();
+  const vaultActive = !!vaultKey;
+  const vaultWarning = el('simplefin-vault-warn');
+  if (vaultWarning) {
+    // Warn when storing a live bank credential without vault lock active.
+    vaultWarning.hidden = vaultActive || !connected || simplefinVaultBound();
+  }
   el('simplefin-status').textContent = connected
-    ? 'Connected — your bank accounts sync via SimpleFIN Bridge.'
+    ? simplefinVaultBound()
+      ? 'Connected · vault-locked — your credential is encrypted and requires vault unlock.'
+      : 'Connected — your bank accounts sync via SimpleFIN Bridge.'
     : 'Not connected. Paste a setup token from simplefin.org to link your bank accounts.';
   el('simplefin-token-wrap').hidden = connected;
   el('simplefin-sync-wrap').hidden = !connected;
@@ -1545,7 +1566,7 @@ function bindSimplefinSettings() {
     el('simplefin-claim-btn').disabled = true;
     try {
       const accessUrl = await simplefinClaim(token);
-      simplefinSetUrl(accessUrl);
+      await simplefinSetUrl(accessUrl, vaultKey);
       e.target.reset();
       renderSimplefinSettings();
     } catch (err) {
@@ -1561,7 +1582,7 @@ function bindSimplefinSettings() {
     btn.disabled = true;
     el('simplefin-sync-status').textContent = 'Syncing…';
     try {
-      const accessUrl = simplefinGetUrl();
+      const accessUrl = await simplefinGetUrl(vaultKey);
       if (!accessUrl) throw new Error('No access URL stored.');
       const sfAccounts = await simplefinAccounts(accessUrl);
       const localAccounts = w.accounts ?? [];
