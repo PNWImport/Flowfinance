@@ -22,6 +22,7 @@ import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { minify } from 'terser';
+import JavaScriptObfuscator from 'javascript-obfuscator';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const src = join(repo, 'v3');
@@ -123,6 +124,40 @@ const TERSER_OPTS = {
   },
 };
 
+// Security-critical modules receive full obfuscation; others get a lighter pass.
+const SECURITY_MODULES = new Set(['vault.js', 'simplefin.js']);
+
+const OBF_BASE = {
+  compact: true,
+  selfDefending: false,
+  disableConsoleOutput: false,
+  renameGlobals: false,
+  renameProperties: false,
+  sourceType: 'module',
+  target: 'browser',
+  identifierNamesGenerator: 'hexadecimal',
+  stringArray: true,
+  stringArrayEncoding: ['rc4'],
+};
+
+// vault.js, simplefin.js: control-flow flattening + dead code injection
+const OBF_SECURITY = {
+  ...OBF_BASE,
+  stringArrayThreshold: 1,
+  controlFlowFlattening: true,
+  controlFlowFlatteningThreshold: 0.9,
+  deadCodeInjection: true,
+  deadCodeInjectionThreshold: 0.4,
+};
+
+// All other modules: string-array RC4 + hex identifiers, no structural transforms
+const OBF_STANDARD = {
+  ...OBF_BASE,
+  stringArrayThreshold: 0.75,
+  controlFlowFlattening: false,
+  deadCodeInjection: false,
+};
+
 // Files to copy verbatim (non-JS assets).
 const STATIC = ['index.html', 'style.css', 'manifest.webmanifest', 'icon.svg', '_headers'];
 
@@ -193,7 +228,16 @@ for (const f of jsFiles) {
     process.exit(1);
   }
 
-  const minified = decoyStub(f) + (result.code ?? '');
+  const afterTerser = decoyStub(f) + (result.code ?? '');
+  let obfuscated;
+  try {
+    const obfOpts = SECURITY_MODULES.has(f) ? OBF_SECURITY : OBF_STANDARD;
+    obfuscated = JavaScriptObfuscator.obfuscate(afterTerser, obfOpts).getObfuscatedCode();
+  } catch (err) {
+    console.error(`✗ obfuscate ${f}: ${err.message}`);
+    process.exit(1);
+  }
+  const minified = obfuscated;
   const outBytes = Buffer.byteLength(minified, 'utf8');
   totalOutBytes += outBytes;
   const pct = Math.round((1 - outBytes / Buffer.byteLength(code, 'utf8')) * 100);
