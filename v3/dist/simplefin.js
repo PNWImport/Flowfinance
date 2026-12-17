@@ -355,10 +355,12 @@ const SOURCE_ID_MAX = 500;
  * Linking. A local account keeps the bank account it is linked to: `simplefinId`, the bank's own ID. A sync
  * matches it by that ID, so a rename at the bank does not break the link if the bank keeps the ID. A bank account
  * with no stored link is linked by name and currency to exactly one active local account that has no link yet.
- * Two bank accounts with the same name and currency cannot be told apart, so both are skipped. A stored link is
- * never moved to another bank account. When its bank account is missing from the reply, the link stays, nothing is
- * imported for it, and the account is listed in `staleLinks`. Two bank accounts that share one ID identify neither,
- * so both are skipped and listed in `duplicateIds`. Anything that does not match is reported, never guessed at.
+ * Two unlinked bank accounts with the same name and currency cannot be told apart, so both are skipped. A bank
+ * account that is already linked, or stored on an archived account, takes no part in that count, so an unlinked bank
+ * account can link to the one unlinked local account of that name. A stored link is never moved to another bank
+ * account. When its bank account is missing from the reply, the link stays, nothing is imported for it, and the
+ * account is listed in `staleLinks`. Two bank accounts that share one ID identify neither, so both are skipped and
+ * listed in `duplicateIds`. Anything that does not match is reported, never guessed at.
  *
  * Duplicates. Rows the user deleted earlier are not imported again. A transaction the user entered by hand (no
  * SimpleFIN id, same account, date and amount) is the same transaction as the bank row, so it is linked instead

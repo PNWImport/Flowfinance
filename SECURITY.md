@@ -98,10 +98,14 @@ file, never over the input backup or an existing file; no network access or list
   stop script already running on the page. Choose a long passphrase: the minimum is 12 characters, with
   at least 8 different ones.
 - **Passphrase rules differ by place.** The app lock requires 12 characters with at least 8 different ones.
-  Backups and the credit vault require 12 characters and do not check for distinct characters. Unlock does
-  not apply the lock rule, so a lock made under the earlier 8-character minimum still opens.
+  Backups and the credit vault require 12 UTF-16 code units (an emoji counts as two) and do not check for
+  distinct characters. Unlock does not apply the lock rule, so a lock made under the earlier 8-character minimum
+  still opens.
 - **The check for a lock changed in another window depends on storage events.** If a browser does not
   deliver them, a window that was open before the change keeps its old key until it is reloaded.
+- **A page open across this release keeps the old lock rule until it is reloaded.** The new service worker waits
+  for every page to close before it takes over, so a page opened before the release can still set an eight-character
+  lock.
 - **A SimpleFIN setup token is single-use.** The claim spends it. If the app stops after the bridge
   accepts the claim and before the access URL is saved, the token is spent and a new one is needed.
 - **Where `AbortSignal.timeout` is missing** (older browsers), a SimpleFIN request has no time limit.
@@ -109,7 +113,8 @@ file, never over the input backup or an existing file; no network access or list
   accounts of the same currency and at most three days apart, can be matched when each has exactly one
   possible partner. A possible partner is any other equal and opposite income or expense in that window,
   whatever its state, so a row with two possible partners is not matched. Each match is listed under Import,
-  in Transfer matches, and can be unlinked; a later sync does not match an unlinked pair again.
+  in Transfer matches, and can be unlinked; a later sync does not match an unlinked pair again. Rolling back the
+  import that holds a match does not remember the unlink, so a later sync can match its two rows again.
 - **The production build is obfuscated, not protected.** Obfuscation makes the code harder to read. It
   does not hide the behaviour from anyone who runs the page, and no secrets are placed in the bundle.
 - **Deletion is logical, not secure erasure.** Browsers may retain deleted data on disk.

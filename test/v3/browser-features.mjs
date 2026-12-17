@@ -200,6 +200,44 @@ await scenario(
 );
 
 await scenario(
+  'an authorized decision ends undo, so a deleted row cannot return beside its receipt',
+  async (page) => {
+    await loadDemo(page);
+    await go(page, 'transactions');
+    await page
+      .locator('#entry-list tbody tr')
+      .first()
+      .getByRole('button', { name: 'Delete' })
+      .click();
+    await expectStatus(page, /Deleted\./);
+    assert(
+      !(await page.locator('#undo').isDisabled()),
+      'undo should be available right after a deletion'
+    );
+
+    // Authorizing a decision is a committed write, so it must end undo as every other write does.
+    await go(page, 'decisions');
+    const budgets = await page.$$eval('#decision-from option', (o) =>
+      o.filter((x) => x.value).map((x) => x.value)
+    );
+    assert(budgets.length >= 2, 'demo should provide budgets');
+    await page.selectOption('#decision-from', budgets[0]);
+    await page.selectOption('#decision-to', budgets[1]);
+    await page.fill('#decision-budget [name=amount]', '25.00');
+    await page.click('#decision-budget button[type=submit]');
+    await expectStatus(page, /isolated branch evaluated/);
+    await page.getByRole('button', { name: 'Authorize allocation' }).click();
+    await expectStatus(page, /receipt #1/);
+
+    await go(page, 'transactions');
+    assert(
+      await page.locator('#undo').isDisabled(),
+      'an authorized decision must end undo, or the deleted row could come back beside the receipt'
+    );
+  }
+);
+
+await scenario(
   'decision studio: a tampered receipt chain blocks startup and backup',
   async (page) => {
     await loadDemo(page);

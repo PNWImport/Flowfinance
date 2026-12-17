@@ -420,13 +420,16 @@ async function replaceLedgerUnderLock(snapshot, revision) {
   }
   return (await store.replace(snapshot, revision)).workspace;
 }
+// Any committed change ends undo, so a deleted entry cannot come back beside a copy entered since. A deletion sets
+// undo again once its write returns. Every write that calls the store directly must call this once it has committed.
+function endUndo() {
+  undo = [];
+  el('undo').disabled = true;
+}
 async function mutate(fn, message) {
   const r = await store.mutate(fn, w.revision);
   w = r.workspace;
-  // Any committed change ends undo, so a deleted entry cannot come back beside a copy entered since. A deletion sets
-  // undo again once this returns.
-  undo = [];
-  el('undo').disabled = true;
+  endUndo();
   preview = undefined;
   intake = undefined;
   migration = undefined;
@@ -1098,7 +1101,7 @@ function renderImports() {
       btn('Roll back', async () => {
         // A rolled-back SimpleFIN batch is not remembered, so a later sync can bring its transactions back.
         const question = batch.startsWith('sf-')
-          ? `Remove these ${n} ${n === 1 ? 'entry' : 'entries'}? A rolled-back SimpleFIN import is not remembered: a later sync imports its transactions again, into the same account, if they fall within the last ${SIMPLEFIN_WINDOW_DAYS} days. To keep them out, delete them one at a time instead.`
+          ? `Remove these ${n} ${n === 1 ? 'entry' : 'entries'}? A rolled-back SimpleFIN import is not remembered: a later sync imports its transactions again, into the same account, if they fall within the last ${SIMPLEFIN_WINDOW_DAYS} days. To keep them out, delete them one at a time instead. A transfer you unlinked in this import is not remembered either, so after a later sync its two rows can match again.`
           : 'Remove all transactions in this import batch?';
         if (confirm(question)) await mutate((x) => undoStatement(x, batch), 'Import rolled back.');
       })
@@ -1457,6 +1460,7 @@ async function unlockApp(key) {
       const snap = await vaultLoad(key);
       await store.replace(snap, undefined);
       w = await store.read();
+      endUndo();
       restored = true;
     } catch {
       // The copy is left as it is. Writes stay refused until a backup is restored or the lock is turned off,
@@ -1910,7 +1914,7 @@ function describeSimplefinSync(plan, errors) {
   if (plan.ambiguousPairs) {
     const one = plan.ambiguousPairs === 1;
     parts.push(
-      `${plan.ambiguousPairs} ${one ? 'transaction from this sync could be a transfer' : 'transactions from this sync could be transfers'}, but ${one ? 'it is' : 'they are'} not matched automatically, so ${one ? 'it stays' : 'they stay'} income or spending. Review ${one ? 'it' : 'them'} under Import, in Possible internal transfers.`
+      `${plan.ambiguousPairs} ${one ? 'transaction from this sync could be a transfer' : 'transactions from this sync could be transfers'}, but ${one ? 'it is' : 'they are'} not matched automatically, so ${one ? 'it stays' : 'they stay'} income or spending. Review ${one ? 'it' : 'them'} under Import, in Possible internal transfers. That list leaves out split and tax-reviewed rows, and expenses that have a refund.`
     );
   } else {
     // Said only when nothing from this sync is ambiguous: beside an ambiguous row it reads as a contradiction.
@@ -3642,6 +3646,7 @@ function renderDecisions() {
             prepared = await prepareApproval(base, p, p.digest);
           const result = await store.mutate((x) => prepared.applyTo(x), p.revision);
           w = result.workspace;
+          endUndo();
           pendingDecision = undefined;
           preview = undefined;
           intake = undefined;
@@ -4447,6 +4452,7 @@ async function creditChange(fn, msg) {
       x.credit = envelope;
     }, revision);
     w = result.workspace;
+    endUndo();
     if (epoch === creditEpoch) {
       creditData = copy;
       creditCipher = envelope.ciphertext;
@@ -4717,6 +4723,7 @@ function bindCredit() {
             x.credit = envelope;
           }, revision)
         ).workspace;
+        endUndo();
         if (epoch === creditEpoch) {
           creditSession = session;
           creditData = data;
@@ -4923,6 +4930,7 @@ function bindCreditArchive() {
           x.credit = envelope;
         }, revision)
       ).workspace;
+      endUndo();
       lockCredit();
       render();
       statusAfterSave(

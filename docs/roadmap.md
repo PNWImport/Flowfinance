@@ -12,9 +12,6 @@ Where FlowFinance stands and what is likely next. Nothing here is a promise or a
 
 - Try the importers on real statements from several banks, especially PDFs and scans, and fix what
   they get wrong.
-- Run the browser suites on Firefox and WebKit again. The 9 and 27 scenarios last passed on all three
-  engines in December 2026. Since then, the 13 vault scenarios were added and the app changed; all of
-  that has run on Chromium only.
 - Put the V3 source in the repository. Today `v3/dist/` is edited directly.
 - Decide whether SimpleFIN ships. Either allow `bridge.simplefin.org` in the Content-Security-Policy
   (`connect-src 'self'`, in `v3/_headers` and `v3/index.html`), or hide the feature in the release build.
@@ -36,7 +33,8 @@ Where FlowFinance stands and what is likely next. Nothing here is a promise or a
   possible partner, even if it is cleared, reviewed, split or unlinked, so a row with two possible partners
   stays income or spending. Only SimpleFIN rows are paired, and a row that is cleared, split, tax-reviewed,
   refunded, unlinked or in an archived account is never paired.
-  A wrong match is unlinked under Import, in Transfer matches, and stays apart. Still open: there is no
+  A wrong match is unlinked under Import, in Transfer matches, and stays apart. A rollback of the import that holds
+  it does not remember the unlink, so a later sync can match the two rows again. Still open: there is no
   control in the app to remove a bank link, and disconnecting clears only the credentials; rolling back a
   SimpleFIN batch keeps its links; if the bank reassigned an ID to a different account, its rows would
   import into the linked account, and nothing detects that; pending transactions are skipped until they

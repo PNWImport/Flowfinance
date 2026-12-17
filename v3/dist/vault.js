@@ -78,7 +78,9 @@ const graphemes =
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : null;
 function passphraseCharacters(passphrase) {
-  const text = passphrase.normalize('NFC');
+  // The key is derived from the UTF-8 bytes of the passphrase, which turn every unpaired surrogate into U+FFFD. Count
+  // that same text, so twelve different unpaired surrogates are one character to the key and are refused here too.
+  const text = dec.decode(enc.encode(passphrase)).normalize('NFC');
   return graphemes ? Array.from(graphemes.segment(text), (s) => s.segment) : [...text];
 }
 
@@ -108,6 +110,9 @@ export async function vaultEnable(passphrase) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await deriveKey(passphrase, salt);
   const { iv, ct } = await encryptData(key, enc.encode('FlowFinance:vault:ok'));
+  // The check above ran before the awaits, and another set-up may have finished meanwhile. Check again: nothing runs
+  // between this check and the write, so the first set-up to finish keeps its lock.
+  if (vaultEnabled()) throw new Error('A vault already exists on this device');
   localStorage.setItem(VAULT_META_KEY, JSON.stringify({ salt: b64(salt), iv, ct }));
   return key;
 }

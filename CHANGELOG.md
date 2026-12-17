@@ -12,12 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - V3 app lock: a new passphrase needs at least 12 characters and at least 8 different ones. Characters are
   counted after Unicode NFC normalisation, and a grapheme cluster (an accent typed as a separate mark, or an
   emoji sequence) counts as one; where the browser cannot split graphemes, code points are counted. Setup and
-  change refuse anything weaker. A lock made under the old 8-character rule still opens, and it can be
-  changed to the new rule. Backups and the credit vault keep their 12-character minimum and have no
+  change refuse anything weaker. An unpaired surrogate counts as the replacement character the key is derived
+  from, so twelve of them are one character. A lock made under the old 8-character rule still opens, and it can be
+  changed to the new rule. A page opened before this version keeps the old rule until it is reloaded. Backups and
+  the credit vault keep their minimum of 12 UTF-16 code units (an emoji counts as two) and have no
   distinct-character rule.
 - V3 SimpleFIN: a linked bank account is recognised by the bank's account ID, stored on the local account. A
   bank account renamed at the bank keeps its link and its rows. The first link is made by name, ignoring case
-  and surrounding spaces, and currency, to an active local account that has no link yet. A stored link is
+  and surrounding spaces, and currency, to an active local account that has no link yet. Two unlinked bank accounts
+  with the same name and currency are both skipped, but once one of them is linked, the other can link to the one
+  unlinked local account of that name. A stored link is
   never moved to another bank account: when its bank account is missing from a reply, the link is kept,
   reported, and nothing is imported for it. A bank ID that two bank accounts in one reply share is skipped and
   reported. A linked account whose bank reports no currency is kept and reported, and nothing is imported
@@ -30,9 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unlinked or in an archived account is never paired. Matched transfers are not counted as income or spending.
   Unlink a match under Import, in Transfer matches; later syncs leave those two rows apart, and they can be
   confirmed again by hand under Possible internal transfers. Confirming a candidate by hand accepts the same
-  three-day window (it was same-day only), and a row with a tax review is never matched.
+  three-day window (it was same-day only), and a row with a tax review is never matched. Rolling back the import
+  that holds a match does not remember the unlink, so a later sync can match its two rows again.
 - V3 SimpleFIN: the sync report says what it stored and what it skipped, with a separate reason for each bank
-  account that is not linked. Its count of possible transfers covers only the transactions in that sync. A
+  account that is not linked. Its count of possible transfers covers only the transactions in that sync. The list it
+  points to leaves out split, refunded and tax-reviewed rows, and expenses that have a refund. A
   transaction or bank ID that is blank or too long to store is skipped and reported, and the rest of the sync
   lands. Linking a hand entry to its bank row keeps
   a current tax review current.
@@ -40,10 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows, so a deleted entry cannot come back beside a copy entered or imported since. A sync that writes nothing
   leaves undo in place. Undo also refuses a copy whose ID, or whose source ID in its account, is already in the
   ledger.
-- Tests: the unit and SimpleFIN suites have 190 tests, up from 123 at the last commit, covering the lock rule,
+- Tests: the unit and SimpleFIN suites have 192 tests, up from 123 at the last commit, covering the lock rule,
   transfer matching and bank links, SimpleFIN sync planning, and the review fixes. The vault browser suite has
   19 scenarios, up from 13: the lock rule, a renamed bank account, a transfer that is matched and then unlinked,
-  and undo after a deletion, a sync and a re-entry.
+  and undo after a deletion, a sync and a re-entry. The feature suite (`browser-features.mjs`) has 28 scenarios, up
+  from 27: an authorized decision ends undo, so a deleted row cannot come back beside its receipt.
 
 ### Added (local AI agents)
 

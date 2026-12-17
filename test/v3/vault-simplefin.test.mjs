@@ -239,11 +239,32 @@ test('lock passphrase: seven different characters are refused, and emoji count a
   assert.match(vaultPassphraseProblem(emoji[0].repeat(12)), /at least 8 different characters/);
 });
 
+test('lock passphrase: unpaired surrogates count as the one replacement character the key sees', () => {
+  // The key is made from UTF-8 bytes, where every unpaired surrogate becomes U+FFFD: twelve of them are one character.
+  const lone = Array.from({ length: 12 }, (_, i) => String.fromCharCode(0xd800 + i)).join('');
+  assert.match(vaultPassphraseProblem(lone), /at least 8 different characters/);
+  // A valid surrogate pair is one emoji, so twelve real characters are accepted.
+  assert.equal(vaultPassphraseProblem('\uD83D\uDE00' + 'abcdefghijk'), null);
+});
+
 test('lock passphrase: a weak passphrase is refused at setup, and nothing is written', async () => {
   await assert.rejects(vaultEnable('aaaaaaaaaaaa'), /at least 8 different characters/);
   await assert.rejects(vaultEnable('legacy-8'), /at least 12 characters/);
   assert.equal(vaultEnabled(), false);
   assert.equal(globalThis.localStorage.getItem('ff-v3-vault'), null);
+});
+
+test('lock passphrase: two set-ups under way at once leave one lock, and it opens with its own passphrase', async () => {
+  const other = 'another passphrase here';
+  const results = await Promise.allSettled([vaultEnable(PASS), vaultEnable(other)]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  const loser = results.findIndex((r) => r.status === 'rejected');
+  assert.match(results[loser].reason.message, /A vault already exists/);
+  // The first set-up to finish keeps the lock: its passphrase opens it, and the other one does not.
+  const winnerPass = loser === 0 ? other : PASS;
+  const loserPass = loser === 0 ? PASS : other;
+  await vaultUnlock(winnerPass);
+  await assert.rejects(vaultUnlock(loserPass));
 });
 
 test('lock passphrase: a change to a weak passphrase is refused and the old passphrase still works', async () => {
