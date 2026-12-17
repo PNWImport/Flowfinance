@@ -38,7 +38,7 @@ function str(s, max = 200) { assert(typeof s === 'string' && s.trim().length > 0
 function id(s) { assert(typeof s === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(s), 'Invalid identifier'); }
 export const uid = () => crypto.randomUUID();
 export function account(w, accountId) { const a = w.accounts.find(a => a.id === accountId); assert(a, 'Account does not exist'); return a; }
-function validateEntry(e, accounts) {
+export function validateEntry(e, accounts) {
     id(e.id);
     id(e.accountId);
     dateISO(e.date);
@@ -130,6 +130,9 @@ export function validate(w) {
         assert(sum <= -original.deltaMinor, 'Refunds exceed original expense');
         refunds.set(original.id, sum);
     }
+    // Source ids of SimpleFIN rows the user deleted. A later sync must not import them again.
+    if (w.simplefinRemoved !== undefined)
+        assert(Array.isArray(w.simplefinRemoved) && w.simplefinRemoved.length <= SF_REMOVED_LIMIT && w.simplefinRemoved.every(s => typeof s === 'string' && s.startsWith('sf:') && s.length <= 500) && new Set(w.simplefinRemoved).size === w.simplefinRemoved.length, 'Invalid SimpleFIN removal list');
     const budgetKeys = new Set(), budgetIds = new Set();
     for (const b of w.budgets) {
         id(b.id);
@@ -207,7 +210,35 @@ export function updateEntry(w, entryId, input) {
 }
 /** Removing either transfer leg removes both; linked refunds protect original expenses. */
 export function removeEntries(w, ids) { const selected = new Set(ids); const pairIds = new Set(w.entries.filter(e => selected.has(e.id) && e.pairId).map(e => e.pairId)); const removed = w.entries.filter(e => selected.has(e.id) || (e.pairId && pairIds.has(e.pairId))); const allIds = new Set(removed.map(e => e.id)); assert(!w.entries.some(e => e.refundOf && allIds.has(e.refundOf) && !allIds.has(e.id)), 'Remove linked refunds before deleting their original expense'); w.entries = w.entries.filter(e => !allIds.has(e.id)); return removed; }
-export function restoreEntries(w, rows) { w.entries.push(...structuredClone(rows)); }
+/** Most SimpleFIN deletions remembered. Past that, the oldest are forgotten first. */
+export const SF_REMOVED_LIMIT = 50_000;
+/** Undo of a deletion. A copy that would duplicate a row already in the same account is refused, and a restored
+ * SimpleFIN row is no longer remembered as deleted. Source ids are unique per account, not across accounts. */
+export function restoreEntries(w, rows) {
+    const copies = structuredClone(rows);
+    const sourceKey = (accountId, sourceId) => `${accountId}\u0000${sourceId}`;
+    const present = new Set(w.entries.filter(e => typeof e.sourceId === 'string').map(e => sourceKey(e.accountId, e.sourceId)));
+    for (const r of copies) {
+        if (typeof r.sourceId !== 'string') continue;
+        const key = sourceKey(r.accountId, r.sourceId);
+        assert(!present.has(key), 'That transaction is already in the ledger again, so it cannot be restored');
+        present.add(key);
+    }
+    w.entries.push(...copies);
+    if (w.simplefinRemoved) {
+        const back = new Set(copies.map(r => r.sourceId));
+        w.simplefinRemoved = w.simplefinRemoved.filter(s => !back.has(s));
+        if (!w.simplefinRemoved.length) delete w.simplefinRemoved;
+    }
+}
+/** A user deletion of SimpleFIN rows. The source ids are remembered so a later sync does not import them
+ * again. Only deletions call this: rolling back a whole import does not, so a corrected sync can bring its
+ * rows back. */
+export function rememberRemoved(w, rows) {
+    const ids = rows.map(r => r.sourceId).filter(s => typeof s === 'string' && s.startsWith('sf:'));
+    if (!ids.length) return;
+    w.simplefinRemoved = [...new Set([...(w.simplefinRemoved ?? []), ...ids])].slice(-SF_REMOVED_LIMIT);
+}
 export function balances(w) { const b = new Map(w.accounts.map(a => [a.id, a.openingMinor])); for (const e of w.entries) {
     const previous = b.get(e.accountId);
     assert(previous !== undefined, 'Unknown account');

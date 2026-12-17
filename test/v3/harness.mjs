@@ -35,7 +35,7 @@ export async function createSuite() {
     page.on('dialog', (d) => d.accept());
   }
 
-  /** opts: { viewport, serviceWorkers, allowErrors: RegExp } */
+  /** opts: { viewport, serviceWorkers, allowErrors: RegExp, allowExternal: RegExp, bypassCSP: boolean } */
   async function scenario(name, fn, opts = {}) {
     if (only && !name.includes(only)) return;
     const ctx = await browser.newContext({
@@ -43,6 +43,8 @@ export async function createSuite() {
       acceptDownloads: true,
       serviceWorkers: opts.serviceWorkers ?? 'block',
       colorScheme: opts.colorScheme ?? 'light',
+      // Only for scenarios that answer a remote host with page.route(): the app's CSP would block it first.
+      bypassCSP: opts.bypassCSP ?? false,
     });
     const page = await ctx.newPage();
     const errors = [],
@@ -54,7 +56,8 @@ export async function createSuite() {
       await fn(page, { ctx, base, scratch, watch: (p) => watch(p, errors, external) });
       const real = opts.allowErrors ? errors.filter((e) => !opts.allowErrors.test(e)) : errors;
       if (real.length) throw new Error('console/page errors: ' + real.join(' | '));
-      if (external.length) throw new Error('external requests: ' + external.join(', '));
+      const unexpected = external.filter((u) => !opts.allowExternal?.test(u));
+      if (unexpected.length) throw new Error('external requests: ' + unexpected.join(', '));
       results.push([name, true]);
     } catch (e) {
       results.push([name, false, e.message.split('\n').slice(0, 6).join(' / ')]);

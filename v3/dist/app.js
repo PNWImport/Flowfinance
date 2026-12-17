@@ -7,8 +7,10 @@ import {
   vaultSave,
   vaultLoad,
   vaultDisable,
+  vaultClearSnapshot,
   vaultChangePassphrase,
   IdleLock,
+  VAULT_META_KEY,
 } from './vault.js';
 import {
   emptyOpportunities,
@@ -140,6 +142,7 @@ import {
   removeEntries,
   report,
   restoreEntries,
+  rememberRemoved,
   setBudget,
   transfer,
   emptyWorkspace,
@@ -160,8 +163,11 @@ import {
   simplefinSetUrl,
   simplefinClear,
   simplefinClaim,
-  simplefinAccounts,
-  simplefinTransactions,
+  simplefinSync,
+  planSimplefinImport,
+  simplefinBatchId,
+  simplefinBatchLabel,
+  SIMPLEFIN_WINDOW_DAYS,
   simplefinRewrap,
   simplefinBindVault,
   simplefinUnbindVault,
@@ -192,6 +198,17 @@ let store,
 let vaultKey = null; // AES-GCM CryptoKey when vault is active, else null
 let idleLock = null;
 const enc_v = new TextEncoder();
+/** True while the lock copy exists but cannot be read. Ordinary writes are refused, because the next save
+ * would replace the only copy of the data. Cleared when a save of the live ledger succeeds. */
+let lockCopyUnreadable = false;
+/** Lock-copy writes run one at a time, in the order they were requested. */
+let lockCopyQueue = Promise.resolve();
+let vaultSetupBusy = false;
+let vaultChangeBusy = false;
+/** Set when another window set, changed or removed the vault lock. This window still holds the old key, so its
+ * writes are refused until the page is reloaded. */
+let vaultChangedElsewhere = false;
+let lockScreenBound = false;
 const value = (f, name) => String(f.get(name) ?? '');
 /** Typed amounts may use thousands separators ("2,500.00"). Only well-formed groups are accepted, so "1,50" stays an
  * error rather than a guess; stored values, CSV intake and exports keep the strict domain format. */
@@ -242,6 +259,31 @@ function describeError(e) {
   const text = e instanceof Error ? e.message : String(e ?? '');
   if (text.trim()) return text;
   return `Unexpected error${e?.name ? ` (${e.name})` : ''}. Nothing was changed.`;
+}
+/** A lock-copy save runs after the ledger write has committed, so the message says the entry is kept. */
+function lockCopyBehind(e) {
+  if (e?.message === STALE_LOCK_TEXT) return `Saved. ${STALE_LOCK_TEXT}`;
+  const why =
+    e?.name === 'QuotaExceededError'
+      ? 'this browser is out of storage space for FlowFinance'
+      : 'the encrypted copy could not be written';
+  return `Saved. The lock copy on this device is behind, because ${why}. It catches up after your next change or your next unlock.`;
+}
+/** Reports a write that already committed. A failed lock-copy save is reported too, not hidden. */
+function statusAfterSave(failure, okText) {
+  if (failure) status(lockCopyBehind(failure), true);
+  else status(okText);
+}
+const LOCK_COPY_PAUSED =
+  'Changes are paused. The encrypted lock copy on this device could not be read, and saving now would replace it. Restore a backup, or use Disable vault lock in Settings to start over.';
+const STALE_LOCK_TEXT =
+  'The vault lock was changed in another window. Reload this page before you make more changes.';
+/** Installed as the store guard. Ordinary writes are refused when another window has changed the lock (this
+ * window still holds the old key), and while the lock copy is unreadable, because the next save would replace the
+ * only copy of the data. */
+function assertLockCopyWritable() {
+  if (vaultChangedElsewhere) throw new Error(STALE_LOCK_TEXT);
+  if (lockCopyUnreadable) throw new Error(LOCK_COPY_PAUSED);
 }
 function empty(root, text) {
   root.replaceChildren(make('p', text, 'empty'));
@@ -325,6 +367,57 @@ function requestPersistence() {
     /* unsupported: storage stays best-effort */
   }
 }
+/**
+ * Run `step` after every lock-copy write queued before it. Lock-copy writes and passphrase changes share this
+ * queue, so no write can use a key that a passphrase change has already replaced. The queue never rejects.
+ */
+function queueLockStep(step) {
+  const job = lockCopyQueue.then(step);
+  lockCopyQueue = job.then(
+    () => undefined,
+    () => undefined
+  );
+  return job;
+}
+/**
+ * Write the encrypted lock copy. Writes run one at a time, in request order, so an older copy cannot finish last
+ * and overwrite a newer one. The key and the bytes are read when the write runs, so a write that waited behind a
+ * passphrase change uses the new key. Resolves to the error, or null when saved.
+ */
+function queueLockCopy(bytesFor) {
+  return queueLockStep(async () => {
+    if (vaultChangedElsewhere) return new Error(STALE_LOCK_TEXT);
+    // Nothing to keep up to date when the lock is off, or when the app is locked and holds no key.
+    const key = vaultKey;
+    if (!key || !vaultEnabled()) return null;
+    try {
+      await vaultSave(key, bytesFor());
+      if (lockCopyUnreadable) {
+        lockCopyUnreadable = false;
+        renderVaultSettings();
+      }
+      return null;
+    } catch (e) {
+      return e;
+    }
+  });
+}
+/** Write the encrypted lock copy from the live ledger, after any lock-copy writes queued before it. */
+function refreshLockCopy() {
+  return queueLockCopy(() => enc_v.encode(JSON.stringify(w)));
+}
+/**
+ * Replace the whole ledger with a backup or a migrated snapshot. The lock copy is written first. If that write
+ * fails, the ledger keeps its data, so a later unlock cannot bring back what the replacement removed.
+ */
+async function replaceLedgerUnderLock(snapshot, revision) {
+  if (vaultChangedElsewhere) throw new Error(STALE_LOCK_TEXT);
+  if (vaultKey && vaultEnabled()) {
+    const failure = await queueLockCopy(() => enc_v.encode(JSON.stringify(snapshot)));
+    if (failure) throw failure;
+  }
+  return (await store.replace(snapshot, revision)).workspace;
+}
 async function mutate(fn, message) {
   const r = await store.mutate(fn, w.revision);
   w = r.workspace;
@@ -334,8 +427,10 @@ async function mutate(fn, message) {
   render();
   status(message);
   requestPersistence();
-  // Persist to vault snapshot after every write so the encrypted copy stays current.
-  if (vaultKey) vaultSave(vaultKey, enc_v.encode(JSON.stringify(w))).catch(() => {});
+  // Keep the encrypted lock copy in step with every committed write. A failed save is shown, not swallowed.
+  refreshLockCopy().then((failure) => {
+    if (failure) status(lockCopyBehind(failure), true);
+  });
   // Check for budget/bill alerts after every data change.
   runNotificationCheck(w, new Date().toISOString().slice(0, 10));
   return r.result;
@@ -619,10 +714,12 @@ function rowActions(e) {
     )
       return;
     if (editing === e.id) endEdit();
-    undo = await mutate(
-      (x) => removeEntries(x, [e.id]),
-      'Deleted. Undo is available until the next deletion or reload.'
-    );
+    undo = await mutate((x) => {
+      const rows = removeEntries(x, [e.id]);
+      // A deleted SimpleFIN row is remembered, so the next sync does not bring it back.
+      rememberRemoved(x, rows);
+      return rows;
+    }, 'Deleted. Undo is available until the next deletion or reload.');
     el('undo').disabled = false;
   });
   del.setAttribute('aria-label', `Delete ${e.description}`);
@@ -989,12 +1086,15 @@ function renderImports() {
     const st = (w.statements ?? []).find((b) => b.id === batch);
     row.append(
       stack(
-        make('strong', st?.fileName ?? `Batch ${batch.slice(0, 8)}`),
+        make('strong', st?.fileName ?? simplefinBatchLabel(batch) ?? `Batch ${batch.slice(0, 8)}`),
         `${n} ${n === 1 ? 'entry' : 'entries'}${st ? ` · imported ${st.importedAt.slice(0, 10)} into ${derived(w).names.get(st.accountId) ?? 'a removed account'}` : ''}`
       ),
       btn('Roll back', async () => {
-        if (confirm('Remove all transactions in this import batch?'))
-          await mutate((x) => undoStatement(x, batch), 'Import rolled back.');
+        // A rolled-back SimpleFIN batch is not remembered, so the next sync brings its transactions back.
+        const question = batch.startsWith('sf-')
+          ? `Remove these ${n} ${n === 1 ? 'entry' : 'entries'}? A rolled-back SimpleFIN import is not remembered, so the next sync imports those transactions again. To keep them out, delete them one at a time instead.`
+          : 'Remove all transactions in this import batch?';
+        if (confirm(question)) await mutate((x) => undoStatement(x, batch), 'Import rolled back.');
       })
     );
     batches.append(row);
@@ -1327,6 +1427,8 @@ function bindForm(id, fn) {
 
 async function lockApp() {
   vaultKey = null;
+  document.body.dataset.unlock = 'locked';
+  lockCredit();
   if (idleLock) idleLock.stop();
   el('lock-screen').hidden = false;
   document.querySelector('.shell').hidden = true;
@@ -1339,16 +1441,27 @@ async function unlockApp(key) {
   vaultKey = key;
   el('lock-screen').hidden = true;
   document.querySelector('.shell').hidden = false;
-  if (vaultHasData()) {
+  // Restore from the lock copy only into an empty store (the live data was lost). A non-empty store is the
+  // newer copy, so it is kept, and the lock copy is refreshed from it instead.
+  if (vaultHasData() && isPristine(w)) {
+    let restored = false;
     try {
       const snap = await vaultLoad(key);
       await store.replace(snap, undefined);
       w = await store.read();
-      render();
-    } catch (e) {
-      status('Could not load vault snapshot: ' + describeError(e), true);
+      restored = true;
+    } catch {
+      // The copy is left as it is. Writes stay refused until a backup is restored or the lock is turned off,
+      // because the next save would replace the only copy of the data.
     }
+    lockCopyUnreadable = !restored;
+    render();
+    if (!restored) status(LOCK_COPY_PAUSED, true);
+  } else {
+    const failure = await refreshLockCopy();
+    if (failure) status(lockCopyBehind(failure), true);
   }
+  renderVaultSettings();
   if (idleLock) {
     idleLock.reset();
   } else {
@@ -1357,11 +1470,34 @@ async function unlockApp(key) {
       document.addEventListener(ev, () => idleLock?.reset(), { passive: true });
     idleLock.reset();
   }
+  document.body.dataset.unlock = 'unlocked';
+}
+
+function showLockError(text) {
+  el('lock-error').textContent = text;
+  el('lock-error').hidden = false;
 }
 
 function bindLockScreen() {
+  if (lockScreenBound) return;
+  lockScreenBound = true;
+  // The lock is changed or removed through localStorage. A change made in another window reaches this one as a
+  // storage event. This window still holds the old key, so it refuses changes until it is reloaded.
+  window.addEventListener('storage', (event) => {
+    if (event.storageArea !== localStorage) return;
+    if (event.key !== null && event.key !== VAULT_META_KEY) return;
+    if (vaultChangedElsewhere) return;
+    vaultChangedElsewhere = true;
+    status(STALE_LOCK_TEXT, true);
+    if (!el('lock-screen').hidden) showLockError(STALE_LOCK_TEXT);
+    renderVaultSettings();
+  });
   el('lock-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (vaultChangedElsewhere) {
+      showLockError(STALE_LOCK_TEXT);
+      return;
+    }
     const pass = el('lock-pass').value;
     const btn = el('lock-form').querySelector('button[type=submit]');
     btn.disabled = true;
@@ -1389,9 +1525,18 @@ function bindLockScreen() {
   });
 }
 
+/** Take back a vault setup that did not finish: the SimpleFIN key is unwrapped, then the lock removed. */
+async function undoVaultSetup(key) {
+  if (simplefinVaultBound()) await simplefinUnbindVault(key);
+  vaultDisable();
+  vaultKey = null;
+}
+
 function bindVaultSetupModal() {
   el('vault-setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    // Key derivation takes a moment. A second submit during it would replace the first key.
+    if (vaultSetupBusy) return;
     const pass = el('vault-pass-new').value;
     const confirm2 = el('vault-pass-confirm').value;
     if (pass !== confirm2) {
@@ -1399,8 +1544,12 @@ function bindVaultSetupModal() {
       el('vault-setup-error').hidden = false;
       return;
     }
+    vaultSetupBusy = true;
+    const submit = el('vault-setup-form').querySelector('button[type=submit]');
+    if (submit) submit.disabled = true;
+    let key = null;
     try {
-      const key = await vaultEnable(pass);
+      key = await vaultEnable(pass);
       vaultKey = key;
       const snap = enc_v.encode(JSON.stringify(w));
       await vaultSave(key, snap);
@@ -1419,8 +1568,24 @@ function bindVaultSetupModal() {
       renderVaultSettings();
       renderSimplefinSettings();
     } catch (err) {
-      el('vault-setup-error').textContent = describeError(err);
+      let message = describeError(err);
+      if (key) {
+        // Setup did not finish. Take the half-made lock back out so the user can start it again,
+        // instead of finding a vault they cannot re-enable.
+        try {
+          await undoVaultSetup(key);
+        } catch {
+          message =
+            'Setup did not finish, and the lock could not be removed automatically. Reload the page, unlock it, then use Disable vault lock in Settings.';
+        }
+      }
+      el('vault-setup-error').textContent = message;
       el('vault-setup-error').hidden = false;
+      // "Not now" may have closed the dialog while this ran. The status bar still shows the failure.
+      if (el('vault-setup-modal').hidden) status(message, true);
+    } finally {
+      vaultSetupBusy = false;
+      if (submit) submit.disabled = false;
     }
   });
   el('vault-setup-skip').addEventListener('click', () => {
@@ -1430,11 +1595,17 @@ function bindVaultSetupModal() {
 
 function renderVaultSettings() {
   const enabled = vaultEnabled();
-  el('vault-status').textContent = enabled
-    ? 'Vault lock is active. App locks after 15 minutes of inactivity.'
-    : 'Not enabled — anyone who opens this browser can see your data.';
+  el('vault-status').textContent = !enabled
+    ? 'Not enabled — anyone who opens this browser can see your data.'
+    : vaultChangedElsewhere
+      ? STALE_LOCK_TEXT
+      : lockCopyUnreadable
+        ? 'Vault lock is active, but its encrypted copy could not be read, so changes are paused. Restore a backup, or use Disable vault lock to start over.'
+        : 'Vault lock is active. App locks after 15 minutes of inactivity.';
   el('vault-enable-btn').hidden = enabled;
+  el('vault-change-btn').hidden = !enabled;
   el('vault-disable-btn').hidden = !enabled;
+  if (!enabled) el('vault-change-wrap').hidden = true;
 }
 
 function bindVaultSettings() {
@@ -1443,11 +1614,26 @@ function bindVaultSettings() {
     el('vault-pass-new').focus();
   });
   el('vault-disable-btn').addEventListener('click', async () => {
-    if (!confirm('Remove vault lock? Your data will no longer be encrypted at rest.')) return;
-    // Downgrade SimpleFIN credential to plain device key before clearing vault key.
-    if (vaultKey) await simplefinUnbindVault(vaultKey);
+    if (vaultChangedElsewhere) {
+      status(STALE_LOCK_TEXT, true);
+      return;
+    }
+    // A paused lock holds the only copy of the data, so the confirmation must say that it goes.
+    const question = lockCopyUnreadable
+      ? 'The encrypted lock copy on this device cannot be read, and it may hold your only copy of the data. Turning off the lock deletes it. Continue?'
+      : 'Disable the vault lock? The app will open without a passphrase, and the encrypted copy kept for the lock will be deleted. Your data stays in this browser.';
+    if (!confirm(question)) return;
+    // Unwrap the SimpleFIN key first. If that fails the lock stays on, because removing it now would leave
+    // the key unreadable.
+    try {
+      if (vaultKey) await simplefinUnbindVault(vaultKey);
+    } catch (err) {
+      status('The lock was not removed. ' + describeError(err), true);
+      return;
+    }
     vaultDisable();
     vaultKey = null;
+    lockCopyUnreadable = false;
     if (idleLock) {
       idleLock.stop();
       idleLock = null;
@@ -1456,8 +1642,22 @@ function bindVaultSettings() {
     renderVaultSettings();
     renderSimplefinSettings();
   });
+  el('vault-change-btn').addEventListener('click', () => {
+    el('vault-change-wrap').hidden = false;
+    el('vault-change-form').querySelector('[name=current]').focus();
+  });
+  el('vault-change-cancel').addEventListener('click', () => {
+    el('vault-change-wrap').hidden = true;
+    el('vault-change-form').reset();
+  });
   el('vault-change-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    // Key derivation takes a moment. A second submit during it would repeat the change with stale values.
+    if (vaultChangeBusy) return;
+    if (vaultChangedElsewhere) {
+      status(STALE_LOCK_TEXT, true);
+      return;
+    }
     const fd = new FormData(el('vault-change-form'));
     const current = fd.get('current'),
       next = fd.get('new'),
@@ -1466,30 +1666,79 @@ function bindVaultSettings() {
       status('New passphrases do not match.', true);
       return;
     }
+    if (next.length < 8) {
+      status('Use at least 8 characters for your vault passphrase.', true);
+      return;
+    }
+    // Changing the passphrase rewrites the lock copy from the live ledger. That must not replace a copy
+    // that could not be read.
+    if (lockCopyUnreadable) {
+      status(LOCK_COPY_PAUSED, true);
+      return;
+    }
+    vaultChangeBusy = true;
+    const submit = el('vault-change-form').querySelector('button[type=submit]');
+    submit.disabled = true;
     try {
-      const currentKey = await vaultUnlock(current);
-      const snap = enc_v.encode(JSON.stringify(w));
-      const newKey = await vaultChangePassphrase(currentKey, next, snap);
-      // Re-wrap SimpleFIN device key with the new vault key.
-      await simplefinRewrap(currentKey, newKey);
-      vaultKey = newKey;
+      let currentKey;
+      try {
+        currentKey = await vaultUnlock(current);
+      } catch {
+        status('Current passphrase is wrong.', true);
+        return;
+      }
+      let newKey;
+      try {
+        // Queued behind any lock-copy write already waiting, so none of them uses the old key afterwards.
+        newKey = await queueLockStep(async () => {
+          const key = await vaultChangePassphrase(
+            currentKey,
+            next,
+            enc_v.encode(JSON.stringify(w))
+          );
+          vaultKey = key;
+          return key;
+        });
+      } catch (err) {
+        // Nothing was changed: the old passphrase still opens the vault.
+        status(describeError(err), true);
+        return;
+      }
+      let rewrapError = null;
+      try {
+        // The SimpleFIN device key is wrapped with the vault key, so it moves to the new key too.
+        await simplefinRewrap(currentKey, newKey);
+      } catch (err) {
+        rewrapError = err;
+        simplefinClear();
+      }
       el('vault-change-wrap').hidden = true;
       el('vault-change-form').reset();
-      status('Vault passphrase changed.');
-    } catch {
-      status('Current passphrase is wrong.', true);
+      renderSimplefinSettings();
+      status(
+        rewrapError
+          ? 'Passphrase changed. The SimpleFIN link could not be carried over, so it was removed: link it again in settings.'
+          : 'Vault passphrase changed.',
+        rewrapError !== null
+      );
+    } finally {
+      vaultChangeBusy = false;
+      submit.disabled = false;
     }
   });
+}
+
+/** Show the lock and hide the data until the passphrase is accepted. */
+function showLockScreen() {
+  el('lock-screen').hidden = false;
+  document.querySelector('.shell').hidden = true;
+  el('lock-pass').focus();
 }
 
 async function startupVault() {
   bindLockScreen();
   bindVaultSetupModal();
-  if (vaultEnabled()) {
-    el('lock-screen').hidden = false;
-    document.querySelector('.shell').hidden = true;
-    el('lock-pass').focus();
-  }
+  if (vaultEnabled()) showLockScreen();
 }
 
 function renderNotifySettings() {
@@ -1553,6 +1802,63 @@ function renderSimplefinSettings() {
   el('simplefin-disconnect-btn').hidden = !connected;
 }
 
+/** One plain sentence per outcome, so nothing is hidden behind "up to date". */
+function describeSimplefinSync(plan, errors) {
+  const n = plan.entries.length;
+  const parts = [
+    n ? `Imported ${n} new transaction${n === 1 ? '' : 's'}.` : 'No new transactions.',
+  ];
+  if (plan.duplicate) parts.push(`${plan.duplicate} already in your ledger.`);
+  if (plan.matched) {
+    const one = plan.matched === 1;
+    parts.push(
+      `${plan.matched} ${one ? 'transaction' : 'transactions'} you entered by hand ${one ? 'matches' : 'match'} the bank and ${one ? 'was' : 'were'} linked, not added again.`
+    );
+  }
+  if (plan.removed) {
+    const one = plan.removed === 1;
+    parts.push(
+      `${plan.removed} ${one ? 'transaction' : 'transactions'} you deleted earlier ${one ? 'was' : 'were'} not imported again.`
+    );
+  }
+  if (plan.pending) parts.push(`${plan.pending} still pending; they import once they post.`);
+  if (plan.invalid)
+    parts.push(`${plan.invalid} skipped (${plan.reasons.join('; ') || 'not storable'}).`);
+  if (plan.missingDetails.length)
+    parts.push(
+      `Not linked, because the bank account has no name or currency: ${listNames(plan.missingDetails)}.`
+    );
+  if (plan.unlinked.length)
+    parts.push(
+      `Not linked, because no active account has the same name and currency: ${listNames(plan.unlinked)}.`
+    );
+  if (plan.orphanRows && plan.unlinked.length)
+    parts.push(
+      `${plan.orphanRows} SimpleFIN ${plan.orphanRows === 1 ? 'transaction is' : 'transactions are'} in local accounts this sync did not link. If the bank renamed an account, rename the matching local account to the bank's name, so new transactions are not imported twice.`
+    );
+  if (plan.bankAmbiguous.length)
+    parts.push(
+      `Skipped, because more than one bank account has the same name and currency: ${listNames(plan.bankAmbiguous)}.`
+    );
+  if (plan.ambiguous.length)
+    parts.push(`Skipped, because more than one account matches: ${listNames(plan.ambiguous)}.`);
+  if (plan.entries.some((e) => e.kind === 'income'))
+    parts.push(
+      'Money in is imported as income. Link transfers between your accounts so they are not counted twice.'
+    );
+  parts.push(`Requests cover the last ${SIMPLEFIN_WINDOW_DAYS} days.`);
+  if (errors.length) {
+    const first = errors[0];
+    parts.push(`SimpleFIN reported: ${first}${/[.!?]$/.test(first) ? '' : '.'}`);
+    if (errors.length > 1) parts.push(`${errors.length - 1} more reported.`);
+  }
+  return parts.join(' ');
+}
+function listNames(names) {
+  const shown = names.slice(0, 3).join(', ');
+  return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
+}
+
 function bindSimplefinSettings() {
   const wrap = el('simplefin-settings');
   if (!wrap) return;
@@ -1576,53 +1882,44 @@ function bindSimplefinSettings() {
     }
   });
 
-  // Sync now
+  // Sync now: one bridge request, then one ledger write. Nothing is guessed. A bank account that does
+  // not match exactly one local account is reported, and a bad row is counted, not imported.
   el('simplefin-sync-btn')?.addEventListener('click', async () => {
     const btn = el('simplefin-sync-btn');
+    const out = el('simplefin-sync-status');
     btn.disabled = true;
-    el('simplefin-sync-status').textContent = 'Syncing…';
+    out.textContent = 'Syncing…';
     try {
       const accessUrl = await simplefinGetUrl(vaultKey);
       if (!accessUrl) throw new Error('No access URL stored.');
-      const sfAccounts = await simplefinAccounts(accessUrl);
-      const localAccounts = w.accounts ?? [];
-      let imported = 0;
-      for (const sfa of sfAccounts) {
-        // Find a matching local account by name + currency (case-insensitive)
-        const local = localAccounts.find(
-          (a) => a.name.toLowerCase() === sfa.name.toLowerCase() && a.currency === sfa.currency
+      const since = new Date(Date.now() - SIMPLEFIN_WINDOW_DAYS * 86400000)
+        .toISOString()
+        .slice(0, 10);
+      const sync = await simplefinSync(accessUrl, since);
+      // One batch id per sync: the Imports list shows it, and Roll back removes only this sync's rows.
+      const batchId = simplefinBatchId();
+      let report = planSimplefinImport(w, sync, { batchId });
+      if (report.entries.length || report.adopt.length) {
+        // Plan again against the stored workspace, so the duplicate check sees the latest entries.
+        await mutate(
+          (ws) => {
+            report = planSimplefinImport(ws, sync, { batchId });
+            // An entry the user made by hand that a bank row matched takes that row's source id, so later syncs
+            // match it by id, even if the user edits its date or amount afterwards.
+            for (const link of report.adopt) {
+              const hand = ws.entries.find((x) => x.id === link.entryId);
+              if (hand && hand.sourceId === undefined) hand.sourceId = link.sourceId;
+            }
+            ws.entries.push(...report.entries);
+          },
+          report.entries.length
+            ? 'SimpleFIN transactions imported.'
+            : 'SimpleFIN transactions matched.'
         );
-        if (!local) continue;
-        // Pull transactions from 90 days ago
-        const since = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
-        const txns = await simplefinTransactions(accessUrl, sfa.id, since);
-        for (const t of txns) {
-          const alreadyIn = (w.entries ?? []).some((e) => e.sourceId === 'sf:' + t.id);
-          if (alreadyIn) continue;
-          const amountMinor = Math.round(parseFloat(t.amount) * 100);
-          const isExpense = amountMinor < 0;
-          await mutate((ws) => {
-            ws.entries.push({
-              id: crypto.randomUUID(),
-              accountId: local.id,
-              date: t.posted,
-              description: t.description || t.memo || 'SimpleFIN import',
-              deltaMinor: amountMinor,
-              kind: isExpense ? 'expense' : 'income',
-              category: '',
-              sourceId: 'sf:' + t.id,
-              batchId: 'sf-sync-' + t.posted.slice(0, 7),
-            });
-          }, null);
-          imported++;
-        }
       }
-      el('simplefin-sync-status').textContent =
-        imported > 0
-          ? `Synced ${imported} new transaction${imported === 1 ? '' : 's'}.`
-          : 'Up to date — no new transactions.';
+      out.textContent = describeSimplefinSync(report, sync.errors);
     } catch (err) {
-      el('simplefin-sync-status').textContent = 'Sync failed: ' + err.message;
+      out.textContent = 'Sync failed: ' + describeError(err);
     } finally {
       btn.disabled = false;
     }
@@ -1638,6 +1935,7 @@ function bindSimplefinSettings() {
 
 async function init() {
   store = await WorkspaceStore.open();
+  store.guard = assertLockCopyWritable;
   w = await store.read();
   for (const s of document.querySelectorAll('.currency'))
     for (const c of Object.keys(CURRENCIES)) {
@@ -2271,7 +2569,8 @@ async function init() {
           )
         )
           return;
-        w = (await store.replace(migration.data.snapshot, migration.revision)).workspace;
+        assertLockCopyWritable();
+        w = await replaceLedgerUnderLock(migration.data.snapshot, migration.revision);
         migration = undefined;
         preview = undefined;
         intake = undefined;
@@ -2302,7 +2601,9 @@ async function init() {
     )
       return;
     lockCredit();
-    w = (await store.replace(data, revision)).workspace;
+    // The restored ledger, even an empty one, replaces the lock copy first. Otherwise a later unlock could bring
+    // back data the backup removed, and if the copy cannot be written the ledger is left as it was.
+    w = await replaceLedgerUnderLock(data, revision);
     preview = undefined;
     intake = undefined;
     migration = undefined;
@@ -2329,6 +2630,10 @@ async function init() {
       return;
     lockCredit();
     await store.reset(value(f, 'confirm'), revision);
+    // The lock copy and the SimpleFIN link describe the deleted data. Remove them too, or the next
+    // unlock would restore the deleted workspace from the lock copy.
+    vaultClearSnapshot();
+    simplefinClear();
     // Discard in-memory drafts and caches; no V2 database or downloaded file is touched.
     location.reload();
   });
@@ -2924,7 +3229,20 @@ void init()
     renderSimplefinSettings();
     return startupVault();
   })
-  .catch((e) => status(`Startup failed: ${describeError(e)}`, true));
+  .catch((e) => {
+    status(`Startup failed: ${describeError(e)}`, true);
+    // A failed startup must not show the data without the lock. If the lock state cannot be read, lock.
+    let enabled = true;
+    try {
+      enabled = vaultEnabled();
+    } catch {
+      /* unreadable storage: keep the lock shown */
+    }
+    if (enabled) {
+      bindLockScreen();
+      showLockScreen();
+    }
+  });
 function bindIntelligence() {
   for (const id of [
     'future-days',
@@ -3262,7 +3580,10 @@ function renderDecisions() {
           intake = undefined;
           migration = undefined;
           render();
-          status('Authorized action committed with receipt #' + prepared.receipt.seq + '.');
+          statusAfterSave(
+            await refreshLockCopy(),
+            'Authorized action committed with receipt #' + prepared.receipt.seq + '.'
+          );
         }
       )
     );
@@ -4065,7 +4386,7 @@ async function creditChange(fn, msg) {
       creditTouch();
     }
     render();
-    status(msg);
+    statusAfterSave(await refreshLockCopy(), msg);
   } finally {
     creditBusy = false;
   }
@@ -4337,7 +4658,7 @@ function bindCredit() {
       }
       creditTouch();
       render();
-      status('Credit vault ready.');
+      statusAfterSave(await refreshLockCopy(), 'Credit vault ready.');
     } finally {
       creditBusy = false;
     }
@@ -4537,7 +4858,10 @@ function bindCreditArchive() {
       ).workspace;
       lockCredit();
       render();
-      status('Encrypted credit archive restored. Unlock with its original passphrase.');
+      statusAfterSave(
+        await refreshLockCopy(),
+        'Encrypted credit archive restored. Unlock with its original passphrase.'
+      );
     } finally {
       creditBusy = false;
       form.reset();

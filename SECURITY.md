@@ -27,14 +27,24 @@ account or server holding user data.
 **V3 properties (enforced by tests in `test/v3/`):**
 
 - Strict Content-Security-Policy: `script-src 'self'`, no inline script, no third-party requests.
-  Every browser test fails on any off-origin request.
+  Browser tests fail on any off-origin request unless the scenario names the origin it expects. The
+  SimpleFIN scenarios answer the bridge inside the test (`test/v3/browser-vault.mjs`).
 - All user text is rendered with `textContent`; no `innerHTML`, `eval` or `new Function` in the app.
   An XSS scenario injects markup through account names and CSV imports and checks all 14 pages.
 - Backups and the credit vault use AES-256-GCM with PBKDF2-SHA256 (600,000 iterations). Credit vault
   contents are encrypted at rest in IndexedDB; a test checks the stored record for plaintext.
 - The optional app lock uses the same key derivation and cipher. It keeps an encrypted copy of the
   workspace in localStorage, refuses a wrong passphrase, and re-encrypts that copy on a passphrase
-  change. It refuses to enable over an existing lock (`test/v3/vault-simplefin.test.mjs`).
+  change. It refuses to enable over an existing lock (`test/v3/vault-simplefin.test.mjs`). While that
+  copy cannot be read, changes are refused rather than written over it, until the lock is turned off or
+  a backup is restored (`test/v3/browser-vault.mjs`). A window that was open before the lock changed in
+  another window is told by a storage event, and refuses to save until it is reloaded. A backup restore
+  writes the copy first and is refused if the copy cannot be written, so a later unlock cannot bring back
+  data the restore removed.
+- SimpleFIN access URLs are encrypted with AES-256-GCM, authenticated with HMAC-SHA-512 (encrypt-then-MAC,
+  subkeys from HKDF-SHA-512). Requests go only to the access URL's host, over https, and the credential
+  travels in a Basic-auth header, not in the URL. Each row is checked by the ledger validator before it
+  is written, and a row the user deletes is not imported again (`test/v3/vault-simplefin.test.mjs`).
 - Decision Studio receipts form a SHA-256 hash chain; a tampered chain fails verification and blocks
   backup export.
 - The offline service worker refuses any asset whose SHA-256 does not match the release manifest.
@@ -75,10 +85,24 @@ file, never over the input backup or an existing file; no network access or list
 ## Known limitations
 
 - **The live V3 ledger in IndexedDB is not encrypted.** Anyone with access to the browser profile can
-  read it. Only backups, the credit vault and the encrypted copy kept by the app lock are encrypted.
-  Use device encryption and an OS account password.
+  read it. Encrypted at rest: backups, the credit vault, the copy kept by the app lock, and the SimpleFIN
+  access URL. Use device encryption and an OS account password.
+- **SimpleFIN keeps its device key beside the encrypted access URL when the lock is off.** Anyone who
+  can read this browser profile can read the access URL. Turn on the lock to keep the key wrapped with
+  your passphrase.
+- **SimpleFIN does not work in the release build yet.** The Content-Security-Policy (`connect-src
+'self'`, in `v3/_headers` and `v3/index.html`) blocks `bridge.simplefin.org`. Whether to allow that host
+  is an open security decision, and the bridge's browser (CORS) behaviour is unverified. The browser
+  tests answer the bridge themselves, so they show neither.
 - **The app lock has no attempt limit.** Guesses are slowed only by PBKDF2 cost, and the lock does not
   stop script already running on the page. Choose a long passphrase; the minimum is 8 characters.
+- **Passphrase minimums differ.** The app lock accepts 8 characters, while backups and the credit vault
+  require 12, so the lock is the weakest of the three. Choose a long passphrase for it too.
+- **The check for a lock changed in another window depends on storage events.** If a browser does not
+  deliver them, a window that was open before the change keeps its old key until it is reloaded.
+- **A SimpleFIN setup token is single-use.** The claim spends it. If the app stops after the bridge
+  accepts the claim and before the access URL is saved, the token is spent and a new one is needed.
+- **Where `AbortSignal.timeout` is missing** (older browsers), a SimpleFIN request has no time limit.
 - **The production build is obfuscated, not protected.** Obfuscation makes the code harder to read. It
   does not hide the behaviour from anyone who runs the page, and no secrets are placed in the bundle.
 - **Deletion is logical, not secure erasure.** Browsers may retain deleted data on disk.

@@ -159,6 +159,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - V3 app lock: encrypting a large workspace no longer throws a `RangeError`.
 - V3 Flow Intelligence: insights with an unrecognised kind sorted in an unpredictable order; they now
   sort after the known kinds.
+- V3 app lock: while the encrypted lock copy cannot be read, changes are refused rather than written
+  over it. Turning the lock off is the explicit way to start over.
+- V3 app lock: restoring a backup refreshes the lock copy, including an empty backup. Before, unlocking
+  could bring back data that the backup had removed.
+- V3 app lock: a second submit during setup no longer replaces the new key, and a failed removal of the
+  lock leaves the lock on.
+- V3 SimpleFIN: each sync is its own Imports entry, so Roll back removes only that sync. Two bank
+  accounts with the same name and currency are both skipped instead of being merged into one.
+- V3 SimpleFIN: a transaction you delete is not imported again by a later sync. Undo restores it once.
+- V3 SimpleFIN: a bridge that stalls while sending its reply is reported as a timeout.
+- V3 app lock: a window that was open before the lock changed in another window is told by a storage
+  event, and refuses to save until it is reloaded. Before, it kept writing with the old key.
+- V3 app lock: the change-passphrase form can be opened from Settings; its button was missing. Two
+  changes made at once no longer drop the SimpleFIN link or a pending write.
+- V3 app lock: a backup restore writes the lock copy first. If the copy cannot be written, the restore is
+  refused and the ledger keeps its data, so a later unlock cannot bring back what the restore removed.
+- V3 app lock: a setup that cannot write its lock copy is taken back, and the dialog says why (for
+  example, when browser storage is full).
+- V3 app lock: if startup fails after the data has loaded, the lock screen is shown instead of the data.
+- V3 app lock: turning the lock off while its copy is unreadable says that the copy may hold the only
+  copy of your data.
+- V3 app lock: an empty list of deleted SimpleFIN rows no longer makes an empty workspace look used, so
+  unlocking after the ledger was lost restores from the lock copy instead of overwriting it.
+- V3 SimpleFIN: an expense typed in by hand is linked to the bank row it matches (same account, date and
+  signed amount) when a sync reports that row, instead of being imported again. The sync says how many
+  were linked.
+- V3 SimpleFIN: bank amounts with trailing zeros beyond the currency's decimal places (for example
+  -1200.00 JPY or -4.5000 USD) are accepted. Other amounts with too many decimal places are still refused,
+  and the sync lists every distinct reason, not only the first.
+- V3 SimpleFIN: a bank date that is not a whole number of seconds, or is before 2000, is skipped with a
+  reason. Before, a value like that could be stored as 1 January 1970.
+- V3 SimpleFIN: a claim that times out says the setup token may already be used. A reply that cannot be
+  read, or a connection that drops while it is read, is reported as such.
+- V3 SimpleFIN: the sync says it covers the last 90 days, and warns when rows already imported sit in local
+  accounts that this sync did not link (usually after a bank renamed an account).
+- V3: undoing a deletion checks for a duplicate within the same account only, so the same bank transaction
+  id on two accounts no longer blocks it.
 
 ### Security
 
@@ -199,10 +236,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fail on the previous code.
 - Three more browser scenarios: reconciliation (pending rows excluded), credit-report PDF evidence
   (header check, SHA-256 fingerprint, encrypted at rest, byte-identical recovery) and SEC/Treasury
-  snapshot import (offering forms only, path traversal in document names refused). 25 browser
-  scenarios in total, run on Chromium, Firefox and WebKit.
+  snapshot import (offering forms only, path traversal in document names refused). The three browser
+  suites hold 49 scenarios (9, 27 and 13). They were run on Chromium only for this release.
 - Failure messages now name the URL behind any failed load and any visible form field whose native
   validation blocked a submit. `FF_EXECUTABLE` launches a browser binary outside Playwright's cache.
+- `test/v3/vault-simplefin.test.mjs` has 48 tests, run by `npm run test:v3`. `test/v3/browser-vault.mjs`
+  has 13 scenarios. The newer ones cover two windows (a lock removed in one is reported in the other, and
+  an unlocked window refuses to save), changing the passphrase, a backup restore refused when the lock
+  copy cannot be written, rebuilding the ledger from the lock copy after its database is lost, a setup
+  that cannot write its copy, and a hand-typed expense linked by a sync. Removing the stale-window guard,
+  the copy-first restore or the setup undo each makes its scenario fail. The vault suite has been run on
+  Chromium only.
 
 ### Documentation
 

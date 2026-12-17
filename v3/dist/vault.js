@@ -10,7 +10,7 @@
  * The vault is optional: users who do not set a passphrase see no lock screen.
  */
 
-const VAULT_META_KEY = 'ff-v3-vault'; // localStorage: JSON { salt, iv, ct } – no key material
+export const VAULT_META_KEY = 'ff-v3-vault'; // localStorage: JSON { salt, iv, ct } – no key material
 const VAULT_DATA_KEY = 'ff-v3-vault-data'; // localStorage: base64 encrypted workspace snapshot
 const IDLE_MS = 15 * 60 * 1000; // lock after 15 min idle
 const ITERATIONS = 600_000;
@@ -118,10 +118,23 @@ export function vaultDisable() {
   localStorage.removeItem(VAULT_DATA_KEY);
 }
 
+/** Remove the encrypted snapshot but keep the passphrase (used when the workspace is deleted). */
+export function vaultClearSnapshot() {
+  localStorage.removeItem(VAULT_DATA_KEY);
+}
+
+/** Put back a localStorage item exactly as it was (null means it was absent). */
+function restoreItem(key, previous) {
+  if (previous === null) localStorage.removeItem(key);
+  else localStorage.setItem(key, previous);
+}
+
 /**
  * Change passphrase. `plaintext` is the current workspace; it re-encrypts the saved snapshot under
- * the new key. Both records are encrypted before either is written, so a failure leaves the old
- * vault intact.
+ * the new key. Everything is encrypted before the first write. The snapshot is written first and
+ * the passphrase record second. If the second write fails, the old snapshot is put back, so the old
+ * passphrase still opens it. If putting it back also fails, the snapshot stays under the new key
+ * until an unlock rebuilds it from the live ledger. The live ledger is never touched here.
  */
 export async function vaultChangePassphrase(currentKey, newPassphrase, plaintext) {
   if (newPassphrase.length < 8)
@@ -135,11 +148,26 @@ export async function vaultChangePassphrase(currentKey, newPassphrase, plaintext
   const newKey = await deriveKey(newPassphrase, salt);
   const verifier = await encryptData(newKey, enc.encode('FlowFinance:vault:ok'));
   const snapshot = plaintext ? await encryptData(newKey, plaintext) : null;
-  localStorage.setItem(
-    VAULT_META_KEY,
-    JSON.stringify({ salt: b64(salt), iv: verifier.iv, ct: verifier.ct })
-  );
+  const previousSnapshot = localStorage.getItem(VAULT_DATA_KEY);
   if (snapshot) localStorage.setItem(VAULT_DATA_KEY, JSON.stringify(snapshot));
+  try {
+    localStorage.setItem(
+      VAULT_META_KEY,
+      JSON.stringify({ salt: b64(salt), iv: verifier.iv, ct: verifier.ct })
+    );
+  } catch (err) {
+    if (snapshot) {
+      try {
+        restoreItem(VAULT_DATA_KEY, previousSnapshot);
+      } catch {
+        // The live workspace is untouched. The next unlock rebuilds the snapshot from it.
+        throw new Error(
+          'Passphrase not changed. The lock copy could not be put back, so unlock with your old passphrase to rebuild it. Your live data is unchanged.'
+        );
+      }
+    }
+    throw err;
+  }
   return newKey;
 }
 

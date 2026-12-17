@@ -2,13 +2,14 @@
  * SimpleFIN Bridge integration for FlowFinance V3.
  *
  * Users subscribe directly to SimpleFIN (~$1.50/month at simplefin.org).
- * FlowFinance never sees bank credentials — the user generates a one-time
- * setup token on the SimpleFIN site and pastes it here once.
+ * FlowFinance never sees bank credentials: the user generates a one-time setup token on the
+ * SimpleFIN site and pastes it here once. The access URL that the token yields is stored encrypted
+ * (below) and is sent only to the SimpleFIN bridge, in a Basic-auth header.
  *
  * Data flows: User's browser → bridge.simplefin.org → FlowFinance (local only).
- * No FlowFinance server is involved. No credentials leave the user's device.
+ * No FlowFinance server is involved.
  *
- * ─── Credential security model ───────────────────────────────────────────────
+ * ─── Credential storage ───────────────────────────────────────────────────────
  *
  * The SimpleFIN access URL (a live credential with read access to bank data)
  * is encrypted at rest using the following layered scheme:
@@ -25,30 +26,31 @@
  *        mac      ← HMAC-SHA-512(macKey, iv ‖ ciphertext ‖ AAD)
  *      On load, the HMAC is verified before decryption is attempted.
  *
- *   4. Vault integration: when vault lock is active the DK itself is wrapped
- *      (AES-256-GCM encrypted) with the vault key and stored separately.
- *      Accessing SimpleFIN credentials then requires vault unlock. When vault
- *      is not active the DK is stored as a random localStorage value — still
- *      far stronger than a plain credential, but users are warned to enable
- *      vault for maximum protection.
- *
- * ─── Quantum resistance ───────────────────────────────────────────────────────
- *
- *   • AES-256-GCM: Grover's algorithm halves effective key size → 128-bit
- *     quantum security. Considered adequate under current NIST PQC guidance.
- *   • HMAC-SHA-512: collision resistance under Grover / BHT → 256-bit quantum
- *     security.
- *   • HKDF-SHA-512: quantum-safe per NIST SP 800-56C Rev 2.
- *   • ML-KEM (CRYSTALS-Kyber) would be needed for asymmetric key exchange; not
- *     yet available in Web Crypto API. We track the IETF ML-KEM hybrid TLS
- *     drafts for future adoption on the network transport layer.
+ *   4. Vault integration: when the vault lock is on, the DK is wrapped with the vault key
+ *      (AES-256-GCM) and stored separately, so reading the credential needs the passphrase.
+ *      When the vault is off, the DK is stored in localStorage next to the ciphertext. That
+ *      stops casual reading of the credential, not someone with full access to this browser
+ *      profile. Enable the vault lock to keep the device key wrapped.
  *
  * SimpleFIN Bridge spec: https://www.simplefin.org/protocol.html
  */
 
+import { CURRENCIES, minor, uid, validateEntry } from './domain.js';
+
 const SF_CRED_KEY = 'ff-v3-sf-cred'; // JSON {v,iv,ct,mac} — encrypted access URL
 const SF_DK_KEY = 'ff-v3-sf-dk'; // base64 raw device key (no vault)
 const SF_DKW_KEY = 'ff-v3-sf-dkw'; // JSON {iv,ct} — device key wrapped with vault key
+
+/** How long a bridge request may take before the sync reports that SimpleFIN did not answer. */
+const BRIDGE_TIMEOUT_MS = 20_000;
+/** How far back a sync asks the bridge for transactions. */
+export const SIMPLEFIN_WINDOW_DAYS = 90;
+const TIMEOUT_MESSAGE = 'SimpleFIN did not answer in time. Try again in a few minutes.';
+/** A claim is one-time: after a timeout the token may already be spent, and a retry then fails. */
+const CLAIM_TIMEOUT_MESSAGE =
+  'SimpleFIN did not answer in time. The setup token may already be used. If a new try says so, create a new token at simplefin.org/token.';
+const UNREACHABLE_MESSAGE =
+  'Could not reach SimpleFIN. Check your connection and try again. If it keeps failing, SimpleFIN may be blocked in this version of FlowFinance.';
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -138,8 +140,10 @@ async function saveDeviceKey(dk, vaultKey) {
     localStorage.setItem(SF_DKW_KEY, JSON.stringify({ iv: b64e(iv), ct: b64e(ct) }));
     localStorage.removeItem(SF_DK_KEY);
   } else {
+    // A wrapped key must never fall back to a plain copy: that would silently unprotect it.
+    if (localStorage.getItem(SF_DKW_KEY))
+      throw new Error('SimpleFIN is protected by the vault. Unlock the app first.');
     localStorage.setItem(SF_DK_KEY, b64e(dk));
-    localStorage.removeItem(SF_DKW_KEY);
   }
 }
 
@@ -271,90 +275,406 @@ export async function simplefinUnbindVault(vaultKey) {
 // ── SimpleFIN Bridge network calls ────────────────────────────────────────────
 
 /**
- * Exchange a one-time setup token for a permanent access URL.
+ * Exchange a one-time setup token for a permanent access URL. Setup tokens work once.
  * @param {string} setupToken  The token from simplefin.org/token
  * @returns {Promise<string>} The access URL.
  */
 export async function simplefinClaim(setupToken) {
-  const decoded = atob(setupToken.trim());
-  // Validate the decoded claim URL before making any network request.
   let claimUrl;
   try {
-    claimUrl = new URL(decoded);
+    claimUrl = new URL(atob(setupToken.trim()));
   } catch {
-    throw new Error('SimpleFIN setup token does not decode to a valid URL.');
+    throw new Error(
+      'That is not a SimpleFIN setup token. Copy the whole token from simplefin.org/token.'
+    );
   }
+  // Validate the decoded claim URL before making any network request.
   if (claimUrl.protocol !== 'https:')
     throw new Error('SimpleFIN setup token must decode to an https:// URL.');
-  const resp = await fetch(claimUrl.toString(), { method: 'POST' });
-  if (!resp.ok) throw new Error(`SimpleFIN claim failed: ${resp.status} ${resp.statusText}`);
-  const url = (await resp.text()).trim();
+  const resp = await bridgeFetch(claimUrl.toString(), { method: 'POST' }, CLAIM_TIMEOUT_MESSAGE);
+  if (resp.status === 403)
+    throw new Error(
+      'SimpleFIN rejected this setup token. Setup tokens work once: create a new one at simplefin.org/token.'
+    );
+  if (!resp.ok) throw new Error(`SimpleFIN claim failed (HTTP ${resp.status}).`);
+  let body;
+  try {
+    body = await resp.text();
+  } catch (err) {
+    throw bridgeBodyError(err, CLAIM_TIMEOUT_MESSAGE);
+  }
+  const url = body.trim();
   if (!url.startsWith('https://'))
     throw new Error('Unexpected access URL from SimpleFIN — must begin with https://.');
   return url;
 }
 
 /**
- * Fetch the account list from SimpleFIN Bridge.
+ * Ask the bridge for every linked account and its transactions since `startDate`, in one request.
+ * The bridge caps how many requests a day one access URL may make, so one sync costs one request.
  * @param {string} accessUrl
- * @returns {Promise<Array<{id,name,currency,balance,balanceDate,org}>>}
+ * @param {string} startDate  ISO date string YYYY-MM-DD
+ * @returns {Promise<{accounts: Array<{id,name,currency,org,transactions}>, errors: string[]}>}
+ *   `currency` is null when the bridge did not say; `errors` holds messages the bridge attached.
  */
-export async function simplefinAccounts(accessUrl) {
+export async function simplefinSync(accessUrl, startDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate))
+    throw new Error(`simplefinSync: invalid startDate "${startDate}" — expected YYYY-MM-DD`);
+  const ts = new Date(startDate + 'T00:00:00Z').getTime();
+  if (Number.isNaN(ts))
+    throw new Error(`simplefinSync: startDate "${startDate}" is not a valid date`);
   const url = accountsUrl(accessUrl);
-  const resp = await fetch(url.toString(), { headers: basicAuthHeaders(accessUrl) });
-  if (resp.status === 403)
-    throw new Error(
-      'SimpleFIN access denied — your token may have expired. Re-enter it in settings.'
-    );
-  if (!resp.ok) throw new Error(`SimpleFIN accounts failed: ${resp.status}`);
-  const data = await resp.json();
-  return (data['accounts'] ?? []).map((a) => ({
-    id: a['id'],
-    name: a['name'] ?? 'Unnamed',
-    currency: (a['currency'] ?? 'USD').toUpperCase(),
-    balance: a['balance'],
-    balanceDate: a['balance-date'],
-    org: a['org']?.['name'] ?? '',
-  }));
+  url.searchParams.set('start-date', String(Math.floor(ts / 1000)));
+  const data = await bridgeGet(url.toString(), accessUrl);
+  const list = Array.isArray(data?.accounts) ? data.accounts : null;
+  const errors = bridgeErrors(data);
+  if (!list && errors.length === 0) throw new Error('SimpleFIN sent a response without accounts.');
+  return { accounts: (list ?? []).map(mapAccount), errors };
+}
+
+// ── Sync planning ─────────────────────────────────────────────────────────────
+// Pure: these read the workspace and the bridge response and return what to add. Nothing is written
+// here, so a sync is one ledger write, and the rules can be tested without a browser.
+
+/** The key a bank row is matched on when the user entered the same transaction by hand. */
+function manualKey(accountId, date, deltaMinor) {
+  return `${accountId}|${date}|${deltaMinor}`;
 }
 
 /**
- * Fetch transactions for one account since `startDate` (YYYY-MM-DD).
- * @param {string} accessUrl
- * @param {string} accountId   SimpleFIN account id
- * @param {string} startDate   ISO date string YYYY-MM-DD
+ * Plan the ledger entries for a sync. A bank account is linked to a local account only when exactly
+ * one active local account has the same name (ignoring case) and the same currency. Two bank accounts
+ * with the same name and currency cannot be told apart, so both are skipped. Anything that does not
+ * match is reported, never guessed at. Rows the user deleted earlier are not imported again.
+ *
+ * A transaction the user entered by hand (no SimpleFIN id, same account, date and amount) is the same
+ * transaction as the bank row, so it is linked instead of added again. Each such entry matches one bank
+ * row. The link gives the entry its SimpleFIN source id, so later syncs match it by id.
+ * @param {{accounts: object[], entries: object[], simplefinRemoved?: string[]}} workspace
+ * @param {{accounts: object[]}} sync  The result of simplefinSync().
+ * @param {{newId?: () => string, batchId?: string}} [options]  `batchId` labels every row this sync adds.
+ * @returns {{entries: object[], adopt: {entryId: string, sourceId: string}[], duplicate: number,
+ *   matched: number, removed: number, pending: number, invalid: number, reasons: string[],
+ *   unlinked: string[], missingDetails: string[], ambiguous: string[], bankAmbiguous: string[],
+ *   orphanRows: number}}
+ *   `orphanRows` counts SimpleFIN rows in local accounts that this sync did not link.
  */
-export async function simplefinTransactions(accessUrl, accountId, startDate) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate))
-    throw new Error(
-      `simplefinTransactions: invalid startDate "${startDate}" — expected YYYY-MM-DD`
+export function planSimplefinImport(
+  workspace,
+  sync,
+  { newId = uid, batchId = simplefinBatchId() } = {}
+) {
+  const known = new Set();
+  for (const e of workspace.entries ?? [])
+    if (typeof e.sourceId === 'string') known.add(e.sourceId);
+  const removed = new Set(workspace.simplefinRemoved ?? []);
+  // Entries that did not come from SimpleFIN, by account, date and amount. A bank row can claim one of them.
+  const manual = new Map();
+  for (const e of workspace.entries ?? []) {
+    if (typeof e.sourceId === 'string' && e.sourceId.startsWith('sf:')) continue;
+    const key = manualKey(e.accountId, e.date, e.deltaMinor);
+    if (!manual.has(key)) manual.set(key, []);
+    manual.get(key).push(e);
+  }
+  const active = (workspace.accounts ?? []).filter((a) => !a.archived);
+  const linkedIds = new Set();
+  const plan = {
+    entries: [],
+    adopt: [],
+    duplicate: 0,
+    matched: 0,
+    removed: 0,
+    pending: 0,
+    invalid: 0,
+    reasons: [],
+    unlinked: [],
+    missingDetails: [],
+    ambiguous: [],
+    bankAmbiguous: [],
+    orphanRows: 0,
+  };
+  const bankKey = (b) => `${b.name.trim().toLowerCase()}\u0000${b.currency}`;
+  const bankCounts = new Map();
+  for (const b of sync.accounts)
+    if (b.name && b.currency) bankCounts.set(bankKey(b), (bankCounts.get(bankKey(b)) ?? 0) + 1);
+  for (const bank of sync.accounts) {
+    const label = bank.name || 'Unnamed account';
+    if (!bank.name || !bank.currency) {
+      plan.missingDetails.push(label);
+      continue;
+    }
+    if (bankCounts.get(bankKey(bank)) > 1) {
+      plan.bankAmbiguous.push(label);
+      continue;
+    }
+    const wanted = bank.name.trim().toLowerCase();
+    const matches = active.filter(
+      (a) => a.currency === bank.currency && a.name.trim().toLowerCase() === wanted
     );
-  const ts = new Date(startDate + 'T00:00:00Z').getTime();
-  if (Number.isNaN(ts))
-    throw new Error(`simplefinTransactions: startDate "${startDate}" is not a valid date`);
-  const url = accountsUrl(accessUrl);
-  url.searchParams.set('start-date', String(Math.floor(ts / 1000)));
-  const resp = await fetch(url.toString(), { headers: basicAuthHeaders(accessUrl) });
-  if (!resp.ok) throw new Error(`SimpleFIN transactions failed: ${resp.status}`);
-  const data = await resp.json();
-  const account = (data['accounts'] ?? []).find((a) => a['id'] === accountId);
-  if (!account) return [];
-  return (account['transactions'] ?? []).map((t) => ({
-    id: t['id'],
-    posted: isoFromUnix(t['posted']),
-    amount: t['amount'],
-    description: (t['description'] ?? '').trim(),
-    memo: (t['memo'] ?? '').trim(),
-  }));
+    if (matches.length === 0) {
+      plan.unlinked.push(label);
+      continue;
+    }
+    if (matches.length > 1) {
+      plan.ambiguous.push(label);
+      continue;
+    }
+    linkedIds.add(matches[0].id);
+    const part = simplefinEntries({
+      account: matches[0],
+      transactions: bank.transactions,
+      known,
+      removed,
+      manual,
+      newId,
+      batchId,
+    });
+    plan.entries.push(...part.entries);
+    plan.adopt.push(...part.adopt);
+    plan.duplicate += part.duplicate;
+    plan.matched += part.matched;
+    plan.removed += part.removed;
+    plan.pending += part.pending;
+    plan.invalid += part.invalid;
+    for (const r of part.reasons)
+      if (plan.reasons.length < 3 && !plan.reasons.includes(r)) plan.reasons.push(r);
+  }
+  plan.orphanRows = (workspace.entries ?? []).filter(
+    (e) =>
+      typeof e.sourceId === 'string' && e.sourceId.startsWith('sf:') && !linkedIds.has(e.accountId)
+  ).length;
+  return plan;
+}
+
+/**
+ * Turn one bank account's transactions into entries for the local account it is linked to.
+ * A row that cannot be stored is counted and skipped, never thrown, so the rest of the sync lands.
+ * `known` holds the source keys already in the ledger and is updated as rows are accepted. `removed`
+ * holds the source keys the user deleted, which are counted and not imported again. `manual` holds the
+ * entries the user entered by hand, keyed by manualKey(). A bank row that matches one links to it
+ * (`adopt`) and is not added again.
+ */
+export function simplefinEntries({
+  account,
+  transactions,
+  known,
+  removed = new Set(),
+  manual = new Map(),
+  newId = uid,
+  batchId = simplefinBatchId(),
+}) {
+  const out = {
+    entries: [],
+    adopt: [],
+    duplicate: 0,
+    matched: 0,
+    removed: 0,
+    pending: 0,
+    invalid: 0,
+    reasons: [],
+  };
+  const accounts = new Map([[account.id, account]]);
+  const skip = (reason) => {
+    out.invalid++;
+    if (out.reasons.length < 3 && !out.reasons.includes(reason)) out.reasons.push(reason);
+  };
+  for (const t of transactions) {
+    // A pending row gets a new identity when it posts, so importing it now would duplicate it later.
+    if (t.pending) {
+      out.pending++;
+      continue;
+    }
+    if (!t.id || !t.posted) {
+      skip('a transaction had no id or date');
+      continue;
+    }
+    // Scoped to the local account: a bridge transaction id is unique within one bank account.
+    const sourceId = `sf:${account.id}:${t.id}`;
+    if (known.has(sourceId)) {
+      out.duplicate++;
+      continue;
+    }
+    if (removed.has(sourceId)) {
+      out.removed++;
+      continue;
+    }
+    let amount;
+    try {
+      amount = bridgeMinor(t.amount, account.currency);
+    } catch (err) {
+      skip(err.message);
+      continue;
+    }
+    if (amount === 0) {
+      skip('a zero-amount transaction');
+      continue;
+    }
+    // Entered by hand: this bank row is that transaction, so it is linked, not added again. One entry
+    // matches one row, so two identical bank rows still add a second entry when the user entered one.
+    const hand = manual.get(manualKey(account.id, t.posted, amount))?.shift();
+    if (hand) {
+      out.matched++;
+      if (typeof hand.sourceId !== 'string') out.adopt.push({ entryId: hand.id, sourceId });
+      known.add(sourceId);
+      continue;
+    }
+    const income = amount > 0;
+    const entry = {
+      id: newId(),
+      accountId: account.id,
+      currency: account.currency,
+      date: t.posted,
+      description:
+        (t.description || t.memo || 'SimpleFIN import').slice(0, 200).trim() || 'SimpleFIN import',
+      kind: income ? 'income' : 'expense',
+      deltaMinor: amount,
+      category: income ? 'Income' : 'Uncategorized',
+      sourceId,
+      batchId,
+    };
+    try {
+      validateEntry(entry, accounts);
+    } catch (err) {
+      skip(err.message);
+      continue;
+    }
+    known.add(sourceId);
+    out.entries.push(entry);
+  }
+  return out;
+}
+
+/**
+ * A batch id for one sync. The Imports list shows it, and Roll back removes that sync's rows only, so the
+ * id is unique per sync, not per month.
+ */
+export function simplefinBatchId(now = new Date()) {
+  const stamp = now.toISOString().slice(0, 19).replace(/[-:]/g, ''); // e.g. 20261217T123456
+  return `sf-${stamp}-${uid().slice(0, 8)}`;
+}
+
+/** A readable name for a SimpleFIN batch in the Imports list, or null for any other batch. */
+export function simplefinBatchLabel(batchId) {
+  const id = batchId ?? '';
+  const m = /^sf-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})-/.exec(id);
+  if (m) return `SimpleFIN sync, ${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC`;
+  // Batches from the earlier monthly form, sf-sync-YYYY-MM, keep their month.
+  const monthly = /^sf-sync-(\d{4})-(\d{2})$/.exec(id);
+  return monthly ? `SimpleFIN sync, ${monthly[1]}-${monthly[2]}` : null;
+}
+
+/**
+ * A bank amount is a decimal string. Zeros beyond the currency's digits ("-1200.00" for JPY, "-4.5000" for
+ * USD) are accepted. Any other extra digit is still refused, so no amount is ever rounded.
+ */
+function bridgeMinor(raw, code) {
+  const digits = CURRENCIES[code];
+  const m = typeof raw === 'string' ? /^([+-]?\d+)\.(\d+)$/.exec(raw.trim()) : null;
+  if (m && digits !== undefined && m[2].length > digits && /^0+$/.test(m[2].slice(digits)))
+    return minor(digits ? `${m[1]}.${m[2].slice(0, digits)}` : m[1], code);
+  return minor(raw, code);
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
+
+/**
+ * fetch() with the bridge timeout. Network failures and timeouts get messages a person can act on. The
+ * timeout also covers the reply body, so a reply that stalls while it is sent fails the same way.
+ */
+async function bridgeFetch(url, init = {}, timeoutMessage = TIMEOUT_MESSAGE) {
+  const signal =
+    typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(BRIDGE_TIMEOUT_MS) : undefined;
+  try {
+    return await fetch(url, { ...init, signal });
+  } catch (err) {
+    if (err?.name === 'TimeoutError') throw new Error(timeoutMessage);
+    throw new Error(UNREACHABLE_MESSAGE);
+  }
+}
+
+/**
+ * A reply body that could not be read. A stall is a timeout, a dropped connection is a network failure,
+ * and anything else means the reply itself is unreadable.
+ */
+function bridgeBodyError(err, timeoutMessage = TIMEOUT_MESSAGE) {
+  if (err?.name === 'TimeoutError') return new Error(timeoutMessage);
+  if (err instanceof TypeError) return new Error(UNREACHABLE_MESSAGE);
+  return new Error('SimpleFIN sent a response this app cannot read.');
+}
+
+/** GET one bridge endpoint, credential in a header. Status codes map to messages in one place. */
+async function bridgeGet(url, accessUrl) {
+  const resp = await bridgeFetch(url, { headers: basicAuthHeaders(accessUrl) });
+  if (resp.status === 402)
+    throw new Error(
+      'SimpleFIN needs attention on your subscription (payment required). Check your SimpleFIN account.'
+    );
+  if (resp.status === 403)
+    throw new Error(
+      'SimpleFIN access denied. The connection may have expired or been revoked. Disconnect SimpleFIN in settings, then connect again with a new setup token.'
+    );
+  if (!resp.ok) throw new Error(`SimpleFIN request failed (HTTP ${resp.status}).`);
+  try {
+    return await resp.json();
+  } catch (err) {
+    throw bridgeBodyError(err);
+  }
+}
+
+/** Messages the bridge attaches to a response, such as an account that needs signing in again. */
+function bridgeErrors(data) {
+  const raw = Array.isArray(data?.errors) ? data.errors : [];
+  return raw.slice(0, 20).map((e) => {
+    const text =
+      typeof e === 'string'
+        ? e
+        : typeof e?.msg === 'string'
+          ? e.msg
+          : typeof e?.message === 'string'
+            ? e.message
+            : '';
+    return text.trim().slice(0, 300) || 'The bank connection reported a problem.';
+  });
+}
+
+/** Keep only the bridge fields this app uses. Anything unexpected becomes empty, never a crash. */
+function mapAccount(a) {
+  const transactions = Array.isArray(a?.transactions) ? a.transactions : [];
+  return {
+    id: typeof a?.id === 'string' ? a.id : '',
+    name: typeof a?.name === 'string' ? a.name.trim() : '',
+    currency:
+      typeof a?.currency === 'string' && a.currency.trim() ? a.currency.trim().toUpperCase() : null,
+    org: typeof a?.org?.name === 'string' ? a.org.name : '',
+    transactions: transactions.map(mapTransaction),
+  };
+}
+
+function mapTransaction(t) {
+  return {
+    id: typeof t?.id === 'string' ? t.id : '',
+    posted: isoFromUnix(t?.posted),
+    amount: typeof t?.amount === 'string' ? t.amount : '',
+    pending: t?.pending === true,
+    description: typeof t?.description === 'string' ? t.description.trim() : '',
+    memo: typeof t?.memo === 'string' ? t.memo.trim() : '',
+  };
+}
+
+/** Percent-decode one part of a URL credential. A literal % that is not an escape stays as typed. */
+function credentialPart(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
 
 function basicAuthHeaders(accessUrl) {
   const u = new URL(accessUrl);
   if (!u.username) return {};
   // btoa() rejects non-Latin-1; encode to UTF-8 bytes first then base64 each byte.
-  const raw = `${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`;
+  const raw = `${credentialPart(u.username)}:${credentialPart(u.password)}`;
   let s = '';
   for (const b of new TextEncoder().encode(raw)) s += String.fromCharCode(b);
   return { Authorization: `Basic ${btoa(s)}` };
@@ -375,6 +695,16 @@ function accountsUrl(accessUrl) {
   return u;
 }
 
+/**
+ * Bridge timestamps are whole Unix seconds. Returns the UTC calendar date, or null when the value is
+ * missing or is not a plausible bank date. A missing or odd date must never become 1970-01-01.
+ */
 function isoFromUnix(unix) {
-  return new Date(Number(unix) * 1000).toISOString().slice(0, 10);
+  let seconds = NaN;
+  if (typeof unix === 'number') seconds = unix;
+  else if (typeof unix === 'string' && /^\d+$/.test(unix.trim())) seconds = Number(unix.trim());
+  // Whole seconds from 2000-01-01 on. Anything else is not a bank date.
+  if (!Number.isSafeInteger(seconds) || seconds < 946_684_800) return null;
+  const d = new Date(seconds * 1000);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
 }

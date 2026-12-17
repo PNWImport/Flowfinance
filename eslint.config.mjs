@@ -38,6 +38,7 @@ const browserGlobals = {
   btoa: 'readonly',
   XMLHttpRequest: 'readonly',
   AbortController: 'readonly',
+  AbortSignal: 'readonly',
   IntersectionObserver: 'readonly',
   MutationObserver: 'readonly',
   ResizeObserver: 'readonly',

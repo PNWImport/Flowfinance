@@ -4,6 +4,9 @@ import { assert, emptyWorkspace, validate } from './domain.js';
  * No legacy database is opened. Completion is acknowledged only on commit. */
 export class WorkspaceStore {
     db;
+    /** Runs before every ordinary write and may throw to refuse it. The app uses this to pause writes while
+     * the encrypted lock copy cannot be read. Restore and reset are explicit replacements and skip it. */
+    guard = null;
     constructor(db) {
         this.db = db;
     }
@@ -40,8 +43,20 @@ export class WorkspaceStore {
             tx.onerror = () => { };
         });
     }
-    /** Mutation must be synchronous. No awaits inside the transaction. */
+    /** Ordinary write: the guard runs first, and a refusal rejects without touching the database. */
     mutate(fn, expectedRevision) {
+        if (this.guard) {
+            try {
+                this.guard();
+            }
+            catch (e) {
+                return Promise.reject(e);
+            }
+        }
+        return this.commit(fn, expectedRevision);
+    }
+    /** Mutation must be synchronous. No awaits inside the transaction. */
+    commit(fn, expectedRevision) {
         return new Promise((resolve, reject) => {
             const tx = this.db.transaction('workspace', 'readwrite');
             const store = tx.objectStore('workspace');
@@ -73,6 +88,6 @@ export class WorkspaceStore {
             tx.onerror = () => { };
         });
     }
-    replace(snapshot, expectedRevision) { const copy = structuredClone(snapshot); validate(copy); return this.mutate(w => replaceWorkspace(w, copy), expectedRevision); }
-    reset(confirmation, expectedRevision) { return this.mutate(w => resetWorkspace(w, confirmation), expectedRevision); }
+    replace(snapshot, expectedRevision) { const copy = structuredClone(snapshot); validate(copy); return this.commit(w => replaceWorkspace(w, copy), expectedRevision); }
+    reset(confirmation, expectedRevision) { return this.commit(w => resetWorkspace(w, confirmation), expectedRevision); }
 }

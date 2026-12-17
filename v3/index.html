@@ -60,8 +60,8 @@
       <div class="lock-card">
         <h2>Protect your financial data</h2>
         <p>
-          Set a passphrase to lock the app when idle. Your data is encrypted on this device — only
-          you can open it.
+          Set a passphrase to lock the app when idle. The app asks for it before it shows your data.
+          An encrypted copy of your data is kept on this device for the lock.
         </p>
         <form id="vault-setup-form" autocomplete="on">
           <label
@@ -1533,6 +1533,7 @@
             <h3>Vault lock</h3>
             <p id="vault-status">Not enabled — anyone who opens this browser can see your data.</p>
             <button id="vault-enable-btn" type="button" class="primary">Enable vault lock</button>
+            <button id="vault-change-btn" type="button" hidden>Change passphrase</button>
             <div id="vault-change-wrap" hidden>
               <form id="vault-change-form" class="form-grid">
                 <label
@@ -1598,8 +1599,9 @@
               <p id="simplefin-sync-status" aria-live="polite"></p>
             </div>
             <p id="simplefin-vault-warn" class="lock-error" hidden>
-              Vault lock is not active. Enable vault lock above to protect this credential with
-              AES-256-GCM encryption and HMAC-SHA-512 integrity checks.
+              Vault lock is not active. The SimpleFIN credential is encrypted, but its key is stored
+              beside it on this device. Turn on the vault lock above to keep that key wrapped with
+              your passphrase.
             </p>
             <button id="simplefin-disconnect-btn" type="button" hidden>Disconnect SimpleFIN</button>
           </div>
