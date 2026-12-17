@@ -28,12 +28,21 @@ Where FlowFinance stands and what is likely next. Nothing here is a promise or a
   and reports each row it cannot store with the reason. It does not reach the bridge in the release
   build (see the release item above). Open: whether the bridge answers browser requests with CORS
   headers; this is not verified, and the browser tests answer the bridge themselves. Open behaviour:
-  money in is imported as income, so a transfer between your own accounts counts twice until it is
-  linked; a renamed bank account, with a new local account linked to it, imports its rows again (the
-  sync warns about this); pending transactions are skipped until they post; bank dates are read as UTC
-  calendar dates (not verified against the bridge); and the memory of deleted rows keeps the newest
-  50,000. Open decisions: whether to store a bank-account link so a renamed account is recognised, and
-  whether to match transfers between your accounts automatically.
+  a bank account is linked by its ID once a name match has linked it, so a rename at the bank keeps the
+  link. A stored link is never moved to another bank account: when its bank account is missing from a
+  reply, the link is kept and reported, and nothing is imported for it. Transfers between two linked
+  accounts are matched automatically: same currency, equal and opposite, at most three days apart, and each
+  side has exactly one possible partner. Any other equal and opposite income or expense in that window is a
+  possible partner, even if it is cleared, reviewed, split or unlinked, so a row with two possible partners
+  stays income or spending. Only SimpleFIN rows are paired, and a row that is cleared, split, tax-reviewed,
+  refunded, unlinked or in an archived account is never paired.
+  A wrong match is unlinked under Import, in Transfer matches, and stays apart. Still open: there is no
+  control in the app to remove a bank link, and disconnecting clears only the credentials; rolling back a
+  SimpleFIN batch keeps its links; if the bank reassigned an ID to a different account, its rows would
+  import into the linked account, and nothing detects that; pending transactions are skipped until they
+  post; bank dates are read as UTC calendar dates (not verified against the bridge); whether bank account
+  IDs stay the same across reconnects is not verified; and the memory of deleted rows keeps the newest
+  50,000.
 - **Investments, further.** Holdings are tracked by average cost with prices you enter. Open
   questions: counting holdings in net worth, tax lots, splits and dividends reinvested, and reading
   trades from brokers other than Robinhood.

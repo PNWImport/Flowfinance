@@ -1,4 +1,15 @@
-import { account, assert, dateISO, add, uid, validate, liability } from './domain.js';
+import {
+  account,
+  assert,
+  dateISO,
+  add,
+  uid,
+  validate,
+  liability,
+  dayGap,
+  dayShift,
+  TRANSFER_MATCH_DAYS,
+} from './domain.js';
 import { parseStatement } from './statementtext.js';
 import { parseCSV, previewCSV, previewTable, commitPreview, rollbackImport } from './import.js';
 import { isOFX, decodeOFX, parseOFX } from './ofx.js';
@@ -861,21 +872,28 @@ export function coverage(w, accountId, from, to, counts = batchCounts(w)) {
   };
 }
 /** Review-only candidates: do not assume equal and opposite transactions are transfers. */
-export function transferCandidates(w, days = 3, limit = 100) {
+export function transferCandidates(w, days = TRANSFER_MATCH_DAYS, limit = 100) {
   assert(
     Number.isInteger(days) &&
       days >= 0 &&
-      days <= 7 &&
+      days <= TRANSFER_MATCH_DAYS &&
       Number.isInteger(limit) &&
       limit > 0 &&
       limit <= 500,
     'Invalid transfer review limit'
   );
   // Index income by amount, then by date. Most expenses have no equal-and-opposite income at all,
-  // so they are rejected with a single lookup instead of one per day in the window.
+  // so they are rejected with a single lookup instead of one per day in the window. An expense that
+  // has a refund against it is not offered, and neither is a row with a tax review or a split: matching
+  // either would take it out of the tax report or break its split. A pair the user unlinked is offered
+  // again: confirming it is a deliberate choice, and automatic matching skips it.
+  const refunded = new Set(
+    w.entries.filter((e) => e.refundOf !== undefined).map((e) => e.refundOf)
+  );
+  const reviewed = new Set((w.tax?.reviews ?? []).map((r) => r.entryId));
   const byAmount = new Map();
   for (const e of w.entries)
-    if (e.kind === 'income') {
+    if (e.kind === 'income' && !e.splits && !reviewed.has(e.id)) {
       const key = `${e.currency}:${e.deltaMinor}`;
       let byDate = byAmount.get(key);
       if (!byDate) byAmount.set(key, (byDate = new Map()));
@@ -898,7 +916,7 @@ export function transferCandidates(w, days = 3, limit = 100) {
     return list;
   };
   for (const e of w.entries) {
-    if (e.kind !== 'expense' || e.splits) continue;
+    if (e.kind !== 'expense' || e.splits || refunded.has(e.id) || reviewed.has(e.id)) continue;
     const byDate = byAmount.get(`${e.currency}:${-e.deltaMinor}`);
     if (!byDate) continue;
     const dates = window(e.date);
@@ -911,7 +929,7 @@ export function transferCandidates(w, days = 3, limit = 100) {
   }
   return rows;
 }
-/** Convert reviewed same-day, same-currency opposite entries into an internal transfer without changing balances or source references. */
+/** Convert reviewed equal and opposite entries, up to the transfer window apart, into an internal transfer without changing balances or source references. */
 export function matchTransfer(w, outId, inId, pairId = uid()) {
   const clone = structuredClone(w);
   const out = clone.entries.find((e) => e.id === outId),
@@ -923,21 +941,30 @@ export function matchTransfer(w, outId, inId, pairId = uid()) {
       inn.kind === 'income' &&
       out.accountId !== inn.accountId &&
       out.currency === inn.currency &&
-      out.date === inn.date &&
+      dayGap(out.date, inn.date) <= TRANSFER_MATCH_DAYS &&
       add(out.deltaMinor, inn.deltaMinor) === 0 &&
       !out.splits &&
       !inn.splits,
-    'Only same-day equal and opposite unsplit entries can be linked'
+    'Only equal and opposite unsplit entries within three days can be linked'
   );
   assert(
     !clone.entries.some((e) => e.refundOf === outId || e.refundOf === inId || e.pairId === pairId),
     'Entry has a dependent refund or reused pair ID'
+  );
+  // A tax review's basis includes the kind, so matching a reviewed entry would make its review stale and take it out
+  // of the tax report. Refuse that, whether the review is current or stale.
+  const reviewed = new Set((clone.tax?.reviews ?? []).map((r) => r.entryId));
+  assert(
+    !reviewed.has(outId) && !reviewed.has(inId),
+    'A tax-reviewed entry cannot be matched as a transfer, because it would leave the tax report'
   );
   for (const e of [out, inn]) {
     e.matchedCategory = e.category;
     e.kind = 'transfer';
     e.category = 'Transfer';
     e.pairId = pairId;
+    // A deliberate match overrides an earlier unlink.
+    delete e.notTransfer;
   }
   validate(clone);
   w.entries = clone.entries;
@@ -956,7 +983,90 @@ export function unmatchTransfer(w, pairId) {
     e.category = e.matchedCategory;
     delete e.matchedCategory;
     delete e.pairId;
+    // The user said these are not a transfer, so a later sync must not pair them again.
+    e.notTransfer = true;
   }
   validate(clone);
   w.entries = clone.entries;
+}
+/**
+ * Automatic transfer matching for SimpleFIN rows, run on the whole ledger after each sync. A row can pair only when it
+ * is a SimpleFIN row that is not split, cleared, reviewed for tax, unlinked by the user, refunded or in an archived
+ * account. Its possible partners are the other income and expense rows, in other accounts of the same currency, equal
+ * and opposite to it and at most TRANSFER_MATCH_DAYS apart, whatever their state. Two rows pair only when each has
+ * exactly one possible partner, and that partner can pair with it: a row with two possible partners pairs with neither.
+ * Transfers already matched are not partners. The result depends only on the rows in the ledger now, so a sync that
+ * adds no rows can still pair two rows that are stored unpaired, for example after one of them is edited.
+ * Returns `pairs`, each with a new pair id, and `ambiguousIds`: the rows that can pair but are not paired and have at
+ * least one possible partner. Nothing is changed here.
+ */
+export function pairSimplefinTransfers(entries, accounts, reviewedIds = new Set(), newId = uid) {
+  const archived = new Set(accounts.filter((a) => a.archived).map((a) => a.id));
+  const refunded = new Set(entries.filter((e) => e.refundOf !== undefined).map((e) => e.refundOf));
+  // Only these rows can pair. Every other income or expense still counts as a possible partner, so it can block a pair.
+  const eligible = (e) =>
+    typeof e.sourceId === 'string' &&
+    e.sourceId.startsWith('sf:') &&
+    e.pairId === undefined &&
+    !e.splits &&
+    !e.cleared &&
+    !e.notTransfer &&
+    !refunded.has(e.id) &&
+    !reviewedIds.has(e.id) &&
+    !archived.has(e.accountId);
+  // Income and expense rows indexed by kind, then currency and amount, then date, so a partner is looked up rather than
+  // searched for.
+  const indexes = { income: new Map(), expense: new Map() };
+  const ins = [];
+  const outs = [];
+  for (const e of entries) {
+    if (e.kind !== 'income' && e.kind !== 'expense') continue;
+    const index = indexes[e.kind];
+    const key = `${e.currency}:${e.deltaMinor}`;
+    let byDate = index.get(key);
+    if (!byDate) index.set(key, (byDate = new Map()));
+    const list = byDate.get(e.date);
+    if (list) list.push(e);
+    else byDate.set(e.date, [e]);
+    if (!eligible(e)) continue;
+    if (e.kind === 'income') ins.push(e);
+    else outs.push(e);
+  }
+  // The partners of a row: opposite rows of the same amount, in another account, within the window. The search stops
+  // at two, because two or more is ambiguous whatever they are. That keeps a large ledger cheap.
+  const partnersOf = (row, index) => {
+    const byDate = index.get(`${row.currency}:${-row.deltaMinor}`);
+    const found = [];
+    if (!byDate) return found;
+    for (let gap = -TRANSFER_MATCH_DAYS; gap <= TRANSFER_MATCH_DAYS; gap++)
+      for (const other of byDate.get(dayShift(row.date, gap)) ?? [])
+        if (other.accountId !== row.accountId) {
+          found.push(other);
+          if (found.length === 2) return found;
+        }
+    return found;
+  };
+  const outPartners = new Map(outs.map((o) => [o.id, partnersOf(o, indexes.income)]));
+  const inPartners = new Map(ins.map((i) => [i.id, partnersOf(i, indexes.expense)]));
+  const pairs = [];
+  const paired = new Set();
+  for (const out of outs) {
+    const found = outPartners.get(out.id);
+    if (found.length !== 1) continue;
+    const [inn] = found;
+    // The partner must be a row that can pair itself, and this row must be its only partner.
+    const back = inPartners.get(inn.id);
+    if (!back || back.length !== 1 || back[0].id !== out.id) continue;
+    pairs.push({ outId: out.id, inId: inn.id, pairId: newId(), days: dayGap(out.date, inn.date) });
+    paired.add(out.id);
+    paired.add(inn.id);
+  }
+  const ambiguousIds = [...outs, ...ins]
+    .filter(
+      (row) =>
+        !paired.has(row.id) &&
+        (row.kind === 'expense' ? outPartners : inPartners).get(row.id).length > 0
+    )
+    .map((row) => row.id);
+  return { pairs, ambiguousIds };
 }

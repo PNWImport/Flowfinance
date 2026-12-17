@@ -19,6 +19,7 @@ import {
   netWorth,
   budgetRows,
   setBudget,
+  TRANSFER_MATCH_DAYS,
 } from '../../v3/dist/domain.js';
 import { parseCSV, previewCSV, commitPreview, rollbackImport } from '../../v3/dist/import.js';
 import {
@@ -34,6 +35,9 @@ import {
   commitStatement,
   undoStatement,
   transferCandidates,
+  matchTransfer,
+  unmatchTransfer,
+  pairSimplefinTransfers,
   coverage,
   batchCounts,
 } from '../../v3/dist/intake.js';
@@ -694,8 +698,43 @@ describe('planning + review queries', () => {
       ['To savings', 'From checking', 2]
     );
     assert.equal(transferCandidates(w, 0).length, 0);
-    assert.equal(transferCandidates(w, 7, 1).length, 1);
-    assert.throws(() => transferCandidates(w, 8));
+    assert.equal(transferCandidates(w, TRANSFER_MATCH_DAYS, 1).length, 1);
+    assert.throws(
+      () => transferCandidates(w, TRANSFER_MATCH_DAYS + 1),
+      /Invalid transfer review limit/
+    );
+  });
+  test('transferCandidates uses the same three-day window as automatic matching', () => {
+    const { w } = ws();
+    record(w, {
+      accountId: 'chk',
+      kind: 'expense',
+      date: '2024-04-10',
+      description: 'Out',
+      amountMinor: 25000,
+      category: 'Bills',
+    });
+    record(w, {
+      accountId: 'sav',
+      kind: 'income',
+      date: '2024-04-13',
+      description: 'Three days on',
+      amountMinor: 25000,
+      category: 'Income',
+    });
+    record(w, {
+      accountId: 'sav',
+      kind: 'income',
+      date: '2024-04-06',
+      description: 'Four days back',
+      amountMinor: 25000,
+      category: 'Income',
+    });
+    const rows = transferCandidates(w);
+    assert.deepEqual(
+      rows.map((r) => [r.in.description, r.daysApart]),
+      [['Three days on', 3]]
+    );
   });
   test('recurringCandidates groups by normalized description', () => {
     const { w, add } = seeded();
@@ -2089,5 +2128,587 @@ describe('Excel (.xlsx) import', () => {
     const plan = await planImport(w, next, 'Harbor CU Apr 2024.xlsx');
     assert.deepEqual([plan.ready, plan.accountId, plan.lines], [true, 'chk', [2]]);
     assert.equal(plan.prepared.preview.rows[0].entry.date, '2024-04-08');
+  });
+});
+
+describe('automatic transfer matching and bank links', () => {
+  // A SimpleFIN row as the planner writes it: the source id is scoped to the local account.
+  const sf = (w, accountId, kind, date, deltaMinor, id, extra = {}) => {
+    const e = {
+      id,
+      accountId,
+      currency: 'USD',
+      date,
+      description: id,
+      kind,
+      deltaMinor,
+      category: kind === 'income' ? 'Income' : 'Uncategorized',
+      sourceId: `sf:${accountId}:${id}`,
+      batchId: 'sf-test',
+      ...extra,
+    };
+    w.entries.push(e);
+    return e;
+  };
+  const pairsOf = (w, reviewed) => pairSimplefinTransfers(w.entries, w.accounts, reviewed);
+
+  test('an equal and opposite pair across accounts is matched; the same account never is', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-10', 25000, 'in');
+    sf(w, 'chk', 'income', '2024-04-10', 25000, 'same-account');
+    const found = pairsOf(w);
+    assert.equal(found.pairs.length, 1);
+    assert.deepEqual(
+      [found.pairs[0].outId, found.pairs[0].inId, found.pairs[0].days],
+      ['out', 'in', 0]
+    );
+    assert.equal(found.ambiguousIds.length, 0);
+  });
+
+  test('a pair up to the window apart matches, and four days apart does not', () => {
+    assert.equal(TRANSFER_MATCH_DAYS, 3);
+    const near = ws();
+    sf(near.w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(near.w, 'sav', 'income', '2024-04-13', 25000, 'in-three');
+    assert.deepEqual(
+      pairsOf(near.w).pairs.map((p) => p.days),
+      [3]
+    );
+    const far = ws();
+    sf(far.w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(far.w, 'sav', 'income', '2024-04-14', 25000, 'in-four');
+    assert.equal(pairsOf(far.w).pairs.length, 0);
+    assert.equal(pairsOf(far.w).ambiguousIds.length, 0);
+  });
+
+  test('a row with two possible partners pairs with neither, even when one is nearer', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-10', 25000, 'same-day');
+    sf(w, 'sav', 'income', '2024-04-11', 25000, 'next-day');
+    const found = pairsOf(w);
+    assert.deepEqual(found.pairs, []);
+    assert.deepEqual([...found.ambiguousIds].sort(), ['next-day', 'out', 'same-day']);
+  });
+
+  test('partners on both edges of the window block a pair too', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-07', 25000, 'three-before');
+    sf(w, 'sav', 'income', '2024-04-13', 25000, 'three-after');
+    const found = pairsOf(w);
+    assert.deepEqual(found.pairs, []);
+    assert.equal(found.ambiguousIds.length, 3);
+  });
+
+  test('the same rows give the same pairs and the same ambiguous rows in any order', () => {
+    const rows = [
+      ['chk', 'expense', '2024-04-10', -25000, 'out-a'],
+      ['sav', 'income', '2024-04-10', 25000, 'in-a'],
+      ['sav', 'income', '2024-04-11', 25000, 'in-b'],
+      ['chk', 'expense', '2024-04-20', -5000, 'out-c'],
+      ['sav', 'income', '2024-04-20', 5000, 'in-c'],
+    ];
+    const outcome = (order) => {
+      const { w } = ws();
+      for (const [accountId, kind, date, deltaMinor, id] of order)
+        sf(w, accountId, kind, date, deltaMinor, id);
+      const found = pairsOf(w);
+      return {
+        pairs: found.pairs.map((p) => [p.outId, p.inId]),
+        ambiguous: [...found.ambiguousIds].sort(),
+      };
+    };
+    const forward = outcome(rows);
+    assert.deepEqual(forward, { pairs: [['out-c', 'in-c']], ambiguous: ['in-a', 'in-b', 'out-a'] });
+    assert.deepEqual(outcome([...rows].reverse()), forward);
+  });
+
+  test('a row in an archived account is never paired', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-10', 25000, 'in');
+    w.accounts.find((a) => a.id === 'sav').archived = true;
+    assert.deepEqual(pairsOf(w).pairs, []);
+  });
+
+  test('an amount with more than one possible partner is left as income or spending', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-08', 25000, 'early');
+    sf(w, 'sav', 'income', '2024-04-12', 25000, 'late');
+    const found = pairsOf(w);
+    assert.equal(found.pairs.length, 0);
+    assert.equal(found.ambiguousIds.length, 3);
+  });
+
+  test('two identical recurring transfers pair one-to-one, not with each other', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-04-01', -25000, 'out-1');
+    sf(w, 'chk', 'expense', '2024-05-01', -25000, 'out-2');
+    sf(w, 'sav', 'income', '2024-04-01', 25000, 'in-1');
+    sf(w, 'sav', 'income', '2024-05-01', 25000, 'in-2');
+    const found = pairsOf(w);
+    assert.deepEqual(
+      found.pairs.map((p) => [p.outId, p.inId]),
+      [
+        ['out-1', 'in-1'],
+        ['out-2', 'in-2'],
+      ]
+    );
+  });
+
+  test('a row in a different currency is never paired with one in another', () => {
+    const { w } = ws();
+    createAccount(w, { name: 'Euro', kind: 'checking', currency: 'EUR', openingMinor: 0 }, 'eur');
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'eur', 'income', '2024-04-10', 25000, 'in', { currency: 'EUR' });
+    assert.equal(pairsOf(w).pairs.length, 0);
+  });
+
+  test('rows the user cleared, split, unlinked, or already paired are not paired', () => {
+    const cases = {
+      'cleared expense': { cleared: true },
+      'split expense': {
+        splits: [
+          { category: 'Food', amountMinor: 10000 },
+          { category: 'Home', amountMinor: 15000 },
+        ],
+      },
+      'expense already in a transfer': { pairId: 'other-pair' },
+      'expense entered by hand': { sourceId: undefined },
+      'expense the user unlinked': { notTransfer: true },
+    };
+    for (const [name, extra] of Object.entries(cases)) {
+      const { w } = ws();
+      sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out', extra);
+      sf(w, 'sav', 'income', '2024-04-10', 25000, 'in');
+      assert.equal(pairsOf(w).pairs.length, 0, name);
+    }
+    for (const [name, extra] of Object.entries({
+      'cleared income': { cleared: true },
+      'income the user unlinked': { notTransfer: true },
+    })) {
+      const { w } = ws();
+      sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+      sf(w, 'sav', 'income', '2024-04-10', 25000, 'in', extra);
+      assert.equal(pairsOf(w).pairs.length, 0, name);
+    }
+  });
+
+  test('a row with tax review, a refund against it, or an archived account is not paired', () => {
+    const reviewed = ws();
+    const reviewedOut = sf(reviewed.w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(reviewed.w, 'sav', 'income', '2024-04-10', 25000, 'in');
+    assert.equal(pairsOf(reviewed.w, new Set([reviewedOut.id])).pairs.length, 0);
+
+    const refunded = ws();
+    sf(refunded.w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(refunded.w, 'sav', 'income', '2024-04-10', 25000, 'in');
+    record(refunded.w, {
+      accountId: 'chk',
+      kind: 'refund',
+      date: '2024-04-11',
+      description: 'Refund',
+      amountMinor: 1000,
+      category: 'Uncategorized',
+      refundOf: 'out',
+    });
+    assert.equal(pairsOf(refunded.w).pairs.length, 0);
+
+    const archived = ws();
+    archived.sav.archived = true;
+    sf(archived.w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(archived.w, 'sav', 'income', '2024-04-10', 25000, 'in');
+    assert.equal(pairsOf(archived.w).pairs.length, 0);
+  });
+
+  test('a matched pair validates; unlinking it keeps it apart from later syncs; confirming again clears that', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-12', 25000, 'in');
+    const pairId = matchTransfer(w, 'out', 'in');
+    validate(w);
+    assert.equal(w.entries.find((e) => e.id === 'out').kind, 'transfer');
+    unmatchTransfer(w, pairId);
+    validate(w);
+    assert.equal(w.entries.find((e) => e.id === 'out').notTransfer, true);
+    assert.equal(w.entries.find((e) => e.id === 'in').notTransfer, true);
+    assert.equal(pairsOf(w).pairs.length, 0);
+    matchTransfer(w, 'out', 'in');
+    validate(w);
+    assert.equal(w.entries.find((e) => e.id === 'out').notTransfer, undefined);
+  });
+
+  test('a manual match may be up to three days apart and no further', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-14', 25000, 'in-four');
+    assert.throws(() => matchTransfer(w, 'out', 'in-four'), /within three days/);
+    sf(w, 'sav', 'income', '2024-04-13', 25000, 'in-three');
+    matchTransfer(w, 'out', 'in-three');
+    validate(w);
+  });
+
+  test('a transfer whose legs are four days apart fails validation', () => {
+    const { w } = ws();
+    const [from, to] = transfer(w, {
+      from: 'chk',
+      to: 'sav',
+      amountMinor: 25000,
+      date: '2024-04-10',
+      description: 'Move',
+    });
+    w.entries.find((e) => e.id === to.id).date = '2024-04-13';
+    validate(w);
+    w.entries.find((e) => e.id === to.id).date = '2024-04-14';
+    assert.throws(() => validate(w), /more than three days apart/);
+    assert.ok(from);
+  });
+
+  test('the not-a-transfer mark applies only to income and expense rows', () => {
+    const { w } = ws();
+    const [from] = transfer(w, {
+      from: 'chk',
+      to: 'sav',
+      amountMinor: 25000,
+      date: '2024-04-10',
+      description: 'Move',
+    });
+    w.entries.find((e) => e.id === from.id).notTransfer = true;
+    assert.throws(() => validate(w), /Invalid not-a-transfer mark/);
+  });
+
+  test('one bank account links to one local account, and the link is non-empty text', () => {
+    const { w } = ws();
+    w.accounts[0].simplefinId = 'SF-1';
+    w.accounts[1].simplefinId = 'SF-1';
+    assert.throws(() => validate(w), /Two accounts link the same bank account/);
+    w.accounts[1].simplefinId = '';
+    assert.throws(() => validate(w), /Missing or oversized text/);
+    w.accounts[1].simplefinId = 'SF-2';
+    validate(w);
+  });
+
+  test('a bank link survives an encrypted backup and restore', async () => {
+    const { w } = ws();
+    w.accounts[0].simplefinId = 'SF-1';
+    const text = await encryptBackup(w, 'correct horse battery');
+    const restored = emptyWorkspace();
+    replaceWorkspace(restored, await decryptBackup(text, 'correct horse battery'));
+    assert.equal(restored.accounts[0].simplefinId, 'SF-1');
+    validate(restored);
+  });
+
+  test('a row that posts later pairs with an earlier row from another batch', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out', { batchId: 'sf-first' });
+    sf(w, 'sav', 'income', '2024-04-11', 25000, 'in', { batchId: 'sf-second' });
+    assert.equal(pairsOf(w).pairs.length, 1);
+  });
+
+  test('transferCandidates offers a pair the user unlinked, so it can be confirmed again', () => {
+    const { w } = ws();
+    const out = record(w, {
+      accountId: 'chk',
+      kind: 'expense',
+      date: '2024-04-10',
+      description: 'To savings',
+      amountMinor: 25000,
+      category: 'Bills',
+    });
+    record(w, {
+      accountId: 'sav',
+      kind: 'income',
+      date: '2024-04-10',
+      description: 'From checking',
+      amountMinor: 25000,
+      category: 'Income',
+    });
+    assert.equal(transferCandidates(w).length, 1);
+    w.entries.find((e) => e.id === out.id).notTransfer = true;
+    assert.equal(transferCandidates(w).length, 1);
+  });
+
+  test('transferCandidates leaves out an expense that has a refund', () => {
+    const { w } = ws();
+    const out = record(w, {
+      accountId: 'chk',
+      kind: 'expense',
+      date: '2024-04-10',
+      description: 'To savings',
+      amountMinor: 25000,
+      category: 'Bills',
+    });
+    record(w, {
+      accountId: 'sav',
+      kind: 'income',
+      date: '2024-04-10',
+      description: 'From checking',
+      amountMinor: 25000,
+      category: 'Income',
+    });
+    assert.equal(transferCandidates(w).length, 1);
+    record(w, {
+      accountId: 'chk',
+      kind: 'refund',
+      date: '2024-04-11',
+      description: 'Refund',
+      amountMinor: 1000,
+      category: 'Bills',
+      refundOf: out.id,
+    });
+    assert.equal(transferCandidates(w).length, 0);
+  });
+  test('an income in another account is a possible partner whatever its state, so it blocks a pair', () => {
+    // The subject is a SimpleFIN expense with one SimpleFIN income partner. The extra row is equal and opposite too
+    // and cannot pair itself, so the subject has two possible partners and pairs with neither.
+    const addCash = (w) =>
+      createAccount(
+        w,
+        { name: 'Cash', kind: 'checking', currency: 'USD', openingMinor: 0 },
+        'cash'
+      );
+    for (const [name, extra] of Object.entries({
+      'cleared income': { cleared: true },
+      'income the user unlinked': { notTransfer: true },
+      'income entered by hand': { sourceId: undefined },
+      'income from a file import': { sourceId: 'FITID-7' },
+    })) {
+      const { w } = ws();
+      addCash(w);
+      sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+      sf(w, 'sav', 'income', '2024-04-10', 25000, 'in');
+      sf(w, 'cash', 'income', '2024-04-11', 25000, 'other', extra);
+      const found = pairsOf(w);
+      assert.deepEqual(found.pairs, [], name);
+      assert.deepEqual([...found.ambiguousIds].sort(), ['in', 'out'], name);
+    }
+  });
+  test('an expense in another account is a possible partner whatever its state, so it blocks a pair', () => {
+    // The subject is a SimpleFIN income with two possible expense partners: the SimpleFIN expense and the extra row.
+    for (const [name, extra] of Object.entries({
+      'cleared expense': { cleared: true },
+      'expense the user unlinked': { notTransfer: true },
+      'expense entered by hand': { sourceId: undefined },
+      'split expense': {
+        splits: [
+          { category: 'Food', amountMinor: 10000 },
+          { category: 'Home', amountMinor: 15000 },
+        ],
+      },
+    })) {
+      const { w } = ws();
+      createAccount(
+        w,
+        { name: 'Cash', kind: 'checking', currency: 'USD', openingMinor: 0 },
+        'cash'
+      );
+      sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+      sf(w, 'sav', 'income', '2024-04-10', 25000, 'in');
+      sf(w, 'cash', 'expense', '2024-04-11', -25000, 'other', extra);
+      const found = pairsOf(w);
+      assert.deepEqual(found.pairs, [], name);
+      assert.deepEqual([...found.ambiguousIds].sort(), ['in', 'out'], name);
+    }
+    const { w } = ws();
+    createAccount(w, { name: 'Cash', kind: 'checking', currency: 'USD', openingMinor: 0 }, 'cash');
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-10', 25000, 'in');
+    const reviewedOther = sf(w, 'cash', 'expense', '2024-04-11', -25000, 'other');
+    const reviewedFound = pairsOf(w, new Set([reviewedOther.id]));
+    assert.deepEqual(reviewedFound.pairs, [], 'reviewed expense');
+    assert.deepEqual([...reviewedFound.ambiguousIds].sort(), ['in', 'out'], 'reviewed expense');
+    w.entries.push({
+      id: 'refund-1',
+      accountId: 'cash',
+      currency: 'USD',
+      date: '2024-04-12',
+      description: 'Refund',
+      kind: 'refund',
+      category: 'Uncategorized',
+      deltaMinor: 25000,
+      refundOf: 'other',
+    });
+    const refundFound = pairsOf(w);
+    assert.deepEqual(refundFound.pairs, [], 'refunded expense');
+    assert.deepEqual([...refundFound.ambiguousIds].sort(), ['in', 'out'], 'refunded expense');
+  });
+  test('a partner in an archived account blocks a pair too', () => {
+    const { w } = ws();
+    createAccount(
+      w,
+      { name: 'Old card', kind: 'checking', currency: 'USD', openingMinor: 0 },
+      'old'
+    );
+    w.accounts.find((a) => a.id === 'old').archived = true;
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-10', 25000, 'in');
+    sf(w, 'old', 'income', '2024-04-10', 25000, 'archived-in');
+    const found = pairsOf(w);
+    assert.deepEqual(found.pairs, []);
+    assert.deepEqual([...found.ambiguousIds].sort(), ['in', 'out']);
+  });
+  test('a transfer already matched is not a partner, so it does not block a new pair', () => {
+    const { w } = ws();
+    createAccount(w, { name: 'Cash', kind: 'checking', currency: 'USD', openingMinor: 0 }, 'cash');
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-10', 25000, 'in');
+    w.entries.push({
+      id: 'leg',
+      accountId: 'cash',
+      currency: 'USD',
+      date: '2024-04-10',
+      description: 'Matched earlier',
+      kind: 'transfer',
+      category: 'Transfer',
+      deltaMinor: 25000,
+      pairId: 'old-pair',
+    });
+    assert.deepEqual(
+      pairsOf(w).pairs.map((p) => [p.outId, p.inId]),
+      [['out', 'in']]
+    );
+  });
+  test('an income with two expense partners is not paired, even when one of them alone would pair', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-03-10', -2500, 'out-a');
+    sf(w, 'chk', 'expense', '2024-03-11', -2500, 'out-b');
+    sf(w, 'sav', 'income', '2024-03-10', 2500, 'in');
+    const found = pairsOf(w);
+    assert.deepEqual(found.pairs, []);
+    assert.deepEqual([...found.ambiguousIds].sort(), ['in', 'out-a', 'out-b']);
+  });
+  test('an eligible row whose only partner cannot pair stays unpaired, and is reported as ambiguous', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-04-10', -25000, 'out');
+    sf(w, 'sav', 'income', '2024-04-10', 25000, 'in', { cleared: true });
+    const found = pairsOf(w);
+    assert.deepEqual(found.pairs, []);
+    assert.deepEqual(found.ambiguousIds, ['out']);
+  });
+  test('only SimpleFIN rows pair: a file-imported row of the same amount is not paired', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-03-10', -2500, 'out', { sourceId: 'FITID-998' });
+    sf(w, 'sav', 'income', '2024-03-10', 2500, 'in');
+    const found = pairsOf(w);
+    assert.deepEqual(found.pairs, []);
+    assert.deepEqual(found.ambiguousIds, ['in']);
+  });
+  test('a pair across a month end or a year end is matched, and offered as a candidate', () => {
+    const { w } = ws();
+    sf(w, 'chk', 'expense', '2024-03-30', -2500, 'month-out');
+    sf(w, 'sav', 'income', '2024-04-01', 2500, 'month-in');
+    sf(w, 'chk', 'expense', '2024-12-31', -700, 'year-out');
+    sf(w, 'sav', 'income', '2025-01-02', 700, 'year-in');
+    const expected = [
+      ['month-out', 'month-in', 2],
+      ['year-out', 'year-in', 2],
+    ];
+    assert.deepEqual(
+      pairsOf(w).pairs.map((p) => [p.outId, p.inId, p.days]),
+      expected
+    );
+    assert.deepEqual(
+      transferCandidates(w).map((r) => [r.out.id, r.in.id, r.daysApart]),
+      expected
+    );
+  });
+  test('transferCandidates offers an income that posts three days before the expense', () => {
+    const { w } = ws();
+    record(w, {
+      accountId: 'sav',
+      kind: 'income',
+      date: '2024-04-07',
+      description: 'Early',
+      amountMinor: 25000,
+      category: 'Income',
+    });
+    record(w, {
+      accountId: 'chk',
+      kind: 'expense',
+      date: '2024-04-10',
+      description: 'Out',
+      amountMinor: 25000,
+      category: 'Bills',
+    });
+    assert.deepEqual(
+      transferCandidates(w).map((r) => [r.in.description, r.daysApart]),
+      [['Early', 3]]
+    );
+  });
+  test('transferCandidates stops at its limit when more than one candidate exists', () => {
+    const { w } = ws();
+    for (const day of ['10', '20']) {
+      record(w, {
+        accountId: 'chk',
+        kind: 'expense',
+        date: `2024-04-${day}`,
+        description: `Out ${day}`,
+        amountMinor: 25000 + Number(day),
+        category: 'Bills',
+      });
+      record(w, {
+        accountId: 'sav',
+        kind: 'income',
+        date: `2024-04-${day}`,
+        description: `In ${day}`,
+        amountMinor: 25000 + Number(day),
+        category: 'Income',
+      });
+    }
+    assert.equal(transferCandidates(w).length, 2);
+    assert.deepEqual(
+      transferCandidates(w, TRANSFER_MATCH_DAYS, 1).map((r) => r.out.description),
+      ['Out 10']
+    );
+  });
+  test('transferCandidates leaves out a row that has a tax review', () => {
+    const { w } = ws();
+    const out = record(w, {
+      accountId: 'chk',
+      kind: 'expense',
+      date: '2024-04-10',
+      description: 'Client lunch',
+      amountMinor: 25000,
+      category: 'Meals',
+    });
+    record(w, {
+      accountId: 'sav',
+      kind: 'income',
+      date: '2024-04-10',
+      description: 'Transfer in',
+      amountMinor: 25000,
+      category: 'Income',
+    });
+    assert.equal(transferCandidates(w).length, 1);
+    reviewTax(w, out.id, 25000, 'Client meeting', '');
+    assert.equal(transferCandidates(w).length, 0);
+  });
+  test('matchTransfer refuses a tax-reviewed entry, whether its review is current or stale', () => {
+    const { w } = ws();
+    const out = record(w, {
+      accountId: 'chk',
+      kind: 'expense',
+      date: '2024-04-10',
+      description: 'Client lunch',
+      amountMinor: 25000,
+      category: 'Meals',
+    });
+    const inn = record(w, {
+      accountId: 'sav',
+      kind: 'income',
+      date: '2024-04-10',
+      description: 'Transfer in',
+      amountMinor: 25000,
+      category: 'Income',
+    });
+    reviewTax(w, out.id, 25000, 'Client meeting', '');
+    assert.throws(() => matchTransfer(w, out.id, inn.id), /tax-reviewed entry cannot be matched/);
+    // Editing the entry makes its review stale. A stale review still keeps the row in the tax report, so it is refused.
+    w.entries.find((e) => e.id === out.id).description = 'Client lunch, corrected';
+    assert.throws(() => matchTransfer(w, out.id, inn.id), /tax-reviewed entry cannot be matched/);
+    assert.equal(w.entries.find((e) => e.id === out.id).kind, 'expense');
   });
 });

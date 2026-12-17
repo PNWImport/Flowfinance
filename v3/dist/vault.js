@@ -65,12 +65,45 @@ export function vaultHasData() {
   return !!localStorage.getItem(VAULT_DATA_KEY);
 }
 
+/** A lock passphrase is at least this many characters long, counted as passphraseCharacters counts them. */
+export const VAULT_PASSPHRASE_MIN_LENGTH = 12;
+/** ...and uses at least this many different characters, so a repeated pattern is refused. */
+export const VAULT_PASSPHRASE_MIN_DISTINCT = 8;
+
+// The characters a person sees. The passphrase is put in Unicode NFC form first, so the same text typed on another
+// device counts the same. A grapheme cluster is one character, so an accent typed as a separate combining mark, or an
+// emoji sequence, is not counted as several. Where the runtime has no Intl.Segmenter, code points are counted.
+const graphemes =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+function passphraseCharacters(passphrase) {
+  const text = passphrase.normalize('NFC');
+  return graphemes ? Array.from(graphemes.segment(text), (s) => s.segment) : [...text];
+}
+
+/**
+ * Why a new lock passphrase is refused, or null when it is acceptable. Checked when the lock is set up and
+ * when its passphrase is changed. Unlocking is not checked, so a lock made under the older 8-character rule
+ * still opens with its passphrase.
+ */
+export function vaultPassphraseProblem(passphrase) {
+  if (typeof passphrase !== 'string') return 'Enter a passphrase for your vault.';
+  const chars = passphraseCharacters(passphrase);
+  if (chars.length < VAULT_PASSPHRASE_MIN_LENGTH)
+    return `Use at least ${VAULT_PASSPHRASE_MIN_LENGTH} characters for your vault passphrase.`;
+  if (new Set(chars).size < VAULT_PASSPHRASE_MIN_DISTINCT)
+    return `Use at least ${VAULT_PASSPHRASE_MIN_DISTINCT} different characters for your vault passphrase.`;
+  return null;
+}
+
 /**
  * Enable the vault by setting a passphrase. Encrypts a small test payload so we can verify
  * the passphrase on subsequent unlocks. Returns the derived key (kept in memory only).
  */
 export async function vaultEnable(passphrase) {
-  if (passphrase.length < 8) throw new Error('Use at least 8 characters for your vault passphrase');
+  const problem = vaultPassphraseProblem(passphrase);
+  if (problem) throw new Error(problem);
   if (vaultEnabled()) throw new Error('A vault already exists on this device');
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await deriveKey(passphrase, salt);
@@ -137,8 +170,8 @@ function restoreItem(key, previous) {
  * until an unlock rebuilds it from the live ledger. The live ledger is never touched here.
  */
 export async function vaultChangePassphrase(currentKey, newPassphrase, plaintext) {
-  if (newPassphrase.length < 8)
-    throw new Error('Use at least 8 characters for your vault passphrase');
+  const problem = vaultPassphraseProblem(newPassphrase);
+  if (problem) throw new Error(problem);
   const meta = JSON.parse(localStorage.getItem(VAULT_META_KEY) ?? 'null');
   if (!meta) throw new Error('Vault not configured');
   if (!plaintext && vaultHasData())

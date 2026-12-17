@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (V3 lock and bank sync)
+
+- V3 app lock: a new passphrase needs at least 12 characters and at least 8 different ones. Characters are
+  counted after Unicode NFC normalisation, and a grapheme cluster (an accent typed as a separate mark, or an
+  emoji sequence) counts as one; where the browser cannot split graphemes, code points are counted. Setup and
+  change refuse anything weaker. A lock made under the old 8-character rule still opens, and it can be
+  changed to the new rule. Backups and the credit vault keep their 12-character minimum and have no
+  distinct-character rule.
+- V3 SimpleFIN: a linked bank account is recognised by the bank's account ID, stored on the local account. A
+  bank account renamed at the bank keeps its link and its rows. The first link is made by name, ignoring case
+  and surrounding spaces, and currency, to an active local account that has no link yet. A stored link is
+  never moved to another bank account: when its bank account is missing from a reply, the link is kept,
+  reported, and nothing is imported for it. A bank ID that two bank accounts in one reply share is skipped and
+  reported. A linked account whose bank reports no currency is kept and reported, and nothing is imported
+  for it.
+- V3 SimpleFIN: a transfer between two linked accounts is matched automatically. The two sides must be equal
+  and opposite, in the same currency, in different accounts, at most three days apart, and each side must have
+  exactly one possible partner. A possible partner is any other equal and opposite income or expense in that
+  window, even if it is cleared, reviewed, split or unlinked, so a row with two possible partners stays income
+  or spending. Only SimpleFIN rows are paired, and a row that is cleared, split, tax-reviewed, refunded,
+  unlinked or in an archived account is never paired. Matched transfers are not counted as income or spending.
+  Unlink a match under Import, in Transfer matches; later syncs leave those two rows apart, and they can be
+  confirmed again by hand under Possible internal transfers. Confirming a candidate by hand accepts the same
+  three-day window (it was same-day only), and a row with a tax review is never matched.
+- V3 SimpleFIN: the sync report says what it stored and what it skipped, with a separate reason for each bank
+  account that is not linked. Its count of possible transfers covers only the transactions in that sync. A
+  transaction or bank ID that is blank or too long to store is skipped and reported, and the rest of the sync
+  lands. Linking a hand entry to its bank row keeps
+  a current tax review current.
+- V3 undo: undo of a deletion ends with any other saved change, including a SimpleFIN sync that imports or links
+  rows, so a deleted entry cannot come back beside a copy entered or imported since. A sync that writes nothing
+  leaves undo in place. Undo also refuses a copy whose ID, or whose source ID in its account, is already in the
+  ledger.
+- Tests: the unit and SimpleFIN suites have 190 tests, up from 123 at the last commit, covering the lock rule,
+  transfer matching and bank links, SimpleFIN sync planning, and the review fixes. The vault browser suite has
+  19 scenarios, up from 13: the lock rule, a renamed bank account, a transfer that is matched and then unlinked,
+  and undo after a deletion, a sync and a re-entry.
+
 ### Added (local AI agents)
 
 - `mcp/`: an MCP server so a local AI model can use FlowFinance. Read tools: `list_accounts`,

@@ -9,6 +9,12 @@ import { validateInvestments } from './investments.js';
 export const CURRENCIES = { USD: 2, EUR: 2, GBP: 2, CAD: 2, AUD: 2, NZD: 2, CHF: 2, CNY: 2, INR: 2, MXN: 2, BRL: 2, SEK: 2, NOK: 2, DKK: 2, JPY: 0, KRW: 0, CLP: 0, KWD: 3, BHD: 3, OMR: 3, JOD: 3, TND: 3, SGD: 2, HKD: 2, ZAR: 2, PLN: 2 };
 export const emptyWorkspace = () => ({ schema: 1, revision: 0, accounts: [], entries: [], budgets: [] });
 export const liability = (kind) => ['credit-card', 'mortgage', 'loan', 'liability'].includes(kind);
+/** The two sides of a transfer may post this many days apart. Manual and automatic matches share the limit. */
+export const TRANSFER_MATCH_DAYS = 3;
+/** The calendar date `n` days after `iso` (negative goes back). Both inputs must already be checked dates. */
+export const dayShift = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+/** Whole days between two checked dates. */
+export const dayGap = (a, b) => Math.abs(Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 86400000;
 const accountKinds = new Set(['checking', 'savings', 'cash', 'brokerage', 'retirement', 'credit-card', 'mortgage', 'loan', 'asset', 'liability']);
 export function assert(condition, message) { if (!condition)
     throw new Error(message); }
@@ -78,6 +84,9 @@ export function validateEntry(e, accounts) {
         assert(typeof e.note === 'string' && e.note.length <= 2000, 'Invalid note');
     if (e.cleared !== undefined)
         assert(typeof e.cleared === 'boolean', 'Invalid cleared flag');
+    // Set when the user unlinks an automatic transfer match, so a later sync does not pair the two rows again.
+    if (e.notTransfer !== undefined)
+        assert(e.notTransfer === true && (e.kind === 'income' || e.kind === 'expense'), 'Invalid not-a-transfer mark');
     if (e.splits !== undefined) {
         assert((e.kind === 'expense' || e.kind === 'refund') && Array.isArray(e.splits) && e.splits.length >= 2, 'Only expenses/refunds can have 2+ splits');
         let sum = 0;
@@ -97,6 +106,8 @@ export function validate(w) {
     assert(w.revision >= 0, 'Invalid revision');
     assert(Array.isArray(w.accounts) && Array.isArray(w.entries) && Array.isArray(w.budgets), 'Malformed workspace');
     const accounts = new Map(), entries = new Map(), pairs = new Map(), refunds = new Map();
+    // A SimpleFIN bank account can be linked to one local account only. The link is the bank's own ID.
+    const bankLinks = new Set();
     for (const a of w.accounts) {
         id(a.id);
         str(a.name, 100);
@@ -104,6 +115,11 @@ export function validate(w) {
         int(a.openingMinor);
         assert(accountKinds.has(a.kind) && typeof a.archived === 'boolean', 'Invalid account');
         assert(!accounts.has(a.id), 'Duplicate account ID');
+        if (a.simplefinId !== undefined) {
+            str(a.simplefinId, 200);
+            assert(!bankLinks.has(a.simplefinId), 'Two accounts link the same bank account');
+            bankLinks.add(a.simplefinId);
+        }
         accounts.set(a.id, a);
     }
     for (const e of w.entries) {
@@ -119,7 +135,8 @@ export function validate(w) {
     for (const pair of pairs.values()) {
         assert(pair.length === 2, 'Orphan or repeated transfer leg');
         const [a, b] = pair;
-        assert(a.accountId !== b.accountId && a.currency === b.currency && a.date === b.date && ((a.matchedCategory !== undefined && b.matchedCategory !== undefined) || (a.matchedCategory === undefined && b.matchedCategory === undefined && a.batchId === b.batchId)) && add(a.deltaMinor, b.deltaMinor) === 0, 'Unbalanced transfer');
+        assert(a.accountId !== b.accountId && a.currency === b.currency && ((a.matchedCategory !== undefined && b.matchedCategory !== undefined) || (a.matchedCategory === undefined && b.matchedCategory === undefined && a.batchId === b.batchId)) && add(a.deltaMinor, b.deltaMinor) === 0, 'Unbalanced transfer');
+        assert(dayGap(a.date, b.date) <= TRANSFER_MATCH_DAYS, 'Transfer sides are more than three days apart');
     }
     for (const e of w.entries) {
         if (!e.refundOf)
@@ -212,13 +229,17 @@ export function updateEntry(w, entryId, input) {
 export function removeEntries(w, ids) { const selected = new Set(ids); const pairIds = new Set(w.entries.filter(e => selected.has(e.id) && e.pairId).map(e => e.pairId)); const removed = w.entries.filter(e => selected.has(e.id) || (e.pairId && pairIds.has(e.pairId))); const allIds = new Set(removed.map(e => e.id)); assert(!w.entries.some(e => e.refundOf && allIds.has(e.refundOf) && !allIds.has(e.id)), 'Remove linked refunds before deleting their original expense'); w.entries = w.entries.filter(e => !allIds.has(e.id)); return removed; }
 /** Most SimpleFIN deletions remembered. Past that, the oldest are forgotten first. */
 export const SF_REMOVED_LIMIT = 50_000;
-/** Undo of a deletion. A copy that would duplicate a row already in the same account is refused, and a restored
- * SimpleFIN row is no longer remembered as deleted. Source ids are unique per account, not across accounts. */
+/** Undo of a deletion. A copy whose id is already in the ledger is refused, and so is a copy whose source id is already
+ * in its account. A restored SimpleFIN row is no longer remembered as deleted. Source ids are unique per account, not
+ * across accounts. */
 export function restoreEntries(w, rows) {
     const copies = structuredClone(rows);
     const sourceKey = (accountId, sourceId) => `${accountId}\u0000${sourceId}`;
     const present = new Set(w.entries.filter(e => typeof e.sourceId === 'string').map(e => sourceKey(e.accountId, e.sourceId)));
+    const ids = new Set(w.entries.map(e => e.id));
     for (const r of copies) {
+        assert(!ids.has(r.id), 'That transaction is already in the ledger again, so it cannot be restored');
+        ids.add(r.id);
         if (typeof r.sourceId !== 'string') continue;
         const key = sourceKey(r.accountId, r.sourceId);
         assert(!present.has(key), 'That transaction is already in the ledger again, so it cannot be restored');

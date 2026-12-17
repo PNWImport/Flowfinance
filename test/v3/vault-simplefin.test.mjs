@@ -12,6 +12,9 @@ import {
   vaultLoad,
   vaultChangePassphrase,
   vaultClearSnapshot,
+  vaultPassphraseProblem,
+  VAULT_PASSPHRASE_MIN_LENGTH,
+  VAULT_PASSPHRASE_MIN_DISTINCT,
 } from '../../v3/dist/vault.js';
 import {
   simplefinSetUrl,
@@ -20,6 +23,7 @@ import {
   simplefinClaim,
   simplefinSync,
   planSimplefinImport,
+  applySimplefinPlan,
   simplefinBatchId,
   simplefinBatchLabel,
 } from '../../v3/dist/simplefin.js';
@@ -33,6 +37,7 @@ import {
   SF_REMOVED_LIMIT,
 } from '../../v3/dist/domain.js';
 import { isPristine } from '../../v3/dist/lifecycle.js';
+import { taxBasis } from '../../v3/dist/tax.js';
 
 const PASS = 'correct horse battery';
 const enc = new TextEncoder();
@@ -163,6 +168,106 @@ test('vault: clearing the snapshot keeps the passphrase', async () => {
   assert.equal(vaultHasData(), false);
   assert.equal(vaultEnabled(), true);
   await vaultUnlock(PASS);
+});
+
+// ── Lock passphrase rule: 12 characters, 8 different ones ─────────────────────
+
+/** A lock written the way the previous version wrote it: the same format, with a passphrase of 8 characters. */
+async function legacyLockMeta(passphrase) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const base = await crypto.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, [
+    'deriveKey',
+  ]);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 600000, hash: 'SHA-256' },
+    base,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const aad = enc.encode('FlowFinance:vault:1:PBKDF2-SHA256:600000:AES-256-GCM');
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: aad },
+    key,
+    enc.encode('FlowFinance:vault:ok')
+  );
+  const b64 = (buf) => Buffer.from(buf).toString('base64');
+  return JSON.stringify({ salt: b64(salt), iv: b64(iv), ct: b64(new Uint8Array(ct)) });
+}
+
+test('lock passphrase: the rule counts characters, not UTF-16 units, and needs 8 different ones', () => {
+  assert.equal(vaultPassphraseProblem(PASS), null);
+  assert.equal(VAULT_PASSPHRASE_MIN_LENGTH, 12);
+  assert.equal(VAULT_PASSPHRASE_MIN_DISTINCT, 8);
+  // Eleven characters: one short.
+  assert.match(vaultPassphraseProblem('abcdefghijk'), /at least 12 characters/);
+  // Twelve characters with twelve different ones: accepted.
+  assert.equal(vaultPassphraseProblem('abcdefghijkl'), null);
+  // Exactly eight different characters in twelve: accepted, at the boundary.
+  assert.equal(vaultPassphraseProblem('aabbccddefgh'), null);
+  // Twelve characters with only six different ones: refused, even though the length is right.
+  assert.match(vaultPassphraseProblem('aabbccddeeff'), /at least 8 different characters/);
+  assert.match(vaultPassphraseProblem('aaaaaaaaaaaa'), /at least 8 different characters/);
+  // Eleven emoji are eleven characters, though they are twenty-two UTF-16 units: still too short.
+  assert.match(vaultPassphraseProblem('😀'.repeat(11)), /at least 12 characters/);
+  assert.match(vaultPassphraseProblem(undefined), /Enter a passphrase/);
+});
+
+test('lock passphrase: decomposed accents and combining marks count as the characters a person sees', () => {
+  // Six accented letters typed as base letters plus combining marks: twelve code points, eight distinct, six characters.
+  assert.match(
+    vaultPassphraseProblem('a\u0301e\u0301i\u0301o\u0301u\u0301n\u0303'),
+    /at least 12 characters/
+  );
+  // One letter with twelve different combining marks is one character.
+  const marks =
+    'a' + Array.from({ length: 12 }, (_, i) => String.fromCodePoint(0x0300 + i)).join('');
+  assert.match(vaultPassphraseProblem(marks), /at least 12 characters/);
+  // Twelve characters, one of them decomposed: accepted, and the accent counts once.
+  assert.equal(vaultPassphraseProblem('e\u0301abcdefghijk'), null);
+  assert.equal(vaultPassphraseProblem('éabcdefghijk'), null);
+});
+
+test('lock passphrase: seven different characters are refused, and emoji count as one character each', () => {
+  assert.match(vaultPassphraseProblem('aabbccddefgg'), /at least 8 different characters/);
+  const emoji = ['😀', '😁', '😂', '🤣', '😃', '😄', '😅', '😆'];
+  assert.equal(
+    vaultPassphraseProblem([...emoji, emoji[0], emoji[1], emoji[2], emoji[3]].join('')),
+    null
+  );
+  assert.match(vaultPassphraseProblem(emoji[0].repeat(12)), /at least 8 different characters/);
+});
+
+test('lock passphrase: a weak passphrase is refused at setup, and nothing is written', async () => {
+  await assert.rejects(vaultEnable('aaaaaaaaaaaa'), /at least 8 different characters/);
+  await assert.rejects(vaultEnable('legacy-8'), /at least 12 characters/);
+  assert.equal(vaultEnabled(), false);
+  assert.equal(globalThis.localStorage.getItem('ff-v3-vault'), null);
+});
+
+test('lock passphrase: a change to a weak passphrase is refused and the old passphrase still works', async () => {
+  const key = await vaultEnable(PASS);
+  await vaultSave(key, enc.encode(JSON.stringify({ n: 8 })));
+  await assert.rejects(vaultChangePassphrase(key, 'abcabcabcabc'), /at least 8 different/);
+  await assert.rejects(vaultChangePassphrase(key, 'short one'), /at least 12 characters/);
+  assert.deepEqual(await vaultLoad(await vaultUnlock(PASS)), { n: 8 });
+});
+
+test('lock passphrase: a lock made under the old 8-character rule still opens, and can be changed to the new rule', async () => {
+  globalThis.localStorage.setItem('ff-v3-vault', await legacyLockMeta('legacy-8'));
+  // Unlocking is not checked against the rule, so the older passphrase opens the lock.
+  const key = await vaultUnlock('legacy-8');
+  await vaultSave(key, enc.encode(JSON.stringify({ n: 9 })));
+  assert.deepEqual(await vaultLoad(await vaultUnlock('legacy-8')), { n: 9 });
+  const next = await vaultChangePassphrase(
+    key,
+    'a new passphrase here',
+    enc.encode(JSON.stringify({ n: 10 }))
+  );
+  assert.deepEqual(await vaultLoad(next), { n: 10 });
+  await assert.rejects(vaultUnlock('legacy-8'));
+  assert.deepEqual(await vaultLoad(await vaultUnlock('a new passphrase here')), { n: 10 });
 });
 
 // ── SimpleFIN: bridge calls ───────────────────────────────────────────────────
@@ -863,4 +968,638 @@ test('ledger: an undo is refused only for a copy in the same account; one bank i
 test('lifecycle: an empty SimpleFIN removal list is not data, so an empty backup is pristine', () => {
   assert.equal(isPristine({ ...emptyWorkspace(), simplefinRemoved: [] }), true);
   assert.equal(isPristine({ ...emptyWorkspace(), simplefinRemoved: ['sf:acc-1:T1'] }), false);
+});
+
+// ── Bank links and transfer pairing in the sync plan ──
+
+const full = (accounts, entries = []) => ({ ...emptyWorkspace(), accounts, entries });
+const second = (over = {}) => acct({ id: 'acc-2', name: 'Savings', ...over });
+/** A stored SimpleFIN row for the planner tests. */
+const stored = (over = {}) =>
+  hand({ kind: 'expense', category: 'Uncategorized', batchId: 'sf-old', ...over });
+
+test('sync planning: a bank account links to the local account of its name, and the link is stored with the rows', () => {
+  const w = full([acct()]);
+  const sync = syncOf(bank({ transactions: [txn()] }));
+  const plan = planSimplefinImport(w, sync, { newId: counter(), batchId: 'sf-b1' });
+  assert.deepEqual(plan.links, [{ accountId: 'acc-1', bankId: 'SF-1', name: 'Checking' }]);
+  assert.equal(plan.entries.length, 1);
+  applySimplefinPlan(w, plan);
+  assert.equal(w.accounts[0].simplefinId, 'SF-1');
+  validate(w);
+  const again = planSimplefinImport(w, sync, { newId: counter() });
+  assert.deepEqual(
+    [again.links, again.entries.length, again.pairs.length, again.duplicate],
+    [[], 0, 0, 1]
+  );
+});
+
+test('sync planning: a bank account renamed at the bank keeps its link and adds nothing twice', () => {
+  const w = full(
+    [acct({ simplefinId: 'SF-1' })],
+    [hand({ id: 'e1', sourceId: 'sf:acc-1:T1', deltaMinor: -450 })]
+  );
+  const plan = planSimplefinImport(
+    w,
+    syncOf(
+      bank({
+        name: 'Everyday Checking',
+        transactions: [txn({ id: 'T1' }), txn({ id: 'T2', amount: '-2.00', posted: '2026-03-06' })],
+      })
+    ),
+    { newId: counter() }
+  );
+  assert.deepEqual(plan.links, []);
+  assert.deepEqual(plan.unlinked, []);
+  assert.equal(plan.duplicate, 1);
+  assert.equal(plan.entries.length, 1);
+  assert.equal(plan.entries[0].sourceId, 'sf:acc-1:T2');
+  assert.equal(plan.orphanRows, 0);
+  assert.deepEqual(plan.staleLinks, []);
+});
+
+test('sync planning: a stored link is not taken over by a name match to another bank account', () => {
+  const w = full([acct({ simplefinId: 'SF-1' })]);
+  const plan = planSimplefinImport(
+    w,
+    syncOf(
+      bank({ id: 'SF-1', name: 'Renamed', transactions: [] }),
+      bank({ id: 'SF-9', name: 'Checking', transactions: [txn()] })
+    ),
+    { newId: counter() }
+  );
+  assert.deepEqual(plan.linkedElsewhere, ['Checking']);
+  assert.deepEqual(plan.links, []);
+  assert.equal(plan.entries.length, 0);
+});
+
+test('sync planning: a stale stored link is kept, not replaced by a name match, and is reported', () => {
+  const w = full([acct({ simplefinId: 'SF-OLD' })]);
+  const plan = planSimplefinImport(w, syncOf(bank({ id: 'SF-NEW', transactions: [txn()] })), {
+    newId: counter(),
+  });
+  assert.deepEqual(plan.links, []);
+  assert.deepEqual(plan.linkedElsewhere, ['Checking']);
+  assert.deepEqual(plan.staleLinks, ['Checking']);
+  assert.equal(plan.entries.length, 0);
+  applySimplefinPlan(w, plan);
+  assert.equal(w.accounts[0].simplefinId, 'SF-OLD');
+  validate(w);
+  // When the old bank account is in a later reply, its link is live again and its rows land in the same account.
+  const back = planSimplefinImport(w, syncOf(bank({ id: 'SF-OLD', transactions: [txn()] })), {
+    newId: counter(),
+  });
+  assert.deepEqual(back.links, []);
+  assert.deepEqual(back.staleLinks, []);
+  assert.equal(back.entries.length, 1);
+  assert.equal(back.entries[0].sourceId, 'sf:acc-1:T1');
+});
+
+test('sync planning: a stale stored link with no name match is reported, and its rows are orphans', () => {
+  const w = full(
+    [acct({ simplefinId: 'SF-OLD' })],
+    [stored({ id: 'e0', sourceId: 'sf:acc-1:T0', deltaMinor: -100 })]
+  );
+  const plan = planSimplefinImport(
+    w,
+    syncOf(bank({ id: 'SF-2', name: 'Joint', transactions: [] })),
+    {
+      newId: counter(),
+    }
+  );
+  assert.deepEqual(plan.staleLinks, ['Checking']);
+  assert.deepEqual(plan.unlinked, ['Joint']);
+  assert.equal(plan.orphanRows, 1);
+  assert.deepEqual(plan.links, []);
+});
+
+test('sync planning: a bank account without an ID is not linked, and a changed currency is skipped', () => {
+  const noId = planSimplefinImport(
+    full([acct()]),
+    syncOf(bank({ id: '', transactions: [txn()] })),
+    {
+      newId: counter(),
+    }
+  );
+  assert.deepEqual(noId.missingDetails, ['Checking']);
+  assert.equal(noId.entries.length, 0);
+  assert.deepEqual(noId.links, []);
+  const changed = planSimplefinImport(
+    full([acct({ simplefinId: 'SF-1' })]),
+    syncOf(bank({ currency: 'EUR', transactions: [txn()] })),
+    { newId: counter() }
+  );
+  assert.deepEqual(changed.currencyChanged, ['Checking']);
+  assert.equal(changed.entries.length, 0);
+});
+
+test('sync planning: a new row pairs with a stored row in another account, and the pair validates', () => {
+  const w = full(
+    [acct({ simplefinId: 'SF-1' }), second({ simplefinId: 'SF-2' })],
+    [
+      stored({
+        id: 'sav-in',
+        accountId: 'acc-2',
+        kind: 'income',
+        category: 'Income',
+        deltaMinor: 5000,
+        sourceId: 'sf:acc-2:S1',
+      }),
+    ]
+  );
+  const plan = planSimplefinImport(
+    w,
+    syncOf(bank({ transactions: [txn({ id: 'T9', posted: '2026-03-04', amount: '-50.00' })] })),
+    { newId: counter(), batchId: 'sf-new' }
+  );
+  assert.equal(plan.entries.length, 1);
+  assert.deepEqual(
+    plan.pairs.map((p) => p.days),
+    [1]
+  );
+  applySimplefinPlan(w, plan);
+  validate(w);
+  const legs = w.entries.filter((e) => e.kind === 'transfer');
+  assert.equal(legs.length, 2);
+  assert.equal(legs[0].pairId, legs[1].pairId);
+  assert.deepEqual(legs.map((e) => e.matchedCategory).sort(), ['Income', 'Uncategorized']);
+  assert.deepEqual(
+    legs.map((e) => e.category),
+    ['Transfer', 'Transfer']
+  );
+});
+
+test('sync planning: legs already in the ledger pair on a sync that adds no rows', () => {
+  const w = full(
+    [acct(), second()],
+    [
+      stored({ id: 'o1', sourceId: 'sf:acc-1:X1', deltaMinor: -5000 }),
+      stored({
+        id: 'i1',
+        accountId: 'acc-2',
+        kind: 'income',
+        category: 'Income',
+        deltaMinor: 5000,
+        sourceId: 'sf:acc-2:X2',
+      }),
+    ]
+  );
+  const plan = planSimplefinImport(w, syncOf(bank({ transactions: [] })), { newId: counter() });
+  assert.equal(plan.entries.length, 0);
+  assert.equal(plan.pairs.length, 1);
+  applySimplefinPlan(w, plan);
+  validate(w);
+  assert.equal(w.entries.filter((e) => e.kind === 'transfer').length, 2);
+});
+
+test('sync planning: legs the user unlinked are not paired again', () => {
+  const w = full(
+    [acct(), second()],
+    [
+      stored({ id: 'o1', sourceId: 'sf:acc-1:X1', deltaMinor: -5000, notTransfer: true }),
+      stored({
+        id: 'i1',
+        accountId: 'acc-2',
+        kind: 'income',
+        category: 'Income',
+        deltaMinor: 5000,
+        sourceId: 'sf:acc-2:X2',
+        notTransfer: true,
+      }),
+    ]
+  );
+  const plan = planSimplefinImport(w, syncOf(bank({ transactions: [] })), { newId: counter() });
+  assert.equal(plan.pairs.length, 0);
+});
+
+test('sync planning: a hand entry that a bank row adopts can be one side of a pair', () => {
+  const w = full(
+    [acct({ simplefinId: 'SF-1' }), second({ simplefinId: 'SF-2' })],
+    [
+      hand({ id: 'h1', kind: 'expense', category: 'Uncategorized', deltaMinor: -450 }),
+      stored({
+        id: 's1',
+        accountId: 'acc-2',
+        kind: 'income',
+        category: 'Income',
+        deltaMinor: 450,
+        sourceId: 'sf:acc-2:S1',
+      }),
+    ]
+  );
+  const plan = planSimplefinImport(
+    w,
+    syncOf(bank({ transactions: [txn({ id: 'T1', amount: '-4.50' })] })),
+    {
+      newId: counter(),
+    }
+  );
+  assert.deepEqual(plan.adopt, [{ entryId: 'h1', sourceId: 'sf:acc-1:T1' }]);
+  assert.equal(plan.entries.length, 0);
+  assert.equal(plan.pairs.length, 1);
+  applySimplefinPlan(w, plan);
+  validate(w);
+  const h1 = w.entries.find((e) => e.id === 'h1');
+  assert.equal(h1.sourceId, 'sf:acc-1:T1');
+  assert.equal(h1.kind, 'transfer');
+});
+
+test('sync planning: an amount with two possible partners is reported and left alone', () => {
+  const w = full(
+    [acct(), second()],
+    [
+      stored({ id: 'o1', sourceId: 'sf:acc-1:X1', deltaMinor: -5000, date: '2026-03-10' }),
+      stored({
+        id: 'i1',
+        accountId: 'acc-2',
+        kind: 'income',
+        category: 'Income',
+        deltaMinor: 5000,
+        date: '2026-03-08',
+        sourceId: 'sf:acc-2:X2',
+      }),
+      stored({
+        id: 'i2',
+        accountId: 'acc-2',
+        kind: 'income',
+        category: 'Income',
+        deltaMinor: 5000,
+        date: '2026-03-12',
+        sourceId: 'sf:acc-2:X3',
+      }),
+    ]
+  );
+  // A sync with nothing new does not report the stored rows again.
+  const quiet = planSimplefinImport(w, syncOf(bank({ transactions: [] })), { newId: counter() });
+  assert.equal(quiet.pairs.length, 0);
+  assert.equal(quiet.ambiguousPairs, 0);
+  // A new row in the same amount is reported. The stored rows keep their two partners, so the new row has two too.
+  const plan = planSimplefinImport(
+    w,
+    syncOf(bank({ transactions: [txn({ id: 'T9', posted: '2026-03-10', amount: '-50.00' })] })),
+    { newId: counter() }
+  );
+  assert.equal(plan.entries.length, 1);
+  assert.equal(plan.pairs.length, 0);
+  assert.equal(plan.ambiguousPairs, 1);
+});
+
+test('sync planning: a bank account whose ID cannot be stored does not make a same-name account ambiguous', () => {
+  const plan = planSimplefinImport(
+    full([acct()]),
+    syncOf(bank({ id: '', name: 'Checking' }), bank({ id: 'SF-2', name: 'Checking' })),
+    { newId: counter() }
+  );
+  assert.deepEqual(plan.links, [{ accountId: 'acc-1', bankId: 'SF-2', name: 'Checking' }]);
+  assert.deepEqual(plan.bankAmbiguous, []);
+  assert.deepEqual(plan.missingDetails, ['Checking']);
+});
+
+test('sync planning: a bank ID that an archived account stores does not make a same-name account ambiguous', () => {
+  const w = full([
+    acct(),
+    acct({ id: 'acc-old', name: 'Checking', archived: true, simplefinId: 'SF-1' }),
+  ]);
+  const plan = planSimplefinImport(
+    w,
+    syncOf(bank({ id: 'SF-1', name: 'Checking' }), bank({ id: 'SF-2', name: 'Checking' })),
+    { newId: counter() }
+  );
+  assert.deepEqual(plan.archivedIds, ['Checking']);
+  assert.deepEqual(plan.bankAmbiguous, []);
+  assert.deepEqual(plan.links, [{ accountId: 'acc-1', bankId: 'SF-2', name: 'Checking' }]);
+});
+
+test('sync planning: a bank account linked by ID does not make a same-name account ambiguous', () => {
+  const w = full([acct({ simplefinId: 'SF-1' }), acct({ id: 'acc-3', name: 'Checking' })]);
+  const plan = planSimplefinImport(
+    w,
+    syncOf(bank({ id: 'SF-1', transactions: [] }), bank({ id: 'SF-9', transactions: [] })),
+    { newId: counter() }
+  );
+  assert.deepEqual(plan.links, [{ accountId: 'acc-3', bankId: 'SF-9', name: 'Checking' }]);
+  assert.deepEqual(plan.bankAmbiguous, []);
+});
+
+test('sync planning: a bank account that shares its ID does not make a same-name account ambiguous', () => {
+  const plan = planSimplefinImport(
+    full([acct({ id: 'acc-3' })]),
+    syncOf(
+      bank({ id: 'SF-5', name: 'Checking', transactions: [] }),
+      bank({ id: 'SF-5', name: 'Savings', transactions: [] }),
+      bank({ id: 'SF-9', name: 'Checking', transactions: [] })
+    ),
+    { newId: counter() }
+  );
+  assert.deepEqual(plan.duplicateIds, ['Checking', 'Savings']);
+  assert.deepEqual(plan.links, [{ accountId: 'acc-3', bankId: 'SF-9', name: 'Checking' }]);
+  assert.deepEqual(plan.bankAmbiguous, []);
+});
+
+test('sync planning: a linked bank account whose reply has no currency is reported as linked, not as missing details', () => {
+  const w = full([acct({ simplefinId: 'SF-1' })], [stored({ id: 's1', sourceId: 'sf:acc-1:T1' })]);
+  const plan = planSimplefinImport(
+    w,
+    syncOf(bank({ currency: null, transactions: [txn({ id: 'T1' })] })),
+    { newId: counter() }
+  );
+  assert.deepEqual(plan.unreportedCurrency, ['Checking']);
+  assert.deepEqual(plan.missingDetails, []);
+  assert.deepEqual(plan.links, []);
+  assert.deepEqual(plan.staleLinks, []);
+  assert.equal(plan.entries.length, 0);
+});
+
+test('sync planning: a whitespace-only transaction id is skipped with a reason, not stored', () => {
+  const plan = planSimplefinImport(
+    full([acct()]),
+    syncOf(bank({ transactions: [txn({ id: '   ' })] })),
+    { newId: counter() }
+  );
+  assert.equal(plan.entries.length, 0);
+  assert.equal(plan.invalid, 1);
+  assert.deepEqual(plan.reasons, ['a transaction had no id or date']);
+});
+
+test('sync planning: a bank ID of exactly 200 characters links, and a source id of exactly 500 characters imports', () => {
+  const bankId = 'B'.repeat(200);
+  const plan = planSimplefinImport(
+    full([acct()]),
+    syncOf(bank({ id: bankId, transactions: [txn({ id: 'X'.repeat(491) })] })),
+    { newId: counter() }
+  );
+  assert.deepEqual(plan.links, [{ accountId: 'acc-1', bankId, name: 'Checking' }]);
+  assert.equal(plan.entries.length, 1);
+  assert.equal(plan.entries[0].sourceId.length, 500);
+  assert.equal(plan.invalid, 0);
+});
+
+test('sync planning: a tax-reviewed expense is not paired by a sync, so it stays an expense for the tax report', () => {
+  const reviewed = stored({
+    id: 'o1',
+    sourceId: 'sf:acc-1:X1',
+    deltaMinor: -5000,
+    date: '2026-03-10',
+  });
+  const w = full([acct(), second()], [reviewed]);
+  w.tax = {
+    reviews: [
+      {
+        id: 'r1',
+        entryId: 'o1',
+        basis: taxBasis(reviewed),
+        businessMinor: 5000,
+        purpose: 'Client meeting',
+        reference: '',
+        reviewedAt: '2026-03-11T00:00:00.000Z',
+        remember: false,
+      },
+    ],
+  };
+  const plan = planSimplefinImport(
+    w,
+    syncOf(
+      bank({
+        id: 'SF-2',
+        name: 'Savings',
+        transactions: [
+          txn({ id: 'Y1', posted: '2026-03-10', amount: '50.00', description: 'Deposit' }),
+        ],
+      })
+    ),
+    { newId: counter() }
+  );
+  assert.equal(plan.entries.length, 1);
+  assert.equal(plan.pairs.length, 0);
+  assert.equal(plan.ambiguousPairs, 1);
+  applySimplefinPlan(w, plan);
+  validate(w);
+  assert.equal(w.entries.find((e) => e.id === 'o1').kind, 'expense');
+});
+
+test('sync planning: a hand entry that a bank row adopts counts toward ambiguous pairs', () => {
+  const w = full(
+    [acct({ simplefinId: 'SF-1' }), second({ simplefinId: 'SF-2' })],
+    [
+      hand({ id: 'h1', kind: 'expense', category: 'Uncategorized', deltaMinor: -450 }),
+      stored({
+        id: 's1',
+        accountId: 'acc-2',
+        kind: 'income',
+        category: 'Income',
+        deltaMinor: 450,
+        date: '2026-03-04',
+        sourceId: 'sf:acc-2:S1',
+      }),
+      stored({
+        id: 's2',
+        accountId: 'acc-2',
+        kind: 'income',
+        category: 'Income',
+        deltaMinor: 450,
+        date: '2026-03-06',
+        sourceId: 'sf:acc-2:S2',
+      }),
+    ]
+  );
+  const plan = planSimplefinImport(
+    w,
+    syncOf(bank({ transactions: [txn({ id: 'T1', amount: '-4.50' })] })),
+    {
+      newId: counter(),
+    }
+  );
+  assert.deepEqual(plan.adopt, [{ entryId: 'h1', sourceId: 'sf:acc-1:T1' }]);
+  assert.equal(plan.pairs.length, 0);
+  assert.equal(plan.ambiguousPairs, 1);
+});
+
+test('restore: a copy whose id is already in the ledger is refused, so an undo cannot duplicate a row', () => {
+  const w = full([acct()], [hand({ id: 'h9' })]);
+  assert.throws(() => restoreEntries(w, [hand({ id: 'h9' })]), /already in the ledger again/);
+  assert.equal(w.entries.length, 1);
+});
+
+test('sync planning: a link that names a missing account cannot be applied', () => {
+  const w = full([acct()]);
+  assert.throws(
+    () =>
+      applySimplefinPlan(w, {
+        links: [{ accountId: 'nope', bankId: 'SF-1', name: 'x' }],
+        adopt: [],
+        entries: [],
+        pairs: [],
+      }),
+    /Account does not exist/
+  );
+});
+
+test('sync planning: each reason a bank account is not linked has its own list', () => {
+  // A bank ID that an archived local account still stores is not linked again.
+  const archived = planSimplefinImport(
+    full([acct({ archived: true, simplefinId: 'SF-1' })]),
+    syncOf(bank({ id: 'SF-1', transactions: [txn()] })),
+    { newId: counter() }
+  );
+  assert.deepEqual(archived.archivedIds, ['Checking']);
+  assert.deepEqual(archived.links, []);
+  assert.equal(archived.entries.length, 0);
+  // Two unlinked bank accounts with one name and currency: neither is guessed.
+  const twinBank = planSimplefinImport(
+    full([acct()]),
+    syncOf(bank({ id: 'SF-1' }), bank({ id: 'SF-2' })),
+    {
+      newId: counter(),
+    }
+  );
+  assert.deepEqual(twinBank.bankAmbiguous, ['Checking', 'Checking']);
+  assert.deepEqual(twinBank.links, []);
+  // Two unlinked local accounts with one name and currency: the match is not guessed.
+  const twinLocal = planSimplefinImport(
+    full([acct(), second({ name: 'Checking' })]),
+    syncOf(bank({ id: 'SF-1' })),
+    { newId: counter() }
+  );
+  assert.deepEqual(twinLocal.ambiguous, ['Checking']);
+  assert.deepEqual(twinLocal.links, []);
+  // The matching local account already has a different bank link.
+  const elsewhere = planSimplefinImport(
+    full([acct({ simplefinId: 'SF-9' })]),
+    syncOf(bank({ id: 'SF-1' })),
+    {
+      newId: counter(),
+    }
+  );
+  assert.deepEqual(elsewhere.linkedElsewhere, ['Checking']);
+  // No local account has the name and currency at all.
+  const unmatched = planSimplefinImport(
+    full([acct()]),
+    syncOf(bank({ id: 'SF-1', name: 'Joint' })),
+    {
+      newId: counter(),
+    }
+  );
+  assert.deepEqual(unmatched.unlinked, ['Joint']);
+  // A bank ID that two bank accounts in one reply share identifies neither, so no rows are imported.
+  const shared = planSimplefinImport(
+    full([acct({ simplefinId: 'SF-1' })]),
+    syncOf(
+      bank({ id: 'SF-1', transactions: [txn()] }),
+      bank({ id: 'SF-1', name: 'Savings', transactions: [txn({ id: 'T2' })] })
+    ),
+    { newId: counter() }
+  );
+  assert.deepEqual(shared.duplicateIds, ['Checking', 'Savings']);
+  assert.deepEqual(shared.links, []);
+  assert.equal(shared.entries.length, 0);
+  // A live link whose bank account reports no currency is kept and reported as unreported, not as missing details.
+  const noCurrency = planSimplefinImport(
+    full([acct({ simplefinId: 'SF-1' })]),
+    syncOf(bank({ currency: null, transactions: [txn()] })),
+    { newId: counter() }
+  );
+  assert.deepEqual(noCurrency.unreportedCurrency, ['Checking']);
+  assert.deepEqual(noCurrency.missingDetails, []);
+  assert.deepEqual(noCurrency.currencyChanged, []);
+  assert.equal(noCurrency.entries.length, 0);
+});
+
+test('sync planning: a blank bank ID, or one over 200 characters, is not linked', () => {
+  for (const id of ['   ', 'x'.repeat(201)]) {
+    const plan = planSimplefinImport(full([acct()]), syncOf(bank({ id, transactions: [txn()] })), {
+      newId: counter(),
+    });
+    assert.deepEqual(plan.missingDetails, ['Checking'], id);
+    assert.deepEqual(plan.links, [], id);
+    assert.equal(plan.entries.length, 0, id);
+  }
+});
+
+test('sync planning: a transaction id too long to store is skipped with a reason, and the rest of the sync lands', () => {
+  const plan = planSimplefinImport(
+    full([acct({ simplefinId: 'SF-1' })]),
+    syncOf(bank({ transactions: [txn({ id: 'y'.repeat(500) }), txn({ id: 'T2' })] })),
+    { newId: counter() }
+  );
+  assert.equal(plan.entries.length, 1);
+  assert.equal(plan.entries[0].sourceId, 'sf:acc-1:T2');
+  assert.equal(plan.invalid, 1);
+  assert.deepEqual(plan.reasons, ['a transaction id is too long to store']);
+});
+
+test('sync planning: a hand entry is not adopted by a transaction id too long to store', () => {
+  const w = full(
+    [acct({ simplefinId: 'SF-1' })],
+    [hand({ id: 'h1', deltaMinor: -450, date: '2026-03-05' })]
+  );
+  const plan = planSimplefinImport(
+    w,
+    syncOf(bank({ transactions: [txn({ id: 'y'.repeat(500) })] })),
+    { newId: counter() }
+  );
+  assert.deepEqual(plan.adopt, []);
+  assert.equal(plan.entries.length, 0);
+  assert.equal(plan.invalid, 1);
+  applySimplefinPlan(w, plan);
+  validate(w);
+  assert.equal(w.entries[0].sourceId, undefined);
+});
+
+test('sync planning: adopting a hand entry keeps a current tax review current, and leaves a stale one stale', () => {
+  const entry = hand({ id: 'h1', deltaMinor: -450, date: '2026-03-05' });
+  const staleEntry = { ...entry, deltaMinor: -999 };
+  const taxReview = (id, basis) => ({
+    id,
+    entryId: 'h1',
+    basis,
+    businessMinor: 0,
+    purpose: '',
+    reference: '',
+    remember: false,
+    reviewedAt: '2026-03-06T00:00:00.000Z',
+  });
+  const w = full([acct({ simplefinId: 'SF-1' })], [entry]);
+  w.tax = {
+    reviews: [taxReview('r-current', taxBasis(entry)), taxReview('r-stale', taxBasis(staleEntry))],
+  };
+  validate(w);
+  const plan = planSimplefinImport(
+    w,
+    syncOf(bank({ transactions: [txn({ id: 'T1', amount: '-4.50' })] })),
+    { newId: counter() }
+  );
+  assert.deepEqual(plan.adopt, [{ entryId: 'h1', sourceId: 'sf:acc-1:T1' }]);
+  applySimplefinPlan(w, plan);
+  validate(w);
+  const adopted = w.entries.find((e) => e.id === 'h1');
+  assert.equal(adopted.sourceId, 'sf:acc-1:T1');
+  assert.equal(w.tax.reviews[0].basis, taxBasis(adopted));
+  assert.equal(w.tax.reviews[1].basis, taxBasis(staleEntry));
+});
+
+test('sync planning: orphan rows count only rows in active accounts that this sync did not link', () => {
+  const row = stored({ id: 'o1', sourceId: 'sf:acc-1:X1', deltaMinor: -100 });
+  // Its bank account is missing from the reply: an orphan.
+  const missing = planSimplefinImport(full([acct({ simplefinId: 'SF-1' })], [row]), syncOf(), {
+    newId: counter(),
+  });
+  assert.equal(missing.orphanRows, 1);
+  // Its bank account is in the reply with a new currency: a currency change, not an orphan.
+  const changed = planSimplefinImport(
+    full([acct({ simplefinId: 'SF-1' })], [row]),
+    syncOf(bank({ currency: 'EUR' })),
+    { newId: counter() }
+  );
+  assert.deepEqual(changed.currencyChanged, ['Checking']);
+  assert.equal(changed.orphanRows, 0);
+  // Its account is archived, so it is no longer part of the ledger.
+  const archivedRows = planSimplefinImport(full([acct({ archived: true })], [row]), syncOf(), {
+    newId: counter(),
+  });
+  assert.equal(archivedRows.orphanRows, 0);
+  // This sync links its account by name, so it is not an orphan.
+  const linked = planSimplefinImport(full([acct()], [row]), syncOf(bank({ transactions: [] })), {
+    newId: counter(),
+  });
+  assert.equal(linked.orphanRows, 0);
 });

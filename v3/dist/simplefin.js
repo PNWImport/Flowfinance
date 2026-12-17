@@ -35,7 +35,9 @@
  * SimpleFIN Bridge spec: https://www.simplefin.org/protocol.html
  */
 
-import { CURRENCIES, minor, uid, validateEntry } from './domain.js';
+import { CURRENCIES, assert, minor, uid, validateEntry } from './domain.js';
+import { pairSimplefinTransfers } from './intake.js';
+import { taxBasis } from './tax.js';
 
 const SF_CRED_KEY = 'ff-v3-sf-cred'; // JSON {v,iv,ct,mac} — encrypted access URL
 const SF_DK_KEY = 'ff-v3-sf-dk'; // base64 raw device key (no vault)
@@ -341,23 +343,43 @@ function manualKey(accountId, date, deltaMinor) {
   return `${accountId}|${date}|${deltaMinor}`;
 }
 
+/** A bank account ID the app can store and match: text with something besides spaces, at most 200 characters. */
+const validBankId = (s) => typeof s === 'string' && s.trim().length > 0 && s.length <= 200;
+/** The most characters a source id can hold (domain.js). A longer one is skipped, not stored. */
+const SOURCE_ID_MAX = 500;
+
 /**
- * Plan the ledger entries for a sync. A bank account is linked to a local account only when exactly
- * one active local account has the same name (ignoring case) and the same currency. Two bank accounts
- * with the same name and currency cannot be told apart, so both are skipped. Anything that does not
- * match is reported, never guessed at. Rows the user deleted earlier are not imported again.
+ * Plan the ledger entries for a sync. Nothing is written here: applySimplefinPlan writes the plan, inside the
+ * same write that planned it.
  *
- * A transaction the user entered by hand (no SimpleFIN id, same account, date and amount) is the same
- * transaction as the bank row, so it is linked instead of added again. Each such entry matches one bank
- * row. The link gives the entry its SimpleFIN source id, so later syncs match it by id.
- * @param {{accounts: object[], entries: object[], simplefinRemoved?: string[]}} workspace
+ * Linking. A local account keeps the bank account it is linked to: `simplefinId`, the bank's own ID. A sync
+ * matches it by that ID, so a rename at the bank does not break the link if the bank keeps the ID. A bank account
+ * with no stored link is linked by name and currency to exactly one active local account that has no link yet.
+ * Two bank accounts with the same name and currency cannot be told apart, so both are skipped. A stored link is
+ * never moved to another bank account. When its bank account is missing from the reply, the link stays, nothing is
+ * imported for it, and the account is listed in `staleLinks`. Two bank accounts that share one ID identify neither,
+ * so both are skipped and listed in `duplicateIds`. Anything that does not match is reported, never guessed at.
+ *
+ * Duplicates. Rows the user deleted earlier are not imported again. A transaction the user entered by hand (no
+ * SimpleFIN id, same account, date and amount) is the same transaction as the bank row, so it is linked instead
+ * of added again. Each such entry matches one bank row. The link gives the entry its SimpleFIN source id.
+ *
+ * Transfers. After the new rows are counted, the whole ledger is paired for transfers (pairSimplefinTransfers).
+ * The pairs are listed here and written by applySimplefinPlan. `ambiguousPairs` counts only the rows this sync adds
+ * or adopts that could be a transfer but were not paired, so an old unmatched pair is not reported again.
+ *
+ * @param {{accounts: object[], entries: object[], simplefinRemoved?: string[], tax?: object}} workspace
  * @param {{accounts: object[]}} sync  The result of simplefinSync().
  * @param {{newId?: () => string, batchId?: string}} [options]  `batchId` labels every row this sync adds.
- * @returns {{entries: object[], adopt: {entryId: string, sourceId: string}[], duplicate: number,
- *   matched: number, removed: number, pending: number, invalid: number, reasons: string[],
- *   unlinked: string[], missingDetails: string[], ambiguous: string[], bankAmbiguous: string[],
- *   orphanRows: number}}
- *   `orphanRows` counts SimpleFIN rows in local accounts that this sync did not link.
+ * @returns {{entries: object[], adopt: {entryId: string, sourceId: string}[],
+ *   links: {accountId: string, bankId: string, name: string}[],
+ *   pairs: {outId: string, inId: string, pairId: string, days: number}[], ambiguousPairs: number,
+ *   duplicate: number, matched: number, removed: number, pending: number, invalid: number, reasons: string[],
+ *   unlinked: string[], linkedElsewhere: string[], archivedIds: string[], duplicateIds: string[],
+ *   missingDetails: string[], ambiguous: string[], bankAmbiguous: string[], currencyChanged: string[],
+ *   staleLinks: string[], orphanRows: number}}
+ *   `links` are the links this sync stores, all for accounts that had none. `orphanRows` counts SimpleFIN rows in
+ *   active local accounts that this sync did not link.
  */
 export function planSimplefinImport(
   workspace,
@@ -376,11 +398,28 @@ export function planSimplefinImport(
     if (!manual.has(key)) manual.set(key, []);
     manual.get(key).push(e);
   }
-  const active = (workspace.accounts ?? []).filter((a) => !a.archived);
-  const linkedIds = new Set();
+  const accounts = workspace.accounts ?? [];
+  const active = accounts.filter((a) => !a.archived);
+  const bankIds = new Set(sync.accounts.map((b) => b.id).filter(validBankId));
+  // How many bank accounts in this reply carry each ID. An ID that two of them carry identifies neither.
+  const idCount = new Map();
+  for (const b of sync.accounts)
+    if (validBankId(b.id)) idCount.set(b.id, (idCount.get(b.id) ?? 0) + 1);
+  const shared = (id) => (idCount.get(id) ?? 0) > 1;
+  // A stored link counts only while its bank account is in this reply.
+  const live = (a) => typeof a.simplefinId === 'string' && bankIds.has(a.simplefinId);
+  const linkedTo = new Map();
+  for (const a of active) if (live(a)) linkedTo.set(a.simplefinId, a);
+  // Bank IDs stored on any account, archived ones included, so a new link never repeats one.
+  const storedIds = new Set(
+    accounts.map((a) => a.simplefinId).filter((s) => typeof s === 'string')
+  );
   const plan = {
     entries: [],
     adopt: [],
+    links: [],
+    pairs: [],
+    ambiguousPairs: 0,
     duplicate: 0,
     matched: 0,
     removed: 0,
@@ -388,40 +427,79 @@ export function planSimplefinImport(
     invalid: 0,
     reasons: [],
     unlinked: [],
+    linkedElsewhere: [],
+    archivedIds: [],
+    duplicateIds: [],
     missingDetails: [],
+    unreportedCurrency: [],
     ambiguous: [],
     bankAmbiguous: [],
+    currencyChanged: [],
+    staleLinks: [],
     orphanRows: 0,
   };
   const bankKey = (b) => `${b.name.trim().toLowerCase()}\u0000${b.currency}`;
+  // A bank account that cannot be matched by name takes no part in name counting, so it cannot make a name ambiguous:
+  // one whose ID cannot be stored, one whose ID a local account already stores (linked, or archived), and one that
+  // shares its ID with another bank account.
+  const byName = sync.accounts.filter(
+    (b) => validBankId(b.id) && !shared(b.id) && !storedIds.has(b.id)
+  );
   const bankCounts = new Map();
-  for (const b of sync.accounts)
+  for (const b of byName)
     if (b.name && b.currency) bankCounts.set(bankKey(b), (bankCounts.get(bankKey(b)) ?? 0) + 1);
+  const claimed = new Set();
   for (const bank of sync.accounts) {
     const label = bank.name || 'Unnamed account';
-    if (!bank.name || !bank.currency) {
-      plan.missingDetails.push(label);
+    if (validBankId(bank.id) && shared(bank.id)) {
+      plan.duplicateIds.push(label);
       continue;
     }
-    if (bankCounts.get(bankKey(bank)) > 1) {
-      plan.bankAmbiguous.push(label);
-      continue;
+    let target = validBankId(bank.id) ? linkedTo.get(bank.id) : undefined;
+    if (target) {
+      if (!bank.currency) {
+        plan.unreportedCurrency.push(label);
+        continue;
+      }
+      if (target.currency !== bank.currency) {
+        plan.currencyChanged.push(label);
+        continue;
+      }
+    } else {
+      if (!bank.name || !bank.currency || !validBankId(bank.id)) {
+        plan.missingDetails.push(label);
+        continue;
+      }
+      // A bank ID that any local account still stores, archived or not, is not linked again.
+      if (storedIds.has(bank.id)) {
+        plan.archivedIds.push(label);
+        continue;
+      }
+      if (bankCounts.get(bankKey(bank)) > 1) {
+        plan.bankAmbiguous.push(label);
+        continue;
+      }
+      const wanted = bank.name.trim().toLowerCase();
+      const sameName = active.filter(
+        (a) => a.currency === bank.currency && a.name.trim().toLowerCase() === wanted
+      );
+      // Only an account with no stored link takes a name match. A stored link is kept, even when it is stale.
+      const matches = sameName.filter((a) => a.simplefinId === undefined && !claimed.has(a.id));
+      if (matches.length === 0) {
+        if (sameName.length) plan.linkedElsewhere.push(label);
+        else plan.unlinked.push(label);
+        continue;
+      }
+      if (matches.length > 1) {
+        plan.ambiguous.push(label);
+        continue;
+      }
+      target = matches[0];
+      plan.links.push({ accountId: target.id, bankId: bank.id, name: target.name });
     }
-    const wanted = bank.name.trim().toLowerCase();
-    const matches = active.filter(
-      (a) => a.currency === bank.currency && a.name.trim().toLowerCase() === wanted
-    );
-    if (matches.length === 0) {
-      plan.unlinked.push(label);
-      continue;
-    }
-    if (matches.length > 1) {
-      plan.ambiguous.push(label);
-      continue;
-    }
-    linkedIds.add(matches[0].id);
+    claimed.add(target.id);
     const part = simplefinEntries({
-      account: matches[0],
+      account: target,
       transactions: bank.transactions,
       known,
       removed,
@@ -439,11 +517,71 @@ export function planSimplefinImport(
     for (const r of part.reasons)
       if (plan.reasons.length < 3 && !plan.reasons.includes(r)) plan.reasons.push(r);
   }
+  plan.staleLinks = active
+    .filter((a) => typeof a.simplefinId === 'string' && !bankIds.has(a.simplefinId))
+    .map((a) => a.name);
+  // SimpleFIN rows in active accounts that this sync did not link. An account whose bank account is in the reply,
+  // even with a changed currency or a shared ID, is linked, so its rows are reported on their own, not here.
+  const linkedIds = new Set([...linkedTo.values()].map((a) => a.id));
+  const activeIds = new Set(active.map((a) => a.id));
   plan.orphanRows = (workspace.entries ?? []).filter(
     (e) =>
-      typeof e.sourceId === 'string' && e.sourceId.startsWith('sf:') && !linkedIds.has(e.accountId)
+      typeof e.sourceId === 'string' &&
+      e.sourceId.startsWith('sf:') &&
+      activeIds.has(e.accountId) &&
+      !linkedIds.has(e.accountId) &&
+      !claimed.has(e.accountId)
   ).length;
+  // Pairing reads the whole ledger, so a row that posts later still pairs with an earlier one. A hand entry that
+  // this sync adopts reads as a SimpleFIN row, as it will once the write applies.
+  const adopted = new Map(plan.adopt.map((a) => [a.entryId, a.sourceId]));
+  const view = (workspace.entries ?? []).map((e) =>
+    adopted.has(e.id) ? { ...e, sourceId: adopted.get(e.id) } : e
+  );
+  const reviewed = new Set((workspace.tax?.reviews ?? []).map((r) => r.entryId));
+  const found = pairSimplefinTransfers([...view, ...plan.entries], accounts, reviewed, newId);
+  const touched = new Set([...plan.entries.map((e) => e.id), ...plan.adopt.map((a) => a.entryId)]);
+  plan.pairs = found.pairs;
+  plan.ambiguousPairs = found.ambiguousIds.filter((id) => touched.has(id)).length;
   return plan;
+}
+
+/**
+ * Write a plan from planSimplefinImport: store new bank links, adopt hand entries, add the new rows and mark the
+ * matched transfers. Call it inside the same write that planned the rows. The store validates the result before it
+ * commits, so a plan that does not fit changes nothing.
+ */
+export function applySimplefinPlan(workspace, plan) {
+  for (const link of plan.links) {
+    const a = workspace.accounts.find((x) => x.id === link.accountId);
+    assert(a, 'Account does not exist');
+    a.simplefinId = link.bankId;
+  }
+  for (const adoption of plan.adopt) {
+    const hand = workspace.entries.find((x) => x.id === adoption.entryId);
+    if (!hand || hand.sourceId !== undefined) continue;
+    // A tax review's basis includes the source id, so adoption would drop a current review. A review that was
+    // current stays current and is re-stamped; one that was already stale stays stale.
+    const current = (workspace.tax?.reviews ?? []).filter(
+      (r) => r.entryId === hand.id && r.basis === taxBasis(hand)
+    );
+    hand.sourceId = adoption.sourceId;
+    for (const r of current) r.basis = taxBasis(hand);
+  }
+  workspace.entries.push(...plan.entries);
+  if (!plan.pairs.length) return;
+  const byId = new Map(workspace.entries.map((e) => [e.id, e]));
+  for (const p of plan.pairs) {
+    const out = byId.get(p.outId),
+      inn = byId.get(p.inId);
+    assert(out && inn, 'Transfer leg is missing');
+    for (const e of [out, inn]) {
+      e.matchedCategory = e.category;
+      e.kind = 'transfer';
+      e.category = 'Transfer';
+      e.pairId = p.pairId;
+    }
+  }
 }
 
 /**
@@ -484,12 +622,17 @@ export function simplefinEntries({
       out.pending++;
       continue;
     }
-    if (!t.id || !t.posted) {
+    if (typeof t.id !== 'string' || !t.id.trim() || !t.posted) {
       skip('a transaction had no id or date');
       continue;
     }
     // Scoped to the local account: a bridge transaction id is unique within one bank account.
     const sourceId = `sf:${account.id}:${t.id}`;
+    // A longer id would be refused by the store, and an adopted hand entry would then fail the whole sync.
+    if (sourceId.length > SOURCE_ID_MAX) {
+      skip('a transaction id is too long to store');
+      continue;
+    }
     if (known.has(sourceId)) {
       out.duplicate++;
       continue;

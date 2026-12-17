@@ -9,6 +9,7 @@ import {
   vaultDisable,
   vaultClearSnapshot,
   vaultChangePassphrase,
+  vaultPassphraseProblem,
   IdleLock,
   VAULT_META_KEY,
 } from './vault.js';
@@ -165,6 +166,7 @@ import {
   simplefinClaim,
   simplefinSync,
   planSimplefinImport,
+  applySimplefinPlan,
   simplefinBatchId,
   simplefinBatchLabel,
   SIMPLEFIN_WINDOW_DAYS,
@@ -421,6 +423,10 @@ async function replaceLedgerUnderLock(snapshot, revision) {
 async function mutate(fn, message) {
   const r = await store.mutate(fn, w.revision);
   w = r.workspace;
+  // Any committed change ends undo, so a deleted entry cannot come back beside a copy entered since. A deletion sets
+  // undo again once this returns.
+  undo = [];
+  el('undo').disabled = true;
   preview = undefined;
   intake = undefined;
   migration = undefined;
@@ -719,7 +725,7 @@ function rowActions(e) {
       // A deleted SimpleFIN row is remembered, so the next sync does not bring it back.
       rememberRemoved(x, rows);
       return rows;
-    }, 'Deleted. Undo is available until the next deletion or reload.');
+    }, 'Deleted. Undo is available until you make another change or reload.');
     el('undo').disabled = false;
   });
   del.setAttribute('aria-label', `Delete ${e.description}`);
@@ -1090,9 +1096,9 @@ function renderImports() {
         `${n} ${n === 1 ? 'entry' : 'entries'}${st ? ` · imported ${st.importedAt.slice(0, 10)} into ${derived(w).names.get(st.accountId) ?? 'a removed account'}` : ''}`
       ),
       btn('Roll back', async () => {
-        // A rolled-back SimpleFIN batch is not remembered, so the next sync brings its transactions back.
+        // A rolled-back SimpleFIN batch is not remembered, so a later sync can bring its transactions back.
         const question = batch.startsWith('sf-')
-          ? `Remove these ${n} ${n === 1 ? 'entry' : 'entries'}? A rolled-back SimpleFIN import is not remembered, so the next sync imports those transactions again. To keep them out, delete them one at a time instead.`
+          ? `Remove these ${n} ${n === 1 ? 'entry' : 'entries'}? A rolled-back SimpleFIN import is not remembered: a later sync imports its transactions again, into the same account, if they fall within the last ${SIMPLEFIN_WINDOW_DAYS} days. To keep them out, delete them one at a time instead.`
           : 'Remove all transactions in this import batch?';
         if (confirm(question)) await mutate((x) => undoStatement(x, batch), 'Import rolled back.');
       })
@@ -1363,19 +1369,17 @@ function renderStatementRegistry() {
       `${account(w, p.in.accountId).name} · ${p.in.description}`,
       money(-p.out.deltaMinor, p.out.currency),
       `${p.out.date} / ${p.in.date}`,
-      p.daysApart
-        ? 'Different posting dates · manual review'
-        : btn('Confirm transfer', async () => {
-            if (
-              confirm(
-                'Confirm these are two sides of the same internal transfer? Income and spending totals will change, but account balances stay the same.'
-              )
-            )
-              await mutate(
-                (x) => matchTransfer(x, p.out.id, p.in.id),
-                'Matched transfer. Both original source rows preserved.'
-              );
-          }),
+      btn('Confirm transfer', async () => {
+        if (
+          confirm(
+            'Confirm these are two sides of the same internal transfer? Income and spending totals will change, but account balances stay the same.'
+          )
+        )
+          await mutate(
+            (x) => matchTransfer(x, p.out.id, p.in.id),
+            'Matched transfer. Both original source rows preserved.'
+          );
+      }),
     ])
   );
   const matched = el('matched-transfers');
@@ -1383,7 +1387,7 @@ function renderStatementRegistry() {
     incoming = new Map(legs.filter((e) => e.deltaMinor > 0).map((e) => [e.pairId, e]));
   table(
     matched,
-    ['From', 'To', 'Amount', 'Date', 'Action'],
+    ['From', 'To', 'Amount', 'Dates', 'Action'],
     legs
       .filter((e) => e.deltaMinor < 0)
       .map((e) => {
@@ -1392,9 +1396,13 @@ function renderStatementRegistry() {
           account(w, e.accountId).name,
           account(w, other.accountId).name,
           money(-e.deltaMinor, e.currency),
-          e.date,
+          `${e.date} / ${other.date}`,
           btn('Unlink', async () => {
-            if (confirm('Restore both original classifications?'))
+            if (
+              confirm(
+                'Restore both original classifications? They will not be matched automatically again, but you can confirm them as a transfer again under Possible internal transfers, which shows up to 100 candidates.'
+              )
+            )
               await mutate((x) => unmatchTransfer(x, e.pairId), 'Transfer match removed.');
           }),
         ];
@@ -1666,8 +1674,9 @@ function bindVaultSettings() {
       status('New passphrases do not match.', true);
       return;
     }
-    if (next.length < 8) {
-      status('Use at least 8 characters for your vault passphrase.', true);
+    const problem = vaultPassphraseProblem(next);
+    if (problem) {
+      status(problem, true);
       return;
     }
     // Changing the passphrase rewrites the lock copy from the live ledger. That must not replace a copy
@@ -1802,6 +1811,14 @@ function renderSimplefinSettings() {
   el('simplefin-disconnect-btn').hidden = !connected;
 }
 
+/** The status line after a SimpleFIN write, by what it changed. */
+function simplefinWriteLabel(plan) {
+  if (plan.entries.length) return 'SimpleFIN transactions imported.';
+  if (plan.adopt.length) return 'SimpleFIN transactions matched.';
+  if (plan.pairs.length) return 'SimpleFIN transfers matched.';
+  return plan.links.length === 1 ? 'SimpleFIN account linked.' : 'SimpleFIN accounts linked.';
+}
+
 /** One plain sentence per outcome, so nothing is hidden behind "up to date". */
 function describeSimplefinSync(plan, errors) {
   const n = plan.entries.length;
@@ -1809,10 +1826,20 @@ function describeSimplefinSync(plan, errors) {
     n ? `Imported ${n} new transaction${n === 1 ? '' : 's'}.` : 'No new transactions.',
   ];
   if (plan.duplicate) parts.push(`${plan.duplicate} already in your ledger.`);
-  if (plan.matched) {
-    const one = plan.matched === 1;
+  // A hand entry that a bank row adopts is linked to it. Any other match is an entry that already had its own source
+  // id, such as a file import: it is recognised, not linked, so it is not added again.
+  const adopted = plan.adopt.length;
+  if (adopted) {
+    const one = adopted === 1;
     parts.push(
-      `${plan.matched} ${one ? 'transaction' : 'transactions'} you entered by hand ${one ? 'matches' : 'match'} the bank and ${one ? 'was' : 'were'} linked, not added again.`
+      `${adopted} ${one ? 'transaction' : 'transactions'} you entered by hand ${one ? 'matches' : 'match'} the bank and ${one ? 'was' : 'were'} linked, not added again.`
+    );
+  }
+  const recognised = plan.matched - adopted;
+  if (recognised) {
+    const one = recognised === 1;
+    parts.push(
+      `${recognised} ${one ? 'transaction' : 'transactions'} already in your ledger ${one ? 'matches' : 'match'} the bank and ${one ? 'was' : 'were'} not added again.`
     );
   }
   if (plan.removed) {
@@ -1821,20 +1848,53 @@ function describeSimplefinSync(plan, errors) {
       `${plan.removed} ${one ? 'transaction' : 'transactions'} you deleted earlier ${one ? 'was' : 'were'} not imported again.`
     );
   }
-  if (plan.pending) parts.push(`${plan.pending} still pending; they import once they post.`);
+  if (plan.pending) {
+    const one = plan.pending === 1;
+    parts.push(
+      `${plan.pending} pending ${one ? 'transaction' : 'transactions'} will import ${one ? 'once it posts' : 'once they post'}.`
+    );
+  }
   if (plan.invalid)
     parts.push(`${plan.invalid} skipped (${plan.reasons.join('; ') || 'not storable'}).`);
+  if (plan.links.length)
+    parts.push(
+      `Linked by name: ${listNames(plan.links.map((l) => l.name))}. Later syncs match each bank account by its ID.`
+    );
+  if (plan.duplicateIds.length)
+    parts.push(
+      `Skipped, because two or more bank accounts in this reply share one ID, so their rows were not imported: ${listNames(plan.duplicateIds)}.`
+    );
+  if (plan.unreportedCurrency.length)
+    parts.push(
+      `Linked, but the bank reported no currency, so nothing was imported for: ${listNames(plan.unreportedCurrency)}.`
+    );
   if (plan.missingDetails.length)
     parts.push(
-      `Not linked, because the bank account has no name or currency: ${listNames(plan.missingDetails)}.`
+      `Not linked, because a bank account is missing a name or currency, or has an ID that cannot be stored: ${listNames(plan.missingDetails)}.`
     );
   if (plan.unlinked.length)
     parts.push(
       `Not linked, because no active account has the same name and currency: ${listNames(plan.unlinked)}.`
     );
-  if (plan.orphanRows && plan.unlinked.length)
+  if (plan.linkedElsewhere.length)
     parts.push(
-      `${plan.orphanRows} SimpleFIN ${plan.orphanRows === 1 ? 'transaction is' : 'transactions are'} in local accounts this sync did not link. If the bank renamed an account, rename the matching local account to the bank's name, so new transactions are not imported twice.`
+      `Not linked, because the local account with that name and currency is already linked to a bank account: ${listNames(plan.linkedElsewhere)}.`
+    );
+  if (plan.archivedIds.length)
+    parts.push(
+      `Not linked, because its bank account ID belongs to an archived account: ${listNames(plan.archivedIds)}.`
+    );
+  if (plan.staleLinks.length)
+    parts.push(
+      `Linked accounts whose bank account is not in this reply, so nothing was imported for them: ${listNames(plan.staleLinks)}. Their links stay, because this version cannot remove a bank link.`
+    );
+  if (plan.currencyChanged.length)
+    parts.push(
+      `Skipped, because the bank account's currency no longer matches its linked account: ${listNames(plan.currencyChanged)}.`
+    );
+  if (plan.orphanRows)
+    parts.push(
+      `${plan.orphanRows} SimpleFIN ${plan.orphanRows === 1 ? 'transaction is' : 'transactions are'} in local accounts this sync did not import into.`
     );
   if (plan.bankAmbiguous.length)
     parts.push(
@@ -1842,10 +1902,22 @@ function describeSimplefinSync(plan, errors) {
     );
   if (plan.ambiguous.length)
     parts.push(`Skipped, because more than one account matches: ${listNames(plan.ambiguous)}.`);
-  if (plan.entries.some((e) => e.kind === 'income'))
+  const transfers = plan.pairs.length;
+  if (transfers)
     parts.push(
-      'Money in is imported as income. Link transfers between your accounts so they are not counted twice.'
+      `${transfers} ${transfers === 1 ? 'transfer between your accounts was' : 'transfers between your accounts were'} matched, so ${transfers === 1 ? 'it is' : 'they are'} not counted as income or spending. Unlink a wrong match under Import, in Transfer matches.`
     );
+  if (plan.ambiguousPairs) {
+    const one = plan.ambiguousPairs === 1;
+    parts.push(
+      `${plan.ambiguousPairs} ${one ? 'transaction from this sync could be a transfer' : 'transactions from this sync could be transfers'}, but ${one ? 'it is' : 'they are'} not matched automatically, so ${one ? 'it stays' : 'they stay'} income or spending. Review ${one ? 'it' : 'them'} under Import, in Possible internal transfers.`
+    );
+  } else {
+    // Said only when nothing from this sync is ambiguous: beside an ambiguous row it reads as a contradiction.
+    const paired = new Set(plan.pairs.flatMap((p) => [p.outId, p.inId]));
+    if (plan.entries.some((e) => e.kind === 'income' && !paired.has(e.id)))
+      parts.push('Money in that matches no transfer is counted as income.');
+  }
   parts.push(`Requests cover the last ${SIMPLEFIN_WINDOW_DAYS} days.`);
   if (errors.length) {
     const first = errors[0];
@@ -1899,23 +1971,18 @@ function bindSimplefinSettings() {
       // One batch id per sync: the Imports list shows it, and Roll back removes only this sync's rows.
       const batchId = simplefinBatchId();
       let report = planSimplefinImport(w, sync, { batchId });
-      if (report.entries.length || report.adopt.length) {
-        // Plan again against the stored workspace, so the duplicate check sees the latest entries.
-        await mutate(
-          (ws) => {
-            report = planSimplefinImport(ws, sync, { batchId });
-            // An entry the user made by hand that a bank row matched takes that row's source id, so later syncs
-            // match it by id, even if the user edits its date or amount afterwards.
-            for (const link of report.adopt) {
-              const hand = ws.entries.find((x) => x.id === link.entryId);
-              if (hand && hand.sourceId === undefined) hand.sourceId = link.sourceId;
-            }
-            ws.entries.push(...report.entries);
-          },
-          report.entries.length
-            ? 'SimpleFIN transactions imported.'
-            : 'SimpleFIN transactions matched.'
-        );
+      if (
+        report.entries.length ||
+        report.adopt.length ||
+        report.links.length ||
+        report.pairs.length
+      ) {
+        // Plan again against the stored workspace, so the duplicate check sees the latest entries. The plan
+        // is written in the same transaction: new rows, bank links, adopted hand entries and matched transfers.
+        await mutate((ws) => {
+          report = planSimplefinImport(ws, sync, { batchId });
+          applySimplefinPlan(ws, report);
+        }, simplefinWriteLabel(report));
       }
       out.textContent = describeSimplefinSync(report, sync.errors);
     } catch (err) {

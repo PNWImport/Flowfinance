@@ -32,7 +32,6 @@
               type="password"
               autocomplete="current-password"
               required
-              minlength="8"
               placeholder="Your vault passphrase"
           /></label>
           <button class="primary" type="submit">Unlock</button>
@@ -61,17 +60,18 @@
         <h2>Protect your financial data</h2>
         <p>
           Set a passphrase to lock the app when idle. The app asks for it before it shows your data.
-          An encrypted copy of your data is kept on this device for the lock.
+          Use at least 12 characters, with at least 8 different ones. An encrypted copy of your data
+          is kept on this device for the lock.
         </p>
         <form id="vault-setup-form" autocomplete="on">
           <label
-            >New passphrase (8+ characters)<input
+            >New passphrase (12+ characters, 8 different)<input
               id="vault-pass-new"
               name="new-password"
               type="password"
               autocomplete="new-password"
               required
-              minlength="8"
+              minlength="12"
               placeholder="Choose a strong passphrase"
           /></label>
           <label
@@ -81,7 +81,7 @@
               type="password"
               autocomplete="new-password"
               required
-              minlength="8"
+              minlength="12"
               placeholder="Repeat passphrase"
           /></label>
           <button class="primary" type="submit">Enable vault lock</button>
@@ -1517,14 +1517,21 @@
           <article>
             <h2>Possible internal transfers</h2>
             <p>
-              Equal and opposite amounts in different accounts within three days are review
-              candidates, not automatically classified transfers. Up to 100 candidates shown.
-              Same-day candidates can be explicitly confirmed. Different posting dates require
-              manual review.
+              Equal and opposite amounts in two accounts of the same currency, up to three days
+              apart, are candidates. Expenses with a refund, and rows that are split or have a tax
+              review, are not listed. A sync matches a SimpleFIN pair automatically only when each
+              side has exactly one possible partner. Any other equal and opposite row in that window
+              is a possible partner, even if it is cleared, reviewed, split or unlinked, so a row
+              with two possible partners stays income or spending. Confirm a candidate here to match
+              it yourself, including one you unlinked before. Up to 100 candidates shown.
             </p>
             <div id="transfer-review" class="table-wrap"></div>
-            <h2>Reviewed transfer matches</h2>
-            <p>Unlink a match before rolling back one of its source batches.</p>
+            <h2>Transfer matches</h2>
+            <p>
+              Unlink a match before rolling back one of its source batches. Unlinking stops
+              automatic matching for those two entries, which you can still confirm as a transfer
+              under Possible internal transfers.
+            </p>
             <div id="matched-transfers" class="table-wrap"></div>
           </article>
         </section>
@@ -1541,22 +1548,21 @@
                     name="current"
                     type="password"
                     autocomplete="current-password"
-                    required
-                    minlength="8" /></label
+                    required /></label
                 ><label
-                  >New passphrase<input
+                  >New passphrase (12+ characters, 8 different)<input
                     name="new"
                     type="password"
                     autocomplete="new-password"
                     required
-                    minlength="8" /></label
+                    minlength="12" /></label
                 ><label
                   >Confirm new<input
                     name="confirm"
                     type="password"
                     autocomplete="new-password"
                     required
-                    minlength="8" /></label
+                    minlength="12" /></label
                 ><button class="primary" type="submit">Change passphrase</button
                 ><button type="button" id="vault-change-cancel">Cancel</button>
               </form>
