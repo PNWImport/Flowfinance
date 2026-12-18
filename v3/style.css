@@ -1945,6 +1945,10 @@ td small {
     gap: 4px;
     min-width: 0;
     text-align: start;
+    align-items: stretch;
+  }
+  .toolbar > :is(h2, h3, p) {
+    grid-column: 1 / -1;
   }
   .toolbar > label:not(.check) :is(input, select) {
     width: 100%;

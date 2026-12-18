@@ -12,6 +12,8 @@ Where FlowFinance stands and what is likely next. Nothing here is a promise or a
 
 - Try the importers on real statements from several banks, especially PDFs and scans, and fix what
   they get wrong.
+- Try V3 on a real iPhone and Android phone. The phone layout and contrast are checked automatically
+  at 320 and 375px wide in Chromium, Firefox and WebKit, but not on a device.
 - Put the V3 source in the repository. Today `v3/dist/` is edited directly.
 - Connect SimpleFIN once with a real setup token. The policy allows the bridge, but whether the bridge
   accepts requests from a browser (CORS) is not verified. If it does not, sync needs a server-side relay,
