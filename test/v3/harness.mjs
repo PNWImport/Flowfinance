@@ -1,6 +1,6 @@
 // Shared scaffolding for the V3 Chromium suites: one served copy of v3/, one fresh context per scenario.
 // A scenario fails on any thrown error, console error, page error, CSP violation or off-origin request.
-import { mkdtemp, mkdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,9 @@ export async function createSuite() {
       bypassCSP: opts.bypassCSP ?? false,
     });
     const page = await ctx.newPage();
+    // FF_COVERAGE=<dir> (Chromium only) writes V8 JS coverage per scenario for scripts/v3-coverage.mjs.
+    const cover = process.env.FF_COVERAGE && browserName === 'chromium';
+    if (cover) await page.coverage.startJSCoverage({ resetOnNavigation: false });
     const errors = [],
       external = [];
     watch(page, errors, external);
@@ -64,6 +67,14 @@ export async function createSuite() {
       await page
         .screenshot({ path: join(scratch, name.replace(/\W+/g, '_') + '.png'), fullPage: true })
         .catch(() => {});
+    }
+    if (cover) {
+      const entries = await page.coverage.stopJSCoverage().catch(() => []);
+      await mkdir(process.env.FF_COVERAGE, { recursive: true });
+      await writeFile(
+        join(process.env.FF_COVERAGE, name.replace(/\W+/g, '_') + '.json'),
+        JSON.stringify(entries.filter((e) => /\/dist\/[\w-]+\.js$/.test(e.url)))
+      );
     }
     await ctx.close();
   }

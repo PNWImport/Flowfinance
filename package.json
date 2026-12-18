@@ -15,6 +15,7 @@
     "test:v3": "node scripts/v3-release.mjs --check && node --test 'test/v3/*.test.mjs'",
     "test:worker": "node --test 'test/worker/*.test.mjs'",
     "test:v3:browser": "node test/v3/run-browser.mjs",
+    "coverage:v3": "rm -rf .coverage-v3 && FF_COVERAGE=.coverage-v3 node test/v3/run-browser.mjs; node scripts/v3-coverage.mjs .coverage-v3 app.js",
     "bench:v3": "node test/v3/bench.mjs",
     "test:browser": "npm run test:v2:browser && npm run test:v3:browser",
     "v3:release": "node scripts/v3-release.mjs",
