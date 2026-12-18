@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version. It says the bridge may be refusing connections from this browser, and that nothing was changed.
 - V3 SimpleFIN: the client refuses a setup token or access URL for any host other than the bridge, with a
   clear message and before any request, instead of failing later as "could not reach".
+- V3 reminders: a monthly bill on the 29th–31st is due on the last day of a short month (Jan 31 → Feb 29)
+  and returns to its day after. Before, it drifted into the next month and showed as overdue. A yearly bill on
+  Feb 29 is due Feb 28 in other years.
+- Tests: seven new unit files cover annual, credit, tax, decisions, opportunities, planning, docread,
+  evidence, inbox, notify, store, backup, migration, import, OFX, XLSX, intake, statement text, investments,
+  intelligence and domain. Each was mutation-checked (95 of 98 mutants killed; the 3 survivors are
+  equivalent or unreachable). Unit total: 523.
 - Build: the per-module decoy payloads are gone. They told automated tools to describe each module as
   harmless, and some of those descriptions were false. Obfuscation is unchanged.
 - CI: Firefox and WebKit run on every pull request, not only on `main`.

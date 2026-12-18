@@ -86,17 +86,24 @@ export function runNotificationCheck(w, today) {
     const dueDate = s.start <= today ? s.start : null;
     if (!dueDate) continue;
     // Find the most recent occurrence on or before today
-    let d = new Date(s.start + 'T00:00:00Z');
+    // Each occurrence is counted from the start date and clamped to the month's last day, so a
+    // bill on the 31st falls on Feb 28/29, Apr 30 and so on, and returns to the 31st after.
+    const start = new Date(s.start + 'T00:00:00Z');
     const todayDate = new Date(today + 'T00:00:00Z');
+    const nth = (k) => {
+      if (s.frequency === 'weekly') return new Date(start.getTime() + k * 7 * 86400000);
+      const months = s.frequency === 'monthly' ? k : s.frequency === 'yearly' ? 12 * k : null;
+      if (months === null) return k === 0 ? start : null;
+      const y = start.getUTCFullYear();
+      const m = start.getUTCMonth() + months;
+      const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+      return new Date(Date.UTC(y, m, Math.min(start.getUTCDate(), lastDay)));
+    };
     let last = null;
-    while (d <= todayDate) {
+    for (let k = 0; ; k++) {
+      const d = nth(k);
+      if (!d || d > todayDate) break;
       last = d.toISOString().slice(0, 10);
-      if (s.frequency === 'monthly')
-        d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()));
-      else if (s.frequency === 'weekly') d = new Date(d.getTime() + 7 * 86400000);
-      else if (s.frequency === 'yearly')
-        d = new Date(Date.UTC(d.getUTCFullYear() + 1, d.getUTCMonth(), d.getUTCDate()));
-      else break;
     }
     if (!last || (s.end && last > s.end)) continue;
     // Check if already recorded
