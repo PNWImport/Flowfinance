@@ -12,9 +12,11 @@ for (const f of readdirSync(dir).filter((n) => n.endsWith('.json'))) {
   for (const e of JSON.parse(readFileSync(join(dir, f), 'utf8'))) {
     const name = e.url.split('/').pop();
     let rec = files.get(name);
+    // Playwright sends a script's source only once per page; later snapshots of it carry ranges only.
+    if (!rec && e.source === undefined) continue;
     if (!rec) files.set(name, (rec = { source: e.source, hit: new Uint8Array(e.source.length) }));
     // Ranges nest outer to inner; an inner range overrides its parent, so apply in order.
-    const count = new Uint32Array(e.source.length);
+    const count = new Uint32Array(rec.source.length);
     for (const fn of e.functions)
       for (const r of fn.ranges) count.fill(r.count, r.startOffset, r.endOffset);
     for (let i = 0; i < count.length; i++) if (count[i]) rec.hit[i] = 1;

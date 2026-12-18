@@ -4377,6 +4377,8 @@ function bindTax() {
         })
     );
 }
+/** Id of a report just archived, selected on the next render. */
+let creditPick = null;
 let creditSession,
   creditData,
   creditCipher,
@@ -4516,9 +4518,16 @@ function renderCredit() {
     (a, b) => b.date.localeCompare(a.date) || a.bureau.localeCompare(b.bureau)
   );
   const opts = rs.map((r) => [r.id, `${r.bureau} · ${r.date}`]);
-  const hadBaseline = !!el('credit-from').value;
   for (const id of ['credit-selected', 'credit-from', 'credit-to']) creditSelect(id, opts);
-  if (!hadBaseline && rs.length > 1) el('credit-from').value = rs[rs.length - 1].id;
+  // A report just archived becomes the one evidence goes to and the newer side of the comparison.
+  if (creditPick && rs.some((r) => r.id === creditPick)) {
+    el('credit-selected').value = creditPick;
+    el('credit-to').value = creditPick;
+  }
+  creditPick = null;
+  // Compare two different reports by default: the oldest against the one chosen as newer.
+  if (rs.length > 1 && el('credit-from').value === el('credit-to').value)
+    el('credit-from').value = rs.findLast((r) => r.id !== el('credit-to').value).id;
   const report = rs.find((r) => r.id === el('credit-selected').value);
   table(
     el('credit-reports'),
@@ -4757,12 +4766,12 @@ function bindCredit() {
     }
     assert(epoch === creditEpoch, 'Vault locked');
     await creditChange((d) => {
-      addReport(d, {
+      creditPick = addReport(d, {
         bureau: value(f, 'bureau'),
         date: value(f, 'date'),
         importedAt: localDay(),
         pdf,
-      });
+      }).id;
     }, 'Report archived. Enter reviewed evidence next.');
     form.reset();
     form.elements.namedItem('date').value = localDay();

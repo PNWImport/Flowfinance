@@ -49,7 +49,19 @@ export async function createSuite() {
     const page = await ctx.newPage();
     // FF_COVERAGE=<dir> (Chromium only) writes V8 JS coverage per scenario for scripts/v3-coverage.mjs.
     const cover = process.env.FF_COVERAGE && browserName === 'chromium';
-    if (cover) await page.coverage.startJSCoverage({ resetOnNavigation: false });
+    // V8 drops a page's coverage detail on reload, so take a snapshot before each one.
+    const snaps = [];
+    if (cover) {
+      await page.coverage.startJSCoverage({ resetOnNavigation: false });
+      for (const m of ['reload', 'goto']) {
+        const orig = page[m].bind(page);
+        page[m] = async (...a) => {
+          snaps.push(...(await page.coverage.stopJSCoverage()));
+          await page.coverage.startJSCoverage({ resetOnNavigation: false });
+          return orig(...a);
+        };
+      }
+    }
     const errors = [],
       external = [];
     watch(page, errors, external);
@@ -69,7 +81,7 @@ export async function createSuite() {
         .catch(() => {});
     }
     if (cover) {
-      const entries = await page.coverage.stopJSCoverage().catch(() => []);
+      const entries = [...snaps, ...(await page.coverage.stopJSCoverage().catch(() => []))];
       await mkdir(process.env.FF_COVERAGE, { recursive: true });
       await writeFile(
         join(process.env.FF_COVERAGE, name.replace(/\W+/g, '_') + '.json'),

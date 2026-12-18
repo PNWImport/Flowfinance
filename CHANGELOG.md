@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evidence, inbox, notify, store, backup, migration, import, OFX, XLSX, intake, statement text, investments,
   intelligence and domain. Each was mutation-checked (95 of 98 mutants killed; the 3 survivors are
   equivalent or unreachable). Unit total: 523.
+- V3 credit: archiving a report selects it for the accounts, inquiries and disputes entered next. Before, they
+  went to the previously selected report. With two or more reports, the comparison defaults to the oldest
+  against the newest, not the same report on both sides.
+- Tests: four new browser suites (tax, credit, lock and notification settings, annual and planning; 45
+  scenarios) run on Chromium, Firefox and WebKit. `npm run coverage:v3` measures which lines of the app the
+  browser suites run; app.js went from 78% to 92%.
 - Build: the per-module decoy payloads are gone. They told automated tools to describe each module as
   harmless, and some of those descriptions were false. Obfuscation is unchanged.
 - CI: Firefox and WebKit run on every pull request, not only on `main`.
