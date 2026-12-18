@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests: four new browser suites (tax, credit, lock and notification settings, annual and planning; 45
   scenarios) run on Chromium, Firefox and WebKit. `npm run coverage:v3` measures which lines of the app the
   browser suites run; app.js went from 78% to 92%.
+- V3 mobile and readability: fields no longer zoom on iPhone, touch controls are at least 40px, transaction rows
+  are compact (about half the height), page headers, toolbars and forms stack cleanly at phone width, charts keep
+  readable labels, and the tab strip fades at its edge. Text meets WCAG AA contrast in light and dark, with an
+  11px floor. `test/v3/browser-mobile.mjs` checks all of this on every page.
 - Build: the per-module decoy payloads are gone. They told automated tools to describe each module as
   harmless, and some of those descriptions were false. Obfuscation is unchanged.
 - CI: Firefox and WebKit run on every pull request, not only on `main`.
