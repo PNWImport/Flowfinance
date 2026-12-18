@@ -189,8 +189,7 @@ Performance notes and the scaling plan: [`docs/v3-performance.md`](docs/v3-perfo
 ### CI
 
 `.github/workflows/ci.yml` runs lint, format, the V2 suites, worker and MCP tests, V3 unit tests and
-the browser suites on Chromium for every pull request. Firefox and WebKit run on pushes to `main`,
-on releases and on manual runs (Actions → CI → Run workflow), to keep Actions minutes down.
+the browser suites on Chromium, Firefox and WebKit for every push and pull request.
 
 ### Releasing V3
 

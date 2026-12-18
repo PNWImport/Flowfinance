@@ -72,11 +72,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Firefox and WebKit run on main, on releases and on manual runs, not on every pull request push:
-  # a PR gets the fast Chromium job above, and the full matrix runs once when it lands.
+  # Firefox and WebKit run on every push and pull request, beside the Chromium job above.
   browsers:
     name: V3 browser tests (${{ matrix.browser }})
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

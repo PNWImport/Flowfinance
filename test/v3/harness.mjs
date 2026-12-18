@@ -43,7 +43,7 @@ export async function createSuite() {
       acceptDownloads: true,
       serviceWorkers: opts.serviceWorkers ?? 'block',
       colorScheme: opts.colorScheme ?? 'light',
-      // Only for scenarios that answer a remote host with page.route(): the app's CSP would block it first.
+      // Off by default: the app runs under its real CSP. Kept for one-off debugging only.
       bypassCSP: opts.bypassCSP ?? false,
     });
     const page = await ctx.newPage();

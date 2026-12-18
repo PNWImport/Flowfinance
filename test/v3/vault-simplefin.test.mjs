@@ -293,7 +293,7 @@ test('lock passphrase: a lock made under the old 8-character rule still opens, a
 
 // ── SimpleFIN: bridge calls ───────────────────────────────────────────────────
 
-const ACCESS = 'https://user:secret@bridge.example.test/simplefin';
+const ACCESS = 'https://user:secret@bridge.simplefin.org/simplefin';
 const START = '2026-01-01';
 
 /** Replace fetch with a stub that answers every call with respond() and records each request. */
@@ -323,7 +323,7 @@ test('simplefin: the sync request goes to the access path plus /accounts, creden
   const sync = await simplefinSync(ACCESS, START);
   assert.equal(
     calls[0].url,
-    `https://bridge.example.test/simplefin/accounts?start-date=${Date.UTC(2026, 0, 1) / 1000}`
+    `https://bridge.simplefin.org/simplefin/accounts?start-date=${Date.UTC(2026, 0, 1) / 1000}`
   );
   assert.match(calls[0].headers.Authorization, /^Basic /);
   assert.equal(sync.accounts[0].currency, 'USD');
@@ -334,7 +334,7 @@ test('simplefin: the sync request goes to the access path plus /accounts, creden
 test('simplefin: a trailing slash on the access URL does not double up', async () => {
   const calls = stubFetch(json({ accounts: [] }));
   await simplefinSync(ACCESS + '/', START);
-  assert.match(calls[0].url, /^https:\/\/bridge\.example\.test\/simplefin\/accounts\?/);
+  assert.match(calls[0].url, /^https:\/\/bridge\.simplefin\.org\/simplefin\/accounts\?/);
 });
 
 test('simplefin: transactions map to a date, trimmed text and a pending flag', async () => {
@@ -394,7 +394,7 @@ test('simplefin: each failure gets one readable message', async () => {
 
 test('simplefin: a literal % in a credential is sent as typed, not thrown', async () => {
   const calls = stubFetch(json({ accounts: [] }));
-  await simplefinSync('https://user:100%@bridge.example.test/simplefin', START);
+  await simplefinSync('https://user:100%@bridge.simplefin.org/simplefin', START);
   const encoded = calls[0].headers.Authorization.replace(/^Basic /, '');
   assert.equal(Buffer.from(encoded, 'base64').toString('utf8'), 'user:100%');
 });
@@ -407,21 +407,21 @@ test('simplefin: a setup token that is not base64 gets a plain message and no re
 
 test('simplefin: a setup token that decodes to a non-https URL is refused before any request', async () => {
   const calls = stubFetch(json({}));
-  await assert.rejects(simplefinClaim(b64('http://claim.example.test/x')), /https/);
+  await assert.rejects(simplefinClaim(b64('http://bridge.simplefin.org/x')), /https/);
   assert.equal(calls.length, 0);
 });
 
 test('simplefin: a rejected setup token says that tokens work once', async () => {
   stubFetch(() => new Response('', { status: 403 }));
-  await assert.rejects(simplefinClaim(b64('https://claim.example.test/x')), /work once/);
+  await assert.rejects(simplefinClaim(b64('https://bridge.simplefin.org/x')), /work once/);
 });
 
 test('simplefin: a claim returns the access URL', async () => {
   const calls = stubFetch(
-    () => new Response('https://user:pw@bridge.example.test/simplefin\n', { status: 200 })
+    () => new Response('https://user:pw@bridge.simplefin.org/simplefin\n', { status: 200 })
   );
-  const url = await simplefinClaim(b64('https://claim.example.test/x'));
-  assert.equal(url, 'https://user:pw@bridge.example.test/simplefin');
+  const url = await simplefinClaim(b64('https://bridge.simplefin.org/x'));
+  assert.equal(url, 'https://user:pw@bridge.simplefin.org/simplefin');
   assert.equal(calls[0].method, 'POST');
 });
 
@@ -940,7 +940,7 @@ test('simplefin: a claim whose reply stalls says the token may be spent; a dropp
     },
   });
   await assert.rejects(
-    simplefinClaim(b64('https://claim.example.test/x')),
+    simplefinClaim(b64('https://bridge.simplefin.org/x')),
     /token may already be used/
   );
   globalThis.fetch = async () => ({
@@ -951,7 +951,7 @@ test('simplefin: a claim whose reply stalls says the token may be spent; a dropp
     },
   });
   await assert.rejects(
-    simplefinClaim(b64('https://claim.example.test/x')),
+    simplefinClaim(b64('https://bridge.simplefin.org/x')),
     /Could not reach SimpleFIN/
   );
 });
@@ -1623,4 +1623,11 @@ test('sync planning: orphan rows count only rows in active accounts that this sy
     newId: counter(),
   });
   assert.equal(linked.orphanRows, 0);
+});
+
+test('simplefin: a setup token for a host outside the bridge is refused before any request', async () => {
+  const calls = stubFetch(json({}));
+  const token = b64('https://evil.example.test/claim/abc');
+  await assert.rejects(simplefinClaim(token), /must point at bridge\.simplefin\.org/);
+  assert.equal(calls.length, 0);
 });

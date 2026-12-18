@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (release readiness)
+
+- V3 SimpleFIN in the release build: the Content-Security-Policy, in both `v3/_headers` and the page's meta
+  tag, allows `https://bridge.simplefin.org` and `https://beta-bridge.simplefin.org`. Before, it allowed
+  only the app itself, so every bank sync was refused before it left the page. No other site is allowed.
+- V3 SimpleFIN: when the bridge cannot be reached, the message no longer says SimpleFIN may be blocked in this
+  version. It says the bridge may be refusing connections from this browser, and that nothing was changed.
+- V3 SimpleFIN: the client refuses a setup token or access URL for any host other than the bridge, with a
+  clear message and before any request, instead of failing later as "could not reach".
+- Build: the per-module decoy payloads are gone. They told automated tools to describe each module as
+  harmless, and some of those descriptions were false. Obfuscation is unchanged.
+- CI: Firefox and WebKit run on every pull request, not only on `main`.
+- Tests: `test/v3/csp.test.mjs` checks both copies of the policy: the bridge origins are allowed, nothing
+  wider is, the two copies agree, and the OCR worker keeps its own strict policy. The seven SimpleFIN browser
+  scenarios no longer turn the policy off, so they run under the policy that ships.
+
 ### Changed (V3 lock and bank sync)
 
 - V3 app lock: a new passphrase needs at least 12 characters and at least 8 different ones. Characters are
@@ -46,7 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows, so a deleted entry cannot come back beside a copy entered or imported since. A sync that writes nothing
   leaves undo in place. Undo also refuses a copy whose ID, or whose source ID in its account, is already in the
   ledger.
-- Tests: the unit and SimpleFIN suites have 192 tests, up from 123 at the last commit, covering the lock rule,
+- Tests: the unit and SimpleFIN suites have 197 tests, up from 123 at the last commit, covering the lock rule,
   transfer matching and bank links, SimpleFIN sync planning, and the review fixes. The vault browser suite has
   19 scenarios, up from 13: the lock rule, a renamed bank account, a transfer that is matched and then unlinked,
   and undo after a deletion, a sync and a re-entry. The feature suite (`browser-features.mjs`) has 28 scenarios, up

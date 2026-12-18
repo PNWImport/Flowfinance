@@ -90,10 +90,14 @@ file, never over the input backup or an existing file; no network access or list
 - **SimpleFIN keeps its device key beside the encrypted access URL when the lock is off.** Anyone who
   can read this browser profile can read the access URL. Turn on the lock to keep the key wrapped with
   your passphrase.
-- **SimpleFIN does not work in the release build yet.** The Content-Security-Policy (`connect-src
-'self'`, in `v3/_headers` and `v3/index.html`) blocks `bridge.simplefin.org`. Whether to allow that host
-  is an open security decision, and the bridge's browser (CORS) behaviour is unverified. The browser
-  tests answer the bridge themselves, so they show neither.
+- **SimpleFIN depends on the bridge accepting requests from a browser.** The Content-Security-Policy, in
+  `v3/_headers` and `v3/index.html`, lets the page connect to `https://bridge.simplefin.org` and
+  `https://beta-bridge.simplefin.org` and to no other site; `test/v3/csp.test.mjs` fails if either copy
+  drops them or allows anything wider. Requests made without a setup token were redirected to
+  `beta-bridge.simplefin.org` without an `Access-Control-Allow-Origin` header, which a browser refuses.
+  Whether the real claim and account requests send that header is not verified. If they do not, sync stops
+  with "Could not reach SimpleFIN" and nothing is changed. The browser tests answer the bridge themselves,
+  so they cannot show this.
 - **The app lock has no attempt limit.** Guesses are slowed only by PBKDF2 cost, and the lock does not
   stop script already running on the page. Choose a long passphrase: the minimum is 12 characters, with
   at least 8 different ones.

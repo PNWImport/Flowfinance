@@ -10,7 +10,7 @@ import { createSuite, assert, act, go, expectStatus, open, storedWorkspace } fro
 const { scenario, finish } = await createSuite();
 const PASS = 'correct horse battery';
 const NEXT_PASS = 'a second passphrase';
-const BRIDGE = /bridge\.simplefin\.org/;
+const BRIDGE = /^https:\/\/(beta-)?bridge\.simplefin\.org\//;
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Authorization',
@@ -555,7 +555,7 @@ await scenario(
     assert(/No new transactions\. 3 already in your ledger/.test(second), `second sync: ${second}`);
     assert(calls.length === 2, `second sync request count: ${calls.length}`);
   },
-  { bypassCSP: true, allowExternal: BRIDGE }
+  { allowExternal: BRIDGE }
 );
 
 await scenario(
@@ -595,7 +595,7 @@ await scenario(
       `three syncs should make three bridge requests, made ${calls.length}`
     );
   },
-  { bypassCSP: true, allowExternal: BRIDGE }
+  { allowExternal: BRIDGE }
 );
 
 await scenario(
@@ -666,7 +666,7 @@ await scenario(
       'undo should stay unavailable after a later change, so the deleted entry cannot come back'
     );
   },
-  { bypassCSP: true, allowExternal: BRIDGE }
+  { allowExternal: BRIDGE }
 );
 
 await scenario(
@@ -738,7 +738,7 @@ await scenario(
     assert(lunches.length === 1, `expected one lunch, found ${lunches.length}`);
     assert(await page.locator('#undo').isDisabled(), 'undo should stay unavailable after the sync');
   },
-  { bypassCSP: true, allowExternal: BRIDGE }
+  { allowExternal: BRIDGE }
 );
 
 await scenario(
@@ -789,7 +789,7 @@ await scenario(
       `the second sync changed the ledger: ${ws.entries.length - before} added`
     );
   },
-  { bypassCSP: true, allowExternal: BRIDGE }
+  { allowExternal: BRIDGE }
 );
 
 /** A lock written the way the previous version wrote it: the same format, with a passphrase of 8 characters. */
@@ -962,7 +962,7 @@ await scenario(
       'the link is still stored after the rename'
     );
   },
-  { bypassCSP: true, allowExternal: BRIDGE }
+  { allowExternal: BRIDGE }
 );
 
 await scenario(
@@ -1034,7 +1034,7 @@ await scenario(
     const final = await storedWorkspace(page);
     assert(final.entries.filter((e) => e.kind === 'transfer').length === 0, 'still unlinked');
   },
-  { bypassCSP: true, allowExternal: BRIDGE }
+  { allowExternal: BRIDGE }
 );
 
 await finish();

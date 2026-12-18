@@ -13,18 +13,18 @@ Where FlowFinance stands and what is likely next. Nothing here is a promise or a
 - Try the importers on real statements from several banks, especially PDFs and scans, and fix what
   they get wrong.
 - Put the V3 source in the repository. Today `v3/dist/` is edited directly.
-- Decide whether SimpleFIN ships. Either allow `bridge.simplefin.org` in the Content-Security-Policy
-  (`connect-src 'self'`, in `v3/_headers` and `v3/index.html`), or hide the feature in the release build.
-  Until one of them is done, it does not work in the release.
+- Connect SimpleFIN once with a real setup token. The policy allows the bridge, but whether the bridge
+  accepts requests from a browser (CORS) is not verified. If it does not, sync needs a server-side relay,
+  or the feature has to be hidden in the release build.
 
 ## Under consideration
 
 - **SimpleFIN Bridge** as an optional, paid, read-only way to fetch transactions for people who want
   it. The V3 client is written and tested against a fake bridge. It makes one request per sync for the
   last 90 days, links an expense typed in by hand to its bank row, does not import a row you deleted,
-  and reports each row it cannot store with the reason. It does not reach the bridge in the release
-  build (see the release item above). Open: whether the bridge answers browser requests with CORS
-  headers; this is not verified, and the browser tests answer the bridge themselves. Open behaviour:
+  and reports each row it cannot store with the reason. The release policy allows the bridge. Open:
+  whether the bridge answers browser requests with CORS headers; this is not verified (see the release
+  item above), and the browser tests answer the bridge themselves. Open behaviour:
   a bank account is linked by its ID once a name match has linked it, so a rename at the bank keeps the
   link. A stored link is never moved to another bank account: when its bank account is missing from a
   reply, the link is kept and reported, and nothing is imported for it. Transfers between two linked

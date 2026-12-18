@@ -52,7 +52,23 @@ const TIMEOUT_MESSAGE = 'SimpleFIN did not answer in time. Try again in a few mi
 const CLAIM_TIMEOUT_MESSAGE =
   'SimpleFIN did not answer in time. The setup token may already be used. If a new try says so, create a new token at simplefin.org/token.';
 const UNREACHABLE_MESSAGE =
-  'Could not reach SimpleFIN. Check your connection and try again. If it keeps failing, SimpleFIN may be blocked in this version of FlowFinance.';
+  'Could not reach SimpleFIN. Check your connection and try again. If it keeps failing, the SimpleFIN bridge may be refusing connections from this browser. Nothing was changed.';
+
+/** The only origins the release policy (CSP connect-src) lets the app reach. */
+export const BRIDGE_ORIGINS = Object.freeze([
+  'https://bridge.simplefin.org',
+  'https://beta-bridge.simplefin.org',
+]);
+function assertBridgeHost(url, what) {
+  let origin;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    origin = '';
+  }
+  if (!BRIDGE_ORIGINS.includes(origin))
+    throw new Error(`${what} must point at bridge.simplefin.org. Nothing was changed.`);
+}
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -293,6 +309,7 @@ export async function simplefinClaim(setupToken) {
   // Validate the decoded claim URL before making any network request.
   if (claimUrl.protocol !== 'https:')
     throw new Error('SimpleFIN setup token must decode to an https:// URL.');
+  assertBridgeHost(claimUrl.toString(), 'SimpleFIN setup token');
   const resp = await bridgeFetch(claimUrl.toString(), { method: 'POST' }, CLAIM_TIMEOUT_MESSAGE);
   if (resp.status === 403)
     throw new Error(
@@ -308,6 +325,7 @@ export async function simplefinClaim(setupToken) {
   const url = body.trim();
   if (!url.startsWith('https://'))
     throw new Error('Unexpected access URL from SimpleFIN — must begin with https://.');
+  assertBridgeHost(url, 'SimpleFIN access URL');
   return url;
 }
 
