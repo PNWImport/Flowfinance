@@ -52,9 +52,13 @@ They use separate browser databases, so V3 never touches V2 data. V3 can import 
   Review, FlowTax review, savings and CD offer comparison.
 - **Safekeeping.** Encrypted AES-256-GCM backups, a locally encrypted credit-report vault, statement
   coverage tracking, per-import rollback.
-- **Built to stay private.** A strict Content-Security-Policy (no inline scripts, no third-party
-  requests) and an offline service worker that verifies every file by SHA-256 before serving it.
+- **Built to stay private.** A strict Content-Security-Policy (no inline scripts; the only outside
+  host allowed is the SimpleFIN bridge, for people who connect it) and an offline service worker that
+  verifies every file by SHA-256 before serving it.
 - **Light and dark.** Follows your system setting; Toggle theme overrides it and is remembered.
+  Both themes meet WCAG AA text contrast.
+- **Phone-ready.** Compact touch layout from 320px up: 40px touch targets, no zoom when you tap a
+  field, and screen-edge (notch) insets.
 
 ### Getting statements in
 
@@ -160,18 +164,19 @@ npm run lint
 npm run fmt:check
 ```
 
-| Command                       | What it does                                                   |
-| ----------------------------- | -------------------------------------------------------------- |
-| `npm run serve:v3`            | Serve V3 at <http://127.0.0.1:8768/>                           |
-| `npm run serve`               | Serve the repository root (V2) at <http://127.0.0.1:8767/>     |
-| `npm run v3:release`          | Regenerate `v3/sw.js` digests and `v3/SHA256SUMS`              |
-| `npm run test:v3`             | Manifest check and V3 unit tests (`test/v3/*.test.mjs`)        |
-| `npm run test:v3:browser`     | 36 V3 end-to-end scenarios (`test/v3/browser*.mjs`)            |
-| `npm run test:v2`             | V2 quality, parser stress and security suites (`test/v2/*.py`) |
-| `npm run test:worker`         | Cloudflare Worker tests                                        |
-| `npm run test:mcp`            | MCP server tests                                               |
-| `npm run bench:v3 -- 50000 4` | Interaction benchmark: 50k entries, 4x CPU slowdown            |
-| `npm run docs:screenshots`    | Regenerate `docs/screenshots/` from synthetic data             |
+| Command                       | What it does                                                     |
+| ----------------------------- | ---------------------------------------------------------------- |
+| `npm run serve:v3`            | Serve V3 at <http://127.0.0.1:8768/>                             |
+| `npm run serve`               | Serve the repository root (V2) at <http://127.0.0.1:8767/>       |
+| `npm run v3:release`          | Regenerate `v3/sw.js` digests and `v3/SHA256SUMS`                |
+| `npm run test:v3`             | Manifest check and V3 unit tests (`test/v3/*.test.mjs`)          |
+| `npm run test:v3:browser`     | 105 V3 end-to-end scenarios in 8 suites (`test/v3/browser*.mjs`) |
+| `npm run coverage:v3`         | Browser-suite line coverage per file; lists unrun code in app.js |
+| `npm run test:v2`             | V2 quality, parser stress and security suites (`test/v2/*.py`)   |
+| `npm run test:worker`         | Cloudflare Worker tests                                          |
+| `npm run test:mcp`            | MCP server tests                                                 |
+| `npm run bench:v3 -- 50000 4` | Interaction benchmark: 50k entries, 4x CPU slowdown              |
+| `npm run docs:screenshots`    | Regenerate `docs/screenshots/` from synthetic data               |
 
 ### Working on V3
 
@@ -189,8 +194,7 @@ Performance notes and the scaling plan: [`docs/v3-performance.md`](docs/v3-perfo
 ### CI
 
 `.github/workflows/ci.yml` runs lint, format, the V2 suites, worker and MCP tests, V3 unit tests and
-the browser suites on Chromium for every pull request. Firefox and WebKit run on pushes to `main`,
-on releases and on manual runs (Actions → CI → Run workflow), to keep Actions minutes down.
+the browser suites on Chromium, Firefox and WebKit for every push and pull request.
 
 ### Releasing V3
 
@@ -237,7 +241,8 @@ Flowfinance/
 ## Privacy and security
 
 - **No accounts, no servers, no tracking.** Data is stored in your browser's IndexedDB.
-- **V3 makes no third-party requests at all**; the browser tests fail on any off-origin request.
+- **V3 makes no third-party requests** unless you connect SimpleFIN, which talks only to the SimpleFIN
+  bridge. The browser tests fail on any other off-origin request.
 - **V2 makes one**, for the SheetJS script, plus the AI worker if you configure it.
 - **Backups are yours.** V3 backups are encrypted with your passphrase; live browser storage is
   not encrypted, so protect the device.

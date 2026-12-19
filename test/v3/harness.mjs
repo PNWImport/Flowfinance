@@ -1,6 +1,6 @@
 // Shared scaffolding for the V3 Chromium suites: one served copy of v3/, one fresh context per scenario.
 // A scenario fails on any thrown error, console error, page error, CSP violation or off-origin request.
-import { mkdtemp, mkdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +35,7 @@ export async function createSuite() {
     page.on('dialog', (d) => d.accept());
   }
 
-  /** opts: { viewport, serviceWorkers, allowErrors: RegExp } */
+  /** opts: { viewport, serviceWorkers, allowErrors: RegExp, allowExternal: RegExp, bypassCSP: boolean } */
   async function scenario(name, fn, opts = {}) {
     if (only && !name.includes(only)) return;
     const ctx = await browser.newContext({
@@ -43,8 +43,25 @@ export async function createSuite() {
       acceptDownloads: true,
       serviceWorkers: opts.serviceWorkers ?? 'block',
       colorScheme: opts.colorScheme ?? 'light',
+      // Off by default: the app runs under its real CSP. Kept for one-off debugging only.
+      bypassCSP: opts.bypassCSP ?? false,
     });
     const page = await ctx.newPage();
+    // FF_COVERAGE=<dir> (Chromium only) writes V8 JS coverage per scenario for scripts/v3-coverage.mjs.
+    const cover = process.env.FF_COVERAGE && browserName === 'chromium';
+    // V8 drops a page's coverage detail on reload, so take a snapshot before each one.
+    const snaps = [];
+    if (cover) {
+      await page.coverage.startJSCoverage({ resetOnNavigation: false });
+      for (const m of ['reload', 'goto']) {
+        const orig = page[m].bind(page);
+        page[m] = async (...a) => {
+          snaps.push(...(await page.coverage.stopJSCoverage()));
+          await page.coverage.startJSCoverage({ resetOnNavigation: false });
+          return orig(...a);
+        };
+      }
+    }
     const errors = [],
       external = [];
     watch(page, errors, external);
@@ -54,13 +71,22 @@ export async function createSuite() {
       await fn(page, { ctx, base, scratch, watch: (p) => watch(p, errors, external) });
       const real = opts.allowErrors ? errors.filter((e) => !opts.allowErrors.test(e)) : errors;
       if (real.length) throw new Error('console/page errors: ' + real.join(' | '));
-      if (external.length) throw new Error('external requests: ' + external.join(', '));
+      const unexpected = external.filter((u) => !opts.allowExternal?.test(u));
+      if (unexpected.length) throw new Error('external requests: ' + unexpected.join(', '));
       results.push([name, true]);
     } catch (e) {
       results.push([name, false, e.message.split('\n').slice(0, 6).join(' / ')]);
       await page
         .screenshot({ path: join(scratch, name.replace(/\W+/g, '_') + '.png'), fullPage: true })
         .catch(() => {});
+    }
+    if (cover) {
+      const entries = [...snaps, ...(await page.coverage.stopJSCoverage().catch(() => []))];
+      await mkdir(process.env.FF_COVERAGE, { recursive: true });
+      await writeFile(
+        join(process.env.FF_COVERAGE, name.replace(/\W+/g, '_') + '.json'),
+        JSON.stringify(entries.filter((e) => /\/dist\/[\w-]+\.js$/.test(e.url)))
+      );
     }
     await ctx.close();
   }

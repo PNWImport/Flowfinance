@@ -9,7 +9,7 @@ export function replaceWorkspace(target, source) {
     for (const key of Object.keys(record))
         delete record[key];
     Object.assign(target, { schema: copy.schema, revision, accounts: copy.accounts, entries: copy.entries, budgets: copy.budgets });
-    for (const key of ['planning', 'receipts', 'statements', 'tax', 'credit', 'opportunities', 'investments']) {
+    for (const key of ['planning', 'receipts', 'statements', 'tax', 'credit', 'opportunities', 'investments', 'simplefinRemoved']) {
         if (copy[key] !== undefined)
             record[key] = copy[key];
     }
@@ -20,6 +20,8 @@ export function resetWorkspace(target, confirmation) {
 }
 /** A migration/demo must never erase ancillary data from an apparently empty ledger. */
 export function isPristine(w) {
+    // An empty SimpleFIN removal list records nothing, so it counts as no ancillary record.
+    const absent = (k) => w[k] === undefined || (k === 'simplefinRemoved' && Array.isArray(w[k]) && !w[k].length);
     return !w.accounts.length && !w.entries.length && !w.budgets.length &&
-        Object.keys(w).every(k => ['schema', 'revision', 'accounts', 'entries', 'budgets'].includes(k) || w[k] === undefined);
+        Object.keys(w).every(k => ['schema', 'revision', 'accounts', 'entries', 'budgets'].includes(k) || absent(k));
 }

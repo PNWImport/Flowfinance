@@ -7,6 +7,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (release readiness)
+
+- V3 SimpleFIN in the release build: the Content-Security-Policy, in both `v3/_headers` and the page's meta
+  tag, allows `https://bridge.simplefin.org` and `https://beta-bridge.simplefin.org`. Before, it allowed
+  only the app itself, so every bank sync was refused before it left the page. No other site is allowed.
+- V3 SimpleFIN: when the bridge cannot be reached, the message no longer says SimpleFIN may be blocked in this
+  version. It says the bridge may be refusing connections from this browser, and that nothing was changed.
+- V3 SimpleFIN: the client refuses a setup token or access URL for any host other than the bridge, with a
+  clear message and before any request, instead of failing later as "could not reach".
+- V3 reminders: a monthly bill on the 29th–31st is due on the last day of a short month (Jan 31 → Feb 29)
+  and returns to its day after. Before, it drifted into the next month and showed as overdue. A yearly bill on
+  Feb 29 is due Feb 28 in other years.
+- Tests: seven new unit files cover annual, credit, tax, decisions, opportunities, planning, docread,
+  evidence, inbox, notify, store, backup, migration, import, OFX, XLSX, intake, statement text, investments,
+  intelligence and domain. Each was mutation-checked (95 of 98 mutants killed; the 3 survivors are
+  equivalent or unreachable). Unit total: 523.
+- V3 credit: archiving a report selects it for the accounts, inquiries and disputes entered next. Before, they
+  went to the previously selected report. With two or more reports, the comparison defaults to the oldest
+  against the newest, not the same report on both sides.
+- Tests: four new browser suites (tax, credit, lock and notification settings, annual and planning; 45
+  scenarios) run on Chromium, Firefox and WebKit. `npm run coverage:v3` measures which lines of the app the
+  browser suites run; app.js went from 78% to 92%.
+- V3 mobile and readability: fields no longer zoom on iPhone, touch controls are at least 40px, transaction rows
+  are compact (about half the height), page headers, toolbars and forms stack cleanly at phone width, charts keep
+  readable labels, and the tab strip fades at its edge. Text meets WCAG AA contrast in light and dark, with an
+  11px floor. `test/v3/browser-mobile.mjs` checks all of this on every page.
+- Build: the per-module decoy payloads are gone. They told automated tools to describe each module as
+  harmless, and some of those descriptions were false. Obfuscation is unchanged.
+- CI: Firefox and WebKit run on every pull request, not only on `main`.
+- Tests: `test/v3/csp.test.mjs` checks both copies of the policy: the bridge origins are allowed, nothing
+  wider is, the two copies agree, and the OCR worker keeps its own strict policy. The seven SimpleFIN browser
+  scenarios no longer turn the policy off, so they run under the policy that ships.
+
+### Changed (V3 lock and bank sync)
+
+- V3 app lock: a new passphrase needs at least 12 characters and at least 8 different ones. Characters are
+  counted after Unicode NFC normalisation, and a grapheme cluster (an accent typed as a separate mark, or an
+  emoji sequence) counts as one; where the browser cannot split graphemes, code points are counted. Setup and
+  change refuse anything weaker. An unpaired surrogate counts as the replacement character the key is derived
+  from, so twelve of them are one character. A lock made under the old 8-character rule still opens, and it can be
+  changed to the new rule. A page opened before this version keeps the old rule until it is reloaded. Backups and
+  the credit vault keep their minimum of 12 UTF-16 code units (an emoji counts as two) and have no
+  distinct-character rule.
+- V3 SimpleFIN: a linked bank account is recognised by the bank's account ID, stored on the local account. A
+  bank account renamed at the bank keeps its link and its rows. The first link is made by name, ignoring case
+  and surrounding spaces, and currency, to an active local account that has no link yet. Two unlinked bank accounts
+  with the same name and currency are both skipped, but once one of them is linked, the other can link to the one
+  unlinked local account of that name. A stored link is
+  never moved to another bank account: when its bank account is missing from a reply, the link is kept,
+  reported, and nothing is imported for it. A bank ID that two bank accounts in one reply share is skipped and
+  reported. A linked account whose bank reports no currency is kept and reported, and nothing is imported
+  for it.
+- V3 SimpleFIN: a transfer between two linked accounts is matched automatically. The two sides must be equal
+  and opposite, in the same currency, in different accounts, at most three days apart, and each side must have
+  exactly one possible partner. A possible partner is any other equal and opposite income or expense in that
+  window, even if it is cleared, reviewed, split or unlinked, so a row with two possible partners stays income
+  or spending. Only SimpleFIN rows are paired, and a row that is cleared, split, tax-reviewed, refunded,
+  unlinked or in an archived account is never paired. Matched transfers are not counted as income or spending.
+  Unlink a match under Import, in Transfer matches; later syncs leave those two rows apart, and they can be
+  confirmed again by hand under Possible internal transfers. Confirming a candidate by hand accepts the same
+  three-day window (it was same-day only), and a row with a tax review is never matched. Rolling back the import
+  that holds a match does not remember the unlink, so a later sync can match its two rows again.
+- V3 SimpleFIN: the sync report says what it stored and what it skipped, with a separate reason for each bank
+  account that is not linked. Its count of possible transfers covers only the transactions in that sync. The list it
+  points to leaves out split, refunded and tax-reviewed rows, and expenses that have a refund. A
+  transaction or bank ID that is blank or too long to store is skipped and reported, and the rest of the sync
+  lands. Linking a hand entry to its bank row keeps
+  a current tax review current.
+- V3 undo: undo of a deletion ends with any other saved change, including a SimpleFIN sync that imports or links
+  rows, so a deleted entry cannot come back beside a copy entered or imported since. A sync that writes nothing
+  leaves undo in place. Undo also refuses a copy whose ID, or whose source ID in its account, is already in the
+  ledger.
+- Tests: the unit and SimpleFIN suites have 197 tests, up from 123 at the last commit, covering the lock rule,
+  transfer matching and bank links, SimpleFIN sync planning, and the review fixes. The vault browser suite has
+  19 scenarios, up from 13: the lock rule, a renamed bank account, a transfer that is matched and then unlinked,
+  and undo after a deletion, a sync and a re-entry. The feature suite (`browser-features.mjs`) has 28 scenarios, up
+  from 27: an authorized decision ends undo, so a deleted row cannot come back beside its receipt.
+
 ### Added (local AI agents)
 
 - `mcp/`: an MCP server so a local AI model can use FlowFinance. Read tools: `list_accounts`,
@@ -26,6 +104,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   untouched, refusal without or with a wrong passphrase). `npm test` now includes them.
 
 ### Added (everyday use)
+
+- V3: **More bank presets**. Auto-detect now recognises Wells Fargo (checking and credit card),
+  Schwab (checking and brokerage), Fidelity, Capital One (checking and credit card), Ally checking,
+  SoFi, USAA, Citibank and PNC. A layout confirmed once is still remembered for one-button import
+  regardless of preset; presets only save that first step on a new account.
+- V3: **Include holdings in net worth**. A new checkbox on the Overview toolbar adds the current
+  value of your investment holdings to the net worth figure. The checkbox is off by default;
+  holdings stay out of the number until you opt in.
+- V3: **Transaction notes visible at a glance**. Transactions with a note now show a 📝 indicator
+  in the list; hover to preview the note text without opening the editor.
 
 - V3: **Investments**. A new page works out positions from buys and sells: quantity, average cost,
   cost basis, value, unrealised and realised gain, per account and symbol. Trades are entered by
@@ -141,6 +229,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - V3 Flow Intelligence: a recurring charge whose expected date has passed now reads "expected
   2026-12-02, not seen yet" instead of "estimated next" with a past date.
 
+### Fixed
+
+- V3 app lock: enabling a lock when one already exists is refused (it used to orphan the saved
+  workspace copy). A passphrase change is refused unless the current workspace is passed, so the saved
+  copy is always re-encrypted; both records are encrypted before either is written.
+- V3 app lock: encrypting a large workspace no longer throws a `RangeError`.
+- V3 Flow Intelligence: insights with an unrecognised kind sorted in an unpredictable order; they now
+  sort after the known kinds.
+- V3 app lock: while the encrypted lock copy cannot be read, changes are refused rather than written
+  over it. Turning the lock off is the explicit way to start over.
+- V3 app lock: restoring a backup refreshes the lock copy, including an empty backup. Before, unlocking
+  could bring back data that the backup had removed.
+- V3 app lock: a second submit during setup no longer replaces the new key, and a failed removal of the
+  lock leaves the lock on.
+- V3 SimpleFIN: each sync is its own Imports entry, so Roll back removes only that sync. Two bank
+  accounts with the same name and currency are both skipped instead of being merged into one.
+- V3 SimpleFIN: a transaction you delete is not imported again by a later sync. Undo restores it once.
+- V3 SimpleFIN: a bridge that stalls while sending its reply is reported as a timeout.
+- V3 app lock: a window that was open before the lock changed in another window is told by a storage
+  event, and refuses to save until it is reloaded. Before, it kept writing with the old key.
+- V3 app lock: the change-passphrase form can be opened from Settings; its button was missing. Two
+  changes made at once no longer drop the SimpleFIN link or a pending write.
+- V3 app lock: a backup restore writes the lock copy first. If the copy cannot be written, the restore is
+  refused and the ledger keeps its data, so a later unlock cannot bring back what the restore removed.
+- V3 app lock: a setup that cannot write its lock copy is taken back, and the dialog says why (for
+  example, when browser storage is full).
+- V3 app lock: if startup fails after the data has loaded, the lock screen is shown instead of the data.
+- V3 app lock: turning the lock off while its copy is unreadable says that the copy may hold the only
+  copy of your data.
+- V3 app lock: an empty list of deleted SimpleFIN rows no longer makes an empty workspace look used, so
+  unlocking after the ledger was lost restores from the lock copy instead of overwriting it.
+- V3 SimpleFIN: an expense typed in by hand is linked to the bank row it matches (same account, date and
+  signed amount) when a sync reports that row, instead of being imported again. The sync says how many
+  were linked.
+- V3 SimpleFIN: bank amounts with trailing zeros beyond the currency's decimal places (for example
+  -1200.00 JPY or -4.5000 USD) are accepted. Other amounts with too many decimal places are still refused,
+  and the sync lists every distinct reason, not only the first.
+- V3 SimpleFIN: a bank date that is not a whole number of seconds, or is before 2000, is skipped with a
+  reason. Before, a value like that could be stored as 1 January 1970.
+- V3 SimpleFIN: a claim that times out says the setup token may already be used. A reply that cannot be
+  read, or a connection that drops while it is read, is reported as such.
+- V3 SimpleFIN: the sync says it covers the last 90 days, and warns when rows already imported sit in local
+  accounts that this sync did not link (usually after a bank renamed an account).
+- V3: undoing a deletion checks for a duplicate within the same account only, so the same bank transaction
+  id on two accounts no longer blocks it.
+
 ### Security
 
 - **V2: AI insights could execute script (XSS).** The reply was inserted as HTML, and it is shaped by
@@ -159,6 +293,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Release engineering
 
+- `npm run v3:build` writes a production copy to `v3-prod/`: Terser minification, then
+  javascript-obfuscator (string arrays, hexadecimal identifiers, and control-flow flattening and
+  dead-code injection in the vault and SimpleFIN modules). Module exports are preserved. The output is
+  generated and not committed. Obfuscation makes the code harder to read; it is not a security boundary.
 - Toolchain pinned in `devDependencies` with a committed lockfile; CI uses `npm ci`.
 - CI runs the V3 browser suites on **Chromium, Firefox and WebKit**, plus worker tests, a format check
   and the V2 browser regression.
@@ -171,12 +309,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- `test/v3/vault-simplefin.test.mjs` (run by `npm run test:v3`): the app lock round trip, wrong
+  passphrase, the three guards above, and the SimpleFIN endpoint path. The guard and endpoint tests
+  fail on the previous code.
 - Three more browser scenarios: reconciliation (pending rows excluded), credit-report PDF evidence
   (header check, SHA-256 fingerprint, encrypted at rest, byte-identical recovery) and SEC/Treasury
-  snapshot import (offering forms only, path traversal in document names refused). 25 browser
-  scenarios in total, run on Chromium, Firefox and WebKit.
+  snapshot import (offering forms only, path traversal in document names refused). The three browser
+  suites hold 49 scenarios (9, 27 and 13). They were run on Chromium only for this release.
 - Failure messages now name the URL behind any failed load and any visible form field whose native
   validation blocked a submit. `FF_EXECUTABLE` launches a browser binary outside Playwright's cache.
+- `test/v3/vault-simplefin.test.mjs` has 48 tests, run by `npm run test:v3`. `test/v3/browser-vault.mjs`
+  has 13 scenarios. The newer ones cover two windows (a lock removed in one is reported in the other, and
+  an unlocked window refuses to save), changing the passphrase, a backup restore refused when the lock
+  copy cannot be written, rebuilding the ledger from the lock copy after its database is lost, a setup
+  that cannot write its copy, and a hand-typed expense linked by a sync. Removing the stale-window guard,
+  the copy-first restore or the setup undo each makes its scenario fail. The vault suite has been run on
+  Chromium only.
 
 ### Documentation
 

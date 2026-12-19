@@ -27,11 +27,24 @@ account or server holding user data.
 **V3 properties (enforced by tests in `test/v3/`):**
 
 - Strict Content-Security-Policy: `script-src 'self'`, no inline script, no third-party requests.
-  Every browser test fails on any off-origin request.
+  Browser tests fail on any off-origin request unless the scenario names the origin it expects. The
+  SimpleFIN scenarios answer the bridge inside the test (`test/v3/browser-vault.mjs`).
 - All user text is rendered with `textContent`; no `innerHTML`, `eval` or `new Function` in the app.
   An XSS scenario injects markup through account names and CSV imports and checks all 14 pages.
 - Backups and the credit vault use AES-256-GCM with PBKDF2-SHA256 (600,000 iterations). Credit vault
   contents are encrypted at rest in IndexedDB; a test checks the stored record for plaintext.
+- The optional app lock uses the same key derivation and cipher. It keeps an encrypted copy of the
+  workspace in localStorage, refuses a wrong passphrase, and re-encrypts that copy on a passphrase
+  change. It refuses to enable over an existing lock (`test/v3/vault-simplefin.test.mjs`). While that
+  copy cannot be read, changes are refused rather than written over it, until the lock is turned off or
+  a backup is restored (`test/v3/browser-vault.mjs`). A window that was open before the lock changed in
+  another window is told by a storage event, and refuses to save until it is reloaded. A backup restore
+  writes the copy first and is refused if the copy cannot be written, so a later unlock cannot bring back
+  data the restore removed.
+- SimpleFIN access URLs are encrypted with AES-256-GCM, authenticated with HMAC-SHA-512 (encrypt-then-MAC,
+  subkeys from HKDF-SHA-512). Requests go only to the access URL's host, over https, and the credential
+  travels in a Basic-auth header, not in the URL. Each row is checked by the ledger validator before it
+  is written, and a row the user deletes is not imported again (`test/v3/vault-simplefin.test.mjs`).
 - Decision Studio receipts form a SHA-256 hash chain; a tampered chain fails verification and blocks
   backup export.
 - The offline service worker refuses any asset whose SHA-256 does not match the release manifest.
@@ -72,8 +85,42 @@ file, never over the input backup or an existing file; no network access or list
 ## Known limitations
 
 - **The live V3 ledger in IndexedDB is not encrypted.** Anyone with access to the browser profile can
-  read it. Only backups and the credit vault are encrypted. Use device encryption and an OS account
-  password.
+  read it. Encrypted at rest: backups, the credit vault, the copy kept by the app lock, and the SimpleFIN
+  access URL. Use device encryption and an OS account password.
+- **SimpleFIN keeps its device key beside the encrypted access URL when the lock is off.** Anyone who
+  can read this browser profile can read the access URL. Turn on the lock to keep the key wrapped with
+  your passphrase.
+- **SimpleFIN depends on the bridge accepting requests from a browser.** The Content-Security-Policy, in
+  `v3/_headers` and `v3/index.html`, lets the page connect to `https://bridge.simplefin.org` and
+  `https://beta-bridge.simplefin.org` and to no other site; `test/v3/csp.test.mjs` fails if either copy
+  drops them or allows anything wider. Requests made without a setup token were redirected to
+  `beta-bridge.simplefin.org` without an `Access-Control-Allow-Origin` header, which a browser refuses.
+  Whether the real claim and account requests send that header is not verified. If they do not, sync stops
+  with "Could not reach SimpleFIN" and nothing is changed. The browser tests answer the bridge themselves,
+  so they cannot show this.
+- **The app lock has no attempt limit.** Guesses are slowed only by PBKDF2 cost, and the lock does not
+  stop script already running on the page. Choose a long passphrase: the minimum is 12 characters, with
+  at least 8 different ones.
+- **Passphrase rules differ by place.** The app lock requires 12 characters with at least 8 different ones.
+  Backups and the credit vault require 12 UTF-16 code units (an emoji counts as two) and do not check for
+  distinct characters. Unlock does not apply the lock rule, so a lock made under the earlier 8-character minimum
+  still opens.
+- **The check for a lock changed in another window depends on storage events.** If a browser does not
+  deliver them, a window that was open before the change keeps its old key until it is reloaded.
+- **A page open across this release keeps the old lock rule until it is reloaded.** The new service worker waits
+  for every page to close before it takes over, so a page opened before the release can still set an eight-character
+  lock.
+- **A SimpleFIN setup token is single-use.** The claim spends it. If the app stops after the bridge
+  accepts the claim and before the access URL is saved, the token is spent and a new one is needed.
+- **Where `AbortSignal.timeout` is missing** (older browsers), a SimpleFIN request has no time limit.
+- **Automatic transfer matching can be wrong.** Two unrelated SimpleFIN rows of the same amount, in two linked
+  accounts of the same currency and at most three days apart, can be matched when each has exactly one
+  possible partner. A possible partner is any other equal and opposite income or expense in that window,
+  whatever its state, so a row with two possible partners is not matched. Each match is listed under Import,
+  in Transfer matches, and can be unlinked; a later sync does not match an unlinked pair again. Rolling back the
+  import that holds a match does not remember the unlink, so a later sync can match its two rows again.
+- **The production build is obfuscated, not protected.** Obfuscation makes the code harder to read. It
+  does not hide the behaviour from anyone who runs the page, and no secrets are placed in the bundle.
 - **Deletion is logical, not secure erasure.** Browsers may retain deleted data on disk.
 - **A forgotten passphrase cannot be recovered.** There is no key escrow.
 - **V2 has a weaker CSP** (`'unsafe-inline'`, a CDN for spreadsheet import). V3 does not.

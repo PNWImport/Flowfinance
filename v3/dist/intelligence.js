@@ -74,7 +74,7 @@ export function insights(w, today) {
             if (old > 0 && n > old && BigInt(n) * 100n >= BigInt(old) * 150n)
                 out.push({ id: `trend-${c}-${cat}`, kind: 'review', title: `${cat}: higher spending`, explanation: 'Net spending is at least 50% higher in the latest 30 days than in the preceding 30 days. This is a comparison, not a fraud diagnosis.', page: 'reports', amount: add(n, -old), currency: c });
         }
-    return out.sort((a, b) => ({ attention: 0, review: 1, progress: 2 }[a.kind] - { attention: 0, review: 1, progress: 2 }[b.kind]) || a.id.localeCompare(b.id));
+    return out.sort((a, b) => (({ attention: 0, review: 1, progress: 2 }[a.kind] ?? 3) - ({ attention: 0, review: 1, progress: 2 }[b.kind] ?? 3)) || a.id.localeCompare(b.id));
 }
 /** Conservative candidate discovery: exact normalized description, same account/currency, >=3 observations, consistent cadence. Never creates schedules. */
 export function recurringCandidates(w, today) { dateISO(today); const groups = new Map(); const normalized = new Map(); const normalize = (s) => { let v = normalized.get(s); if (v === undefined) {
