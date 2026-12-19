@@ -34,6 +34,7 @@ They use separate browser databases, so V3 never touches V2 data. V3 can import 
 - [Development](#development)
 - [Repository layout](#repository-layout)
 - [Privacy and security](#privacy-and-security)
+- [Supporting FlowFinance](#supporting-flowfinance)
 - [Contributing](#contributing)
 
 ## FlowFinance V3
@@ -248,6 +249,12 @@ Flowfinance/
   not encrypted, so protect the device.
 
 What is and is not protected, and how to report a vulnerability: [`SECURITY.md`](SECURITY.md).
+
+## Supporting FlowFinance
+
+FlowFinance has no ads, no referral links and no data for sale, so nobody pays us to show you
+anything. If it is useful to you, you can support its development through
+[GitHub Sponsors](https://github.com/sponsors/PNWImport).
 
 ## Contributing
 
