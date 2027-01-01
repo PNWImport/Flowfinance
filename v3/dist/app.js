@@ -214,6 +214,9 @@ let vaultChangeBusy = false;
 let vaultChangedElsewhere = false;
 let lockScreenBound = false;
 const value = (f, name) => String(f.get(name) ?? '');
+/** Import rows that are selected without a closer look. */
+const isReady = (r) =>
+  r.entry && !r.duplicate && !r.hand && !r.trade && !r.signGuessed && !r.lowConfidence;
 /** Typed amounts may use thousands separators ("2,500.00"). Only well-formed groups are accepted, so "1,50" stays an
  * error rather than a guess; stored values, CSV intake and exports keep the strict domain format. */
 const minor = (raw, code) =>
@@ -1288,17 +1291,21 @@ function renderPreview() {
             ? 'Source ID conflict'
             : row.duplicateReason === 'source-match'
               ? 'Source ID already imported'
-              : row.duplicate
-                ? 'Possible duplicate'
-                : row.tradeError
-                  ? `Trade not read (${row.tradeError}); listed only`
-                  : row.trade
-                    ? 'Trade: goes to Investments, not selected as spending'
-                    : row.signGuessed
-                      ? 'Check: money in or out? Guessed out, not selected'
-                      : row.lowConfidence
-                        ? 'Check the amount: unclear scan, not selected'
-                        : 'Ready'),
+              : row.duplicateReason === 'by-hand'
+                ? `You added this by hand: ${row.hand.description}, ${row.hand.date}`
+                : row.duplicate
+                  ? 'Possible duplicate'
+                  : row.hand
+                    ? `Check: same amount as ${row.hand.description}, which you added on ${row.hand.date}. Not selected`
+                    : row.tradeError
+                      ? `Trade not read (${row.tradeError}); listed only`
+                      : row.trade
+                        ? 'Trade: goes to Investments, not selected as spending'
+                        : row.signGuessed
+                          ? 'Check: money in or out? Guessed out, not selected'
+                          : row.lowConfidence
+                            ? 'Check the amount: unclear scan, not selected'
+                            : 'Ready'),
       ];
     })
   );
@@ -1317,11 +1324,7 @@ function renderPreview() {
     make('span', `Page ${previewPage + 1} / ${totalPages}`),
     next,
     btn('Select ready rows', () => {
-      chosen = new Set(
-        rows
-          .filter((r) => r.entry && !r.duplicate && !r.trade && !r.signGuessed && !r.lowConfidence)
-          .map((r) => r.line)
-      );
+      chosen = new Set(rows.filter((r) => isReady(r)).map((r) => r.line));
       renderPreview();
     }),
     btn('Clear selection', () => {
@@ -1876,6 +1879,13 @@ function describeSimplefinSync(plan, errors) {
     const one = recognised === 1;
     parts.push(
       `${recognised} ${one ? 'transaction' : 'transactions'} already in your ledger ${one ? 'matches' : 'match'} the bank and ${one ? 'was' : 'were'} not added again.`
+    );
+  }
+  if (plan.lookalikes.length) {
+    const pairs = plan.lookalikes.slice(0, 3).map((l) => `“${l.bank}” and “${l.hand}”`);
+    const more = plan.lookalikes.length - pairs.length;
+    parts.push(
+      `Check ${pairs.join(', ')}${more ? ` and ${more} more` : ''}: the bank sent an amount you already entered by hand under another name. If they are the same purchase, delete one.`
     );
   }
   if (plan.removed) {
@@ -2569,11 +2579,7 @@ async function init() {
         };
       preview = intake.preview;
       previewPage = 0;
-      chosen = new Set(
-        preview.rows
-          .filter((r) => r.entry && !r.duplicate && !r.trade && !r.signGuessed && !r.lowConfidence)
-          .map((r) => r.line)
-      );
+      chosen = new Set(preview.rows.filter((r) => isReady(r)).map((r) => r.line));
       renderPreview();
       status(
         `${preview.rows.length} rows reviewed from ${file.name}. Check every row, then select the ones you want to import.`
@@ -2613,11 +2619,7 @@ async function init() {
       };
     preview = intake.preview;
     previewPage = 0;
-    chosen = new Set(
-      preview.rows
-        .filter((r) => r.entry && !r.duplicate && !r.trade && !r.signGuessed && !r.lowConfidence)
-        .map((r) => r.line)
-    );
+    chosen = new Set(preview.rows.filter((r) => isReady(r)).map((r) => r.line));
     renderPreview();
     status(`${preview.rows.length} rows reviewed. Select the rows you want to import.`);
   });

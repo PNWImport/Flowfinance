@@ -84,6 +84,9 @@ export function validateEntry(e, accounts) {
         assert(typeof e.note === 'string' && e.note.length <= 2000, 'Invalid note');
     if (e.cleared !== undefined)
         assert(typeof e.cleared === 'boolean', 'Invalid cleared flag');
+    // The date of the imported bank row that this hand entry stands for, so the row is not added beside it later.
+    if (e.bankDate !== undefined)
+        dateISO(e.bankDate);
     // Set when the user unlinks an automatic transfer match, so a later sync does not pair the two rows again.
     if (e.notTransfer !== undefined)
         assert(e.notTransfer === true && (e.kind === 'income' || e.kind === 'expense'), 'Invalid not-a-transfer mark');

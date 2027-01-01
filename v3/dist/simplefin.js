@@ -35,6 +35,7 @@
  * SimpleFIN Bridge spec: https://www.simplefin.org/protocol.html
  */
 
+import { matchByHand } from './handmatch.js';
 import { CURRENCIES, assert, minor, uid, validateEntry } from './domain.js';
 import { pairSimplefinTransfers } from './intake.js';
 import { taxBasis } from './tax.js';
@@ -382,7 +383,9 @@ const SOURCE_ID_MAX = 500;
  *
  * Duplicates. Rows the user deleted earlier are not imported again. A transaction the user entered by hand (no
  * SimpleFIN id, same account, date and amount) is the same transaction as the bank row, so it is linked instead
- * of added again. Each such entry matches one bank row. The link gives the entry its SimpleFIN source id.
+ * of added again. So is one a few days apart when the merchant matches too (see handmatch.js). Each such entry
+ * matches one bank row. The link gives the entry its SimpleFIN source id. Without the merchant, the row is added
+ * and listed in `lookalikes`.
  *
  * Transfers. After the new rows are counted, the whole ledger is paired for transfers (pairSimplefinTransfers).
  * The pairs are listed here and written by applySimplefinPlan. `ambiguousPairs` counts only the rows this sync adds
@@ -437,6 +440,7 @@ export function planSimplefinImport(
   const plan = {
     entries: [],
     adopt: [],
+    lookalikes: [],
     links: [],
     pairs: [],
     ambiguousPairs: 0,
@@ -529,6 +533,7 @@ export function planSimplefinImport(
     });
     plan.entries.push(...part.entries);
     plan.adopt.push(...part.adopt);
+    plan.lookalikes.push(...part.lookalikes);
     plan.duplicate += part.duplicate;
     plan.matched += part.matched;
     plan.removed += part.removed;
@@ -624,6 +629,7 @@ export function simplefinEntries({
   const out = {
     entries: [],
     adopt: [],
+    lookalikes: [],
     duplicate: 0,
     matched: 0,
     removed: 0,
@@ -704,6 +710,17 @@ export function simplefinEntries({
     known.add(sourceId);
     out.entries.push(entry);
   }
+  // Banks post card purchases days later, so what is left is compared again by amount, near date and merchant.
+  const left = [...manual.values()].flat().filter((e) => e.accountId === account.id);
+  const hits = matchByHand(left, account.id, out.entries);
+  for (const [row, { entry, sure }] of hits)
+    if (sure) {
+      out.matched++;
+      out.adopt.push({ entryId: entry.id, sourceId: row.sourceId });
+      for (const list of manual.values())
+        if (list.includes(entry)) list.splice(list.indexOf(entry), 1);
+    } else out.lookalikes.push({ bank: row.description, hand: entry.description });
+  out.entries = out.entries.filter((e) => !hits.get(e)?.sure);
   return out;
 }
 
