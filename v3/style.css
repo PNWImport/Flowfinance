@@ -1181,7 +1181,7 @@ table td button {
 .credit-link {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 0.7rem 1rem;
   font-weight: 650;
@@ -1687,9 +1687,9 @@ article > #batches + h2 {
   backdrop-filter: blur(4px);
 }
 .lock-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
   padding: 2rem;
   width: 100%;
   max-width: 400px;
@@ -1715,14 +1715,14 @@ article > #batches + h2 {
   gap: 0.3rem;
   font-size: 0.875rem;
   font-weight: 500;
-  color: var(--text-muted);
+  color: var(--muted);
 }
 .lock-card input[type='password'] {
   padding: 0.6rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  border-radius: 8px;
   background: var(--bg);
-  color: var(--text);
+  color: var(--ink);
   font-size: 1rem;
 }
 .lock-card input[type='password']:focus {
@@ -1730,12 +1730,12 @@ article > #batches + h2 {
   outline-offset: 1px;
 }
 .lock-error {
-  color: var(--danger, #e53e3e);
+  color: var(--red);
   font-size: 0.875rem;
 }
 .lock-help {
   font-size: 0.85rem;
-  color: var(--text-muted);
+  color: var(--muted);
 }
 .lock-help summary {
   cursor: pointer;
@@ -1743,46 +1743,38 @@ article > #batches + h2 {
 }
 .danger-button {
   background: transparent;
-  border: 1px solid var(--danger, #e53e3e);
-  color: var(--danger, #e53e3e);
-  border-radius: var(--radius);
+  border: 1px solid var(--red);
+  color: var(--red);
+  border-radius: 8px;
   padding: 0.4rem 0.8rem;
   cursor: pointer;
   font-size: 0.85rem;
 }
 .danger-button:hover {
-  background: var(--danger, #e53e3e);
-  color: #fff;
+  background: var(--red);
+  color: var(--panel);
 }
-#vault-settings {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 1.25rem;
-  margin-bottom: 1.5rem;
-}
-#vault-settings h3 {
-  margin: 0 0 0.5rem;
-}
-#notify-settings {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 1.25rem;
-  margin-bottom: 1.5rem;
-}
-#notify-settings h3 {
-  margin: 0 0 0.5rem;
-}
+/* Settings cards: the same look as <article>, one thing per line. */
+#vault-settings,
+#notify-settings,
 #simplefin-settings {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 1.25rem;
-  margin-bottom: 1.5rem;
+  display: block;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: 20px;
+  margin-bottom: 0;
 }
+#vault-settings h3,
+#notify-settings h3,
 #simplefin-settings h3 {
-  margin: 0 0 0.5rem;
+  font-size: 17px;
+  letter-spacing: -0.025em;
+  margin: 0 0 12px;
+}
+#simplefin-claim-form {
+  max-width: 560px;
 }
 
 /* Mobile-ready pass: touch sizes, no focus zoom, safe areas, compact transaction rows. */

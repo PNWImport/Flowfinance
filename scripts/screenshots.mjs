@@ -34,6 +34,8 @@ async function context(opts) {
     (url) => !url.href.startsWith(base),
     (r) => r.abort()
   ); // never reach the network
+  // A fixed day late in a month: the samples follow the calendar, and the first days of a month look empty.
+  await ctx.clock.setFixedTime(new Date('2026-06-24T12:00:00'));
   return ctx;
 }
 async function shot(page, name) {

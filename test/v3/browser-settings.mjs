@@ -495,6 +495,39 @@ await scenario(
 );
 
 await scenario(
+  'notifications: where pages may not create them (Chrome on Android), the service worker shows them',
+  async (page) => {
+    await page.addInitScript(() => {
+      window.__shown = [];
+      class PageMayNot {
+        static permission = 'granted';
+        constructor() {
+          throw new TypeError('Illegal constructor');
+        }
+      }
+      Object.defineProperty(window, 'Notification', { value: PageMayNot, configurable: true });
+      window.ServiceWorkerRegistration.prototype.showNotification = async function (title, opts) {
+        if (window.__refuse) throw new TypeError('refused');
+        window.__shown.push({ title, body: opts.body, worker: !!this.active });
+      };
+    });
+    await page.reload();
+    await page.waitForSelector('nav button[data-page] svg');
+    await go(page, 'data');
+    await page.click('#notify-enable-btn');
+    await page.waitForFunction(() => window.__shown.length === 1);
+    const [n] = await page.evaluate(() => window.__shown);
+    assert(n.body === 'Notifications are working!' && n.worker, JSON.stringify(n));
+    await page.evaluate(() => (window.__refuse = true));
+    await page.click('#notify-enable-btn');
+    await page.waitForFunction(() =>
+      /did not accept/.test(document.getElementById('notify-status').textContent)
+    );
+  },
+  { serviceWorkers: 'allow' }
+);
+
+await scenario(
   'notifications: a due bill is announced on opening, after unlocking, and not while amounts are hidden',
   async (page) => {
     await addAccount(page, 'Bills account');

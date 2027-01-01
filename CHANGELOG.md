@@ -31,6 +31,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which includes V2's bills, debts, holdings and rules when both are served from one address. It also waits until the
   browser has deleted the data, and removes the lock last.
 - V3 import from V2: names and descriptions with `&`, `<` or `>` arrive as written ("AT&T"), not as `AT&amp;T`.
+- V3 notifications on Android: Chrome there refuses notifications created by a page, so none appeared while Settings
+  said they were enabled. They now go through the service worker, a tap opens the app, and the test button says when the
+  browser does not accept one.
+- V3 investments: a sell dated before an already recorded sell is refused when it would use shares the later one needs.
+  Before, it was accepted and the later sell was marked as missing earlier buys.
+- V3 import: zeros beyond the currency's decimals no longer make a row an error (12.5000 USD, 5000.00 JPY). "12.500" is
+  still refused, because it can mean twelve thousand five hundred.
+- V3 lock screen, passphrase window and the vault, notification and bank-sync settings are solid cards again. Their
+  styles named colours that do not exist, so the page behind showed through the passphrase window.
+- V3 on phones: the tab of the open page scrolls into view.
+- Tests: `FF_ROOT=v3-prod` runs the browser suites against the production build. CI also runs on the `v3` branch.
 - Tests: the tax and annual browser suites failed every January, because their fixtures are dated early in the
   current year. Their clock is now set to the middle of it.
 

@@ -42,7 +42,9 @@ function contrastFailures() {
     return layers.reverse().reduce((bg, c) => over(c, bg), [255, 255, 255]);
   };
   const out = [];
-  for (const e of document.querySelectorAll('main *, aside *')) {
+  for (const e of document.querySelectorAll(
+    'main *, aside *, #lock-screen *, #vault-setup-modal *'
+  )) {
     if (!e.offsetParent || e.closest('[hidden], svg, :disabled')) continue;
     if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
     const s = getComputedStyle(e);
@@ -121,6 +123,50 @@ for (const scheme of ['light', 'dark']) {
     },
     { colorScheme: scheme, viewport: { width: 375, height: 760 } }
   );
+  await scenario(
+    `readability (${scheme}): the passphrase window and the lock screen are solid cards with AA contrast`,
+    async (page) => {
+      const check = async (id) => {
+        const r = await page.evaluate((x) => {
+          const alpha = (c) => +(c.match(/[\d.]+/g)[3] ?? 1);
+          const card = document.querySelector(`#${x} .lock-card`);
+          return alpha(getComputedStyle(card).backgroundColor);
+        }, id);
+        assert(r === 1, `${id}: the page behind shows through the card`);
+        const low = await page.evaluate(contrastFailures);
+        assert(!low.length, `${id}: ${low.join(', ')}`);
+      };
+      await page.evaluate(() => document.querySelector('nav button[data-page="data"]').click());
+      await page.click('#vault-enable-btn');
+      await page.waitForSelector('#vault-setup-modal:not([hidden])');
+      await check('vault-setup-modal');
+      await page.fill('#vault-pass-new', 'synthetic-Passphrase-42');
+      await page.fill('#vault-pass-confirm', 'synthetic-Passphrase-42');
+      await page.click('#vault-setup-form button[type=submit]');
+      await page.waitForSelector('#vault-setup-modal', { state: 'hidden' });
+      await page.reload();
+      await page.waitForSelector('#lock-screen:not([hidden])');
+      await page.evaluate(
+        () => (document.getElementById('lock-destroy').closest('details').open = true)
+      );
+      await check('lock-screen');
+    },
+    { colorScheme: scheme, viewport: { width: 375, height: 760 } }
+  );
 }
+
+await scenario(
+  'mobile: the tab of the open page is scrolled into view',
+  async (page) => {
+    await eachPage(page, async (p) => {
+      const r = await page.evaluate(() => {
+        const b = document.querySelector('nav button[aria-current]').getBoundingClientRect();
+        return [Math.round(b.left), Math.round(b.right), innerWidth];
+      });
+      assert(r[0] >= 0 && r[1] <= r[2], `${p}: its tab spans ${r[0]} to ${r[1]} of ${r[2]}px`);
+    });
+  },
+  { viewport: { width: 375, height: 760 } }
+);
 
 await finish();

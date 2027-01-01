@@ -1,6 +1,6 @@
 // Tests for notify.js, store.js, backup.js and migration.js edge cases.
 // Browser globals (window, Notification, IndexedDB) are replaced by small in-test fakes.
-import { test, describe, beforeEach } from 'node:test';
+import { test, describe, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 
@@ -129,6 +129,51 @@ describe('notify()', () => {
     };
     globalThis.window.Notification = globalThis.Notification;
     assert.doesNotThrow(() => notify('x'));
+  });
+
+  describe('where a page may not create notifications (Chrome on Android)', () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const withWorker = (serviceWorker) =>
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { serviceWorker },
+        configurable: true,
+        writable: true,
+      });
+    beforeEach(() => {
+      installNotifications('granted');
+      globalThis.Notification = class {
+        static permission = 'granted';
+        constructor() {
+          throw new TypeError('Illegal constructor');
+        }
+      };
+      globalThis.window.Notification = globalThis.Notification;
+    });
+    after(() => {
+      if (own) Object.defineProperty(globalThis, 'navigator', own);
+      else delete globalThis.navigator;
+    });
+
+    test('the service worker shows it', async () => {
+      const calls = [];
+      withWorker({
+        ready: Promise.resolve({ showNotification: async (...args) => void calls.push(args) }),
+      });
+      assert.equal(await notify('Hello', { body: 'b', tag: 't' }), true);
+      assert.deepEqual(calls, [['Hello', { icon: './icon.svg', body: 'b', tag: 't' }]]);
+    });
+    test('false when there is no service worker, or it refuses', async () => {
+      withWorker(undefined);
+      assert.equal(await notify('Hello'), false);
+      withWorker({
+        ready: Promise.resolve({
+          showNotification: async () => {
+            throw new TypeError('No notification permission');
+          },
+        }),
+      });
+      assert.equal(await notify('Hello'), false);
+    });
   });
 });
 

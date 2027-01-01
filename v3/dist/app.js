@@ -1811,7 +1811,13 @@ function bindNotifySettings() {
     if (notificationsGranted()) {
       // Test notification
       const { notify } = await import('./notify.js');
-      notify('FlowFinance', { body: 'Notifications are working!', tag: 'ff-test' });
+      const shown = await notify('FlowFinance', {
+        body: 'Notifications are working!',
+        tag: 'ff-test',
+      });
+      if (!shown)
+        el('notify-status').textContent =
+          'This browser did not accept the test notification. Reload the page and try again.';
       return;
     }
     const granted = await requestNotificationPermission();
@@ -2778,6 +2784,8 @@ function navigate(page) {
   for (const b of document.querySelectorAll('nav button')) {
     if (b.dataset.page === page) {
       b.setAttribute('aria-current', 'page');
+      // On a phone the tabs scroll sideways: bring the open page's tab into view.
+      b.scrollIntoView({ block: 'nearest', inline: 'center' });
       el('heading').textContent = b.textContent?.trim() ?? page;
     } else b.removeAttribute('aria-current');
   }

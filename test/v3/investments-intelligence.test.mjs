@@ -227,6 +227,28 @@ describe('addTrade / removeTrade', () => {
     sell(w, '2024-03-01', '2', 250); // same-day sell after buy is covered
     assert.equal(holdings(w)[0].qty, 0);
   });
+  test('a sell entered late cannot use shares that a recorded later sell needs', () => {
+    const w = ws();
+    buy(w, '2024-01-01', '10', 1000);
+    sell(w, '2024-03-01', '10', 1500);
+    assert.throws(
+      () => sell(w, '2024-02-01', '5', 600),
+      /a later VTI sale already recorded would exceed/
+    );
+    assert.equal(w.investments.trades.length, 2);
+    assert.equal(holdings(w)[0].incomplete, false);
+    buy(w, '2024-01-15', '5', 500);
+    sell(w, '2024-02-01', '5', 600); // covered now
+    assert.equal(holdings(w)[0].incomplete, false);
+  });
+  test('a position with missing history still accepts a sell that is covered on its date', () => {
+    const w = ws();
+    buy(w, '2024-01-01', '2', 200);
+    const old = { accountId: 'acct1', date: '2024-03-01', symbol: 'VTI', side: 'sell' };
+    recordImportedTrades(w, [{ ...old, qty: 5 * SHARE, amountMinor: 1000 }], 'b');
+    sell(w, '2024-02-01', '1', 120);
+    assert.equal(w.investments.trades.length, 3);
+  });
   test('removeTrade returns the trade and errors for unknown ids', () => {
     const w = ws();
     buy(w, '2024-02-01', '1', 100, 'VTI', 'a');

@@ -1,4 +1,4 @@
-import { account, assert, dateISO, minor, record, removeEntries, uid } from './domain.js';
+import { CURRENCIES, account, assert, dateISO, minor, record, removeEntries, uid } from './domain.js';
 /** Strict RFC-style CSV: embedded commas, escaped quotes, CRLF and multiline cells. */
 export function parseCSV(text, delimiter = ',') {
     assert(text.length <= 5_000_000, 'CSV exceeds 5 MB text limit');
@@ -48,6 +48,14 @@ export function parseCSV(text, delimiter = ',') {
         line();
     return rows;
 }
+/** Some exports pad amounts with zeros the currency does not have: 12.5000 USD, 5000.00 JPY. Those are dropped.
+ * "12.500" is left alone, and so refused: in many countries it means twelve thousand five hundred. */
+function dropZeros(s, scale) {
+    const m = /^([+-]?)(\d+)\.(\d+)$/.exec(s);
+    if (!m || m[3].length <= scale || /[^0]/.test(m[3].slice(scale)) || m[3].length === 3 && /^[1-9]\d{0,2}$/.test(m[2]))
+        return s;
+    return m[1] + m[2] + (scale ? '.' + m[3].slice(0, scale) : '');
+}
 function date(raw, fmt) { let s = raw.trim(); if (fmt !== 'iso') {
     const m = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
     assert(m, 'Date does not match selected format');
@@ -83,7 +91,7 @@ export function previewTable(w, headers, rows, accountId, mapping, firstLine = 2
             assert(r.length === headers.length, 'Column count differs from header');
             const description = r[desc].trim().replace(/\s*[\r\n]+\s*/g, ' · ');
             assert(description && description.length <= 200, 'Invalid description');
-            const read = (raw) => (assert(raw.trim() !== '', 'No amount on this row (not a cash transaction)'), minor(raw.trim().replace(/^\(([^()]+)\)$/, '-$1').replace(/^([+-]?)\$/, '$1').replace(/^([+-]?\d{1,3}(?:,\d{3})+)(\.\d+)?$/, (_, whole, frac) => whole.replace(/,/g, '') + (frac ?? '')), a.currency));
+            const read = (raw) => (assert(raw.trim() !== '', 'No amount on this row (not a cash transaction)'), minor(dropZeros(raw.trim().replace(/^\(([^()]+)\)$/, '-$1').replace(/^([+-]?)\$/, '$1').replace(/^([+-]?\d{1,3}(?:,\d{3})+)(\.\d+)?$/, (_, whole, frac) => whole.replace(/,/g, '') + (frac ?? '')), CURRENCIES[a.currency]), a.currency));
             let n;
             let splitKind;
             if (amt !== undefined)

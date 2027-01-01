@@ -84,6 +84,32 @@ describe('previewCSV amounts (integer minor units)', () => {
   });
 });
 
+describe('amounts padded with zeros', () => {
+  const read = (amount, code = 'USD') => {
+    const w = emptyWorkspace();
+    createAccount(w, { name: 'A', currency: code, kind: 'checking', openingMinor: 0 }, 'a');
+    const map = {
+      date: 'd',
+      description: 't',
+      amount: 'n',
+      dateFormat: 'iso',
+      positive: 'income',
+    };
+    const row = previewTable(w, ['d', 't', 'n'], [['2024-01-02', 'x', amount]], 'a', map).rows[0];
+    return row.error ?? row.entry?.deltaMinor ?? row;
+  };
+  test('zeros beyond the currency are dropped', () => {
+    assert.equal(read('-12.5000'), -1250);
+    assert.equal(read('0.500'), 50);
+    assert.equal(read('$1,234.500'), 123450);
+    assert.equal(read('5000.00', 'JPY'), 5000);
+  });
+  test('a real extra decimal, or a possible thousands separator, is still refused', () => {
+    for (const [v, code] of [['12.505'], ['12.5001'], ['12.500'], ['-123.000'], ['12.000', 'JPY']])
+      assert.match(String(read(v, code)), /Too many decimal places/, v);
+  });
+});
+
 describe('previewCSV dates and rows', () => {
   const at = (date, fmt) =>
     previewCSV(ws(), `Date,Description,Amount\n${date},X,1\n`, 'chk', { ...map, dateFormat: fmt })

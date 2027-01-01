@@ -81,13 +81,21 @@ export function addTrade(w, input, id = uid()) {
         const held = holdings(then).find(h => h.accountId === t.accountId && h.symbol === t.symbol)?.qty ?? 0;
         assert(t.qty <= held, `You held ${quantityText(held)} ${t.symbol} in this account on ${t.date}; record the earlier buys first`);
     }
+    const short = () => holdings(w).some(h => h.accountId === t.accountId && h.symbol === t.symbol && h.incomplete);
+    const wasShort = short();
     inv.trades.push(t);
+    let isShort;
     try {
-        holdings(w);
+        isShort = short();
     }
     catch {
         inv.trades.pop();
         assert(false, 'The quantity and total are too far apart for FlowFinance to value. Check both numbers.');
+    }
+    // A sale entered late can use shares that a later sale, already recorded, needs.
+    if (isShort && !wasShort) {
+        inv.trades.pop();
+        assert(false, `With this sale, a later ${t.symbol} sale already recorded would exceed what was held. Check the date and quantity, or record the missing buys first`);
     }
     return t;
 }

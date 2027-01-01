@@ -24,24 +24,45 @@ export function notificationsGranted() {
   return 'Notification' in window && Notification.permission === 'granted';
 }
 
+/** How long to wait for the service worker, which is still installing on a first visit. */
+const WORKER_WAIT = 10_000;
+
 /**
  * Show a browser notification. No-op when permission is not granted.
+ * Chrome on Android refuses `new Notification()` in a page and shows notifications only through the
+ * service worker, so that is the second way tried. A click is then handled in sw.js.
  * @param {string} title
  * @param {object} opts  - body, tag, icon (optional)
+ * @returns {Promise<boolean>} whether the browser accepted the notification
  */
-export function notify(title, opts = {}) {
-  if (!notificationsGranted()) return;
+export async function notify(title, opts = {}) {
+  if (!notificationsGranted()) return false;
+  const options = { icon: './icon.svg', ...opts };
   try {
-    const n = new Notification(title, {
-      icon: './icon.svg',
-      ...opts,
-    });
+    const n = new Notification(title, options);
     n.onclick = () => {
       window.focus();
       n.close();
     };
+    return true;
   } catch {
-    // Notifications may throw in some contexts (e.g. insecure origin in tests).
+    // Fall through to the service worker.
+  }
+  const worker = globalThis.navigator?.serviceWorker;
+  if (!worker) return false;
+  let timer;
+  try {
+    const registration = await Promise.race([
+      worker.ready,
+      new Promise((resolve) => (timer = setTimeout(resolve, WORKER_WAIT))),
+    ]);
+    if (!registration) return false;
+    await registration.showNotification(title, options);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -12,7 +12,9 @@ export const assert = (c, m) => {
 
 /** `now` fixes the page's date (timers keep running), for suites whose fixtures sit at set points in the year. */
 export async function createSuite({ now } = {}) {
-  const { base, close } = await serve(join(dirname(fileURLToPath(import.meta.url)), '../../v3'));
+  // FF_ROOT=v3-prod runs the same suites against the production build.
+  const repo = join(dirname(fileURLToPath(import.meta.url)), '../..');
+  const { base, close } = await serve(join(repo, process.env.FF_ROOT ?? 'v3'));
   // FF_ARTIFACTS lets CI collect failure screenshots from a known directory.
   const scratch = process.env.FF_ARTIFACTS ?? (await mkdtemp(join(tmpdir(), 'ff-v3-')));
   await mkdir(scratch, { recursive: true });
