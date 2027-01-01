@@ -47,6 +47,8 @@ before 3.0.0.
 - V3 lock screen, passphrase window and the vault, notification and bank-sync settings are solid cards again. Their
   styles named colours that do not exist, so the page behind showed through the passphrase window.
 - V3 on phones: the tab of the open page scrolls into view.
+- V3 offline mode works on hosts that redirect `/index.html` to `/`, such as Cloudflare Pages. Before, the service
+  worker refused the redirect and never installed there, without any message.
 - Tests: `FF_ROOT=v3-prod` runs the browser suites against the production build. CI also runs on the `v3` branch.
 - Tests: the tax and annual browser suites failed every January, because their fixtures are dated early in the
   current year. Their clock is now set to the middle of it.

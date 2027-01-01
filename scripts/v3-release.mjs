@@ -34,18 +34,13 @@ const cacheMatch = sw.match(/^const CACHE='flowfinance-v3-([0-9a-f]+)';$/m);
 if (!assetsMatch || !digestsMatch || !cacheMatch) throw new Error('v3/sw.js layout not recognized');
 
 // The asset list is derived from disk so new modules are never silently left out of the cache.
+// The page is listed only as './': hosts such as Cloudflare Pages redirect /index.html to /, and the
+// worker refuses redirects.
 const dist = (await readdir(join(root, 'dist')))
   .filter((f) => f.endsWith('.js'))
   .sort()
   .map((f) => `./dist/${f}`);
-const assets = [
-  './',
-  './index.html',
-  './style.css',
-  './manifest.webmanifest',
-  './icon.svg',
-  ...dist,
-];
+const assets = ['./', './style.css', './manifest.webmanifest', './icon.svg', ...dist];
 const digests = {};
 for (const a of assets) digests[a] = sha(await readFile(join(root, a === './' ? 'index.html' : a)));
 const cacheId = sha(assets.map((a) => `${digests[a]}  ${a}`).join('\n')).slice(0, 24);

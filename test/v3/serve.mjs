@@ -52,7 +52,8 @@ export function parseHeaders(text) {
   };
 }
 
-export async function serve(root) {
+/** `redirectIndex` answers /index.html with a redirect to /, as Cloudflare Pages does. */
+export async function serve(root, { redirectIndex = false } = {}) {
   // Production headers from _headers, as the static host would send them: the file sits at the served
   // root when serving v3/ itself (the browser suites), or under v3/ when serving the repository.
   const own = await readFile(join(root, '_headers'), 'utf8').catch(() => undefined);
@@ -61,6 +62,10 @@ export async function serve(root) {
     own ?? (await readFile(join(root, 'v3/_headers'), 'utf8').catch(() => ''))
   );
   const server = createServer(async (req, res) => {
+    if (redirectIndex && new URL(req.url, 'http://x').pathname === '/index.html') {
+      res.writeHead(308, { location: '/' });
+      return res.end();
+    }
     const path =
       normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^\/+/, '') ||
       'index.html';

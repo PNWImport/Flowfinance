@@ -112,6 +112,15 @@ All screenshots use the built-in synthetic sample workspace; no real financial d
 Publish the contents of `v3/` to any static host. `v3/_headers` carries the security headers for
 hosts that support it (Cloudflare Pages, Netlify).
 
+There is no server part, so a static host is enough, and it must use HTTPS (`localhost` also works). Everyone who opens
+the site has their own separate workspace, stored in their own browser on that device. Nothing is shared or synced, and
+the host never receives it. Use one address: a different domain, including a host's preview URLs, starts empty.
+
+Safari deletes a site's stored data after 7 days of browser use without a visit
+([WebKit](https://webkit.org/tracking-prevention/)). On iPhone and iPad, add FlowFinance to the Home Screen before you
+enter data: Home Screen apps are exempt. In any browser, clearing site data deletes the workspace, so keep an encrypted
+backup.
+
 PDF and screenshot import use engines bundled in `v3/vendor/` (pdf.js and Tesseract OCR; see
 [`v3/vendor/README.md`](v3/vendor/README.md)), loaded only when such a file is imported. OCR needs
 `/vendor/tesseract/*` served with the narrower policy in `_headers`, which uses Cloudflare Pages'
@@ -173,7 +182,7 @@ npm run fmt:check
 | `npm run serve`               | Serve the repository root (V2) at <http://127.0.0.1:8767/>       |
 | `npm run v3:release`          | Regenerate `v3/sw.js` digests and `v3/SHA256SUMS`                |
 | `npm run test:v3`             | Manifest check and V3 unit tests (`test/v3/*.test.mjs`)          |
-| `npm run test:v3:browser`     | 112 V3 end-to-end scenarios in 8 suites (`test/v3/browser*.mjs`) |
+| `npm run test:v3:browser`     | 113 V3 end-to-end scenarios in 8 suites (`test/v3/browser*.mjs`) |
 | `npm run coverage:v3`         | Browser-suite line coverage per file; lists unrun code in app.js |
 | `npm run test:v2`             | V2 quality, parser stress and security suites (`test/v2/*.py`)   |
 | `npm run test:worker`         | Cloudflare Worker tests                                          |

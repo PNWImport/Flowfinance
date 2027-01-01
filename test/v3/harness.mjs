@@ -14,7 +14,8 @@ export const assert = (c, m) => {
 export async function createSuite({ now } = {}) {
   // FF_ROOT=v3-prod runs the same suites against the production build.
   const repo = join(dirname(fileURLToPath(import.meta.url)), '../..');
-  const { base, close } = await serve(join(repo, process.env.FF_ROOT ?? 'v3'));
+  const root = join(repo, process.env.FF_ROOT ?? 'v3');
+  const { base, close } = await serve(root);
   // FF_ARTIFACTS lets CI collect failure screenshots from a known directory.
   const scratch = process.env.FF_ARTIFACTS ?? (await mkdtemp(join(tmpdir(), 'ff-v3-')));
   await mkdir(scratch, { recursive: true });
@@ -72,7 +73,7 @@ export async function createSuite({ now } = {}) {
     try {
       await page.goto(base);
       await page.waitForSelector('nav button[data-page] svg');
-      await fn(page, { ctx, base, scratch, watch: (p) => watch(p, errors, external) });
+      await fn(page, { ctx, base, root, scratch, watch: (p) => watch(p, errors, external) });
       const real = opts.allowErrors ? errors.filter((e) => !opts.allowErrors.test(e)) : errors;
       if (real.length) throw new Error('console/page errors: ' + real.join(' | '));
       const unexpected = external.filter((u) => !opts.allowExternal?.test(u));

@@ -185,14 +185,7 @@ if (!dry) {
     .filter((f) => f.endsWith('.js'))
     .sort()
     .map((f) => `./dist/${f}`);
-  const assets = [
-    './',
-    './index.html',
-    './style.css',
-    './manifest.webmanifest',
-    './icon.svg',
-    ...distMinified,
-  ];
+  const assets = ['./', './style.css', './manifest.webmanifest', './icon.svg', ...distMinified];
   const digests = {};
   for (const a of assets)
     digests[a] = sha256(await readFile(join(out, a === './' ? 'index.html' : a)));

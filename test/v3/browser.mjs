@@ -3,6 +3,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSuite, assert, go, expectStatus } from './harness.mjs';
+import { serve } from './serve.mjs';
 
 const { scenario, finish, scratch } = await createSuite();
 
@@ -202,6 +203,35 @@ await scenario(
     await page.context().setOffline(false);
   },
   { serviceWorkers: 'allow' }
+);
+
+await scenario(
+  'works offline from a host that redirects /index.html to /, as Cloudflare Pages does',
+  async (page, { root }) => {
+    const host = await serve(root, { redirectIndex: true });
+    try {
+      await page.goto(host.base);
+      await page.waitForSelector('nav button[data-page] svg');
+      const installed = await page.evaluate(() =>
+        Promise.race([
+          navigator.serviceWorker.ready.then(() => true),
+          new Promise((r) => setTimeout(r, 20000, false)),
+        ])
+      );
+      assert(installed, 'the service worker did not install');
+      if (process.env.FF_BROWSER === 'webkit') return; // offline navigation: see above
+      await page.context().setOffline(true);
+      for (const path of ['', 'index.html']) {
+        await page.goto(host.base + path);
+        await page.waitForSelector('nav button[data-page] svg');
+      }
+      await page.context().setOffline(false);
+    } finally {
+      host.close();
+    }
+  },
+  // The second test server is on its own port of this machine.
+  { serviceWorkers: 'allow', allowExternal: /^http:\/\/127\.0\.0\.1:\d+\// }
 );
 
 await scenario('edits made on one page appear on every other page', async (page) => {
