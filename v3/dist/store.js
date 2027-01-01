@@ -1,5 +1,16 @@
 import { replaceWorkspace, resetWorkspace } from './lifecycle.js';
 import { assert, emptyWorkspace, validate } from './domain.js';
+/** Delete a whole database. Resolves when it is gone. A page that still has it open holds the deletion up:
+ * `onBlocked` is called then, and the promise settles once that page lets go. */
+export function deleteDatabase(name, onBlocked) {
+    return new Promise((resolve, reject) => {
+        const r = indexedDB.deleteDatabase(name);
+        r.onsuccess = () => resolve();
+        r.onerror = () => reject(r.error);
+        r.onblocked = () => onBlocked?.();
+    });
+}
+export const WORKSPACE_DB = 'FlowFinanceV3Development';
 /** One versioned workspace record; every write uses a single read-write IDB transaction.
  * No legacy database is opened. Completion is acknowledged only on commit. */
 export class WorkspaceStore {
@@ -10,7 +21,7 @@ export class WorkspaceStore {
     constructor(db) {
         this.db = db;
     }
-    static open(name = 'FlowFinanceV3Development') {
+    static open(name = WORKSPACE_DB) {
         return new Promise((resolve, reject) => {
             const r = indexedDB.open(name, 1);
             let blocked = false;

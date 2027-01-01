@@ -91,6 +91,7 @@ import {
   saveFolder,
   loadFolder,
   forgetFolder,
+  INBOX_DB,
   folderPermission,
   listFolder,
   pickFiles,
@@ -148,7 +149,7 @@ import {
   transfer,
   emptyWorkspace,
 } from './domain.js';
-import { WorkspaceStore } from './store.js';
+import { WorkspaceStore, WORKSPACE_DB, deleteDatabase } from './store.js';
 import { encryptBackup, decryptBackup } from './backup.js';
 import { migrateLegacy } from './migration.js';
 import {
@@ -1534,13 +1535,28 @@ function bindLockScreen() {
       btn.textContent = 'Unlock';
     }
   });
-  el('lock-destroy').addEventListener('click', () => {
-    if (!confirm('This will permanently delete all FlowFinance data on this device. Are you sure?'))
+  el('lock-destroy').addEventListener('click', async () => {
+    if (
+      !confirm(
+        'This will permanently delete all FlowFinance V3 data in this browser. V2 data is not touched. Are you sure?'
+      )
+    )
       return;
-    vaultDisable();
-    localStorage.clear();
-    indexedDB.deleteDatabase('FlowFinanceV3Development');
-    location.reload();
+    const button = el('lock-destroy');
+    button.disabled = true;
+    try {
+      // The lock is removed last, so that data the browser could not delete is never left without it.
+      const waiting = () => showLockError('Close other FlowFinance tabs to finish deleting.');
+      await deleteDatabase(WORKSPACE_DB, waiting);
+      await deleteDatabase(INBOX_DB, waiting);
+      // Only this app's keys: V2, or another page of the same site, keeps its own settings here.
+      for (const key of Object.keys(localStorage))
+        if (key.startsWith('ff-v3-')) localStorage.removeItem(key);
+      location.reload();
+    } catch (err) {
+      showLockError('Not everything was deleted. ' + describeError(err));
+      button.disabled = false;
+    }
   });
 }
 
@@ -2710,6 +2726,9 @@ async function init() {
       return;
     lockCredit();
     await store.reset(value(f, 'confirm'), revision);
+    await deleteDatabase(INBOX_DB, () =>
+      status('Close other FlowFinance tabs to finish deleting.', true)
+    );
     // The lock copy and the SimpleFIN link describe the deleted data. Remove them too, or the next
     // unlock would restore the deleted workspace from the lock copy.
     vaultClearSnapshot();

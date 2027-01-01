@@ -1,7 +1,9 @@
 import { add, assert, balances, createAccount, currency, dateISO, emptyWorkspace, minor, validate } from './domain.js';
 function obj(x) { assert(x !== null && typeof x === 'object' && !Array.isArray(x), 'Malformed legacy record'); return x; }
 function key(x) { assert(typeof x === 'string' && x.trim() !== '' && x.length <= 128 || typeof x === 'number' && Number.isSafeInteger(x), 'Invalid or missing legacy ID'); return String(x); }
-function text(x, max) { assert(typeof x === 'string' && x.trim() !== '' && x.length <= max, 'Invalid legacy text'); return x; }
+/** V2 stores text with these characters HTML-escaped ("AT&amp;T"). V3 stores plain text and escapes nothing twice. */
+const ENTITY = { amp: '&', lt: '<', gt: '>', nbsp: ' ' };
+function text(x, max) { assert(typeof x === 'string', 'Invalid legacy text'); const plain = x.replace(/&(amp|lt|gt|nbsp);/g, (_, name) => ENTITY[name]); assert(plain.trim() !== '' && plain.length <= max, 'Invalid legacy text'); return plain; }
 function amount(x, c) { assert(typeof x === 'number' && Number.isFinite(x) || typeof x === 'string', 'Missing legacy amount'); return minor(String(x), c); }
 function kind(a) { assert(a.type === 'asset' || a.type === 'liability', 'Unknown legacy account type'); const t = String(a.subtype ?? ''); if (a.type === 'liability') {
     if (['credit_card', 'credit-card', 'creditcard'].includes(t))

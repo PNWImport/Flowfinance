@@ -41,6 +41,29 @@ async function addAccount(page, name, currency = 'USD', opening = '0.00') {
   await page.click('#account-form button[type=submit]');
 }
 
+/** Run one request on the inbox database, where the app keeps the handle of the statement folder. */
+const inboxRequest = (page, mode, value) =>
+  page.evaluate(
+    ([m, v]) =>
+      new Promise((res, rej) => {
+        const r = indexedDB.open('flowfinance-v3-inbox', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('handles');
+        r.onerror = () => rej(r.error);
+        r.onsuccess = () => {
+          const s = r.result.transaction('handles', m).objectStore('handles'),
+            q = m === 'readonly' ? s.get('folder') : s.put(v, 'folder');
+          q.onerror = () => rej(q.error);
+          q.onsuccess = () => {
+            r.result.close();
+            res(q.result);
+          };
+        };
+      }),
+    [mode, value]
+  );
+const linkInboxFolder = (page) => inboxRequest(page, 'readwrite', { name: 'Statements' });
+const inboxFolder = (page) => inboxRequest(page, 'readonly');
+
 async function enableLock(page, pass = PASS) {
   await go(page, 'data');
   await page.click('#vault-enable-btn');
@@ -307,11 +330,58 @@ await scenario(
 );
 
 await scenario(
+  'lock screen "delete all data" waits for a tab that holds the data, and keeps the lock until then',
+  async (page) => {
+    await enableLock(page);
+    await page.reload();
+    await page.waitForSelector('#lock-screen:not([hidden])');
+    await page.evaluate(
+      () =>
+        new Promise((res) => {
+          const r = indexedDB.open('FlowFinanceV3Development', 1);
+          r.onsuccess = () => {
+            window.__holder = r.result;
+            res();
+          };
+        })
+    );
+    await page.evaluate(
+      () => (document.getElementById('lock-destroy').closest('details').open = true)
+    );
+    await page.click('#lock-destroy');
+    await page.waitForFunction(() =>
+      /Close other FlowFinance tabs/.test(document.getElementById('lock-error').textContent)
+    );
+    const locked = () => page.evaluate(() => localStorage.getItem('ff-v3-vault') !== null);
+    assert(await locked(), 'the lock was removed before the data');
+    await Promise.all([page.waitForEvent('load'), page.evaluate(() => window.__holder.close())]);
+    assert(!(await locked()), 'the lock is left after everything was deleted');
+  }
+);
+
+await scenario('Delete all V3 data also forgets the statement folder', async (page) => {
+  await linkInboxFolder(page);
+  await page.reload();
+  await page.waitForSelector('nav button[data-page] svg');
+  assert(await inboxFolder(page), 'the test folder was not linked');
+  await go(page, 'data');
+  await page.fill('#reset-workspace [name=confirm]', 'DELETE ALL');
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.click('#reset-workspace button[type=submit]'),
+  ]);
+  await page.waitForSelector('nav button[data-page] svg');
+  assert(!(await inboxFolder(page)), 'the statement folder is still linked');
+});
+
+await scenario(
   'lock screen "delete all data" wipes the device and opens an empty app',
   async (page) => {
     await addAccount(page, 'Doomed Account');
     await expectStatus(page, /account/);
     await enableLock(page);
+    await linkInboxFolder(page);
+    await page.evaluate(() => localStorage.setItem('flowfinance_bills', '[]')); // V2's, on the same site
     await page.reload();
     await page.waitForSelector('#lock-screen:not([hidden])');
     await page.evaluate(() => {
@@ -321,8 +391,9 @@ await scenario(
     await Promise.all([page.waitForEvent('load'), page.click('#lock-destroy')]);
     await page.waitForSelector('nav button[data-page] svg');
     assert(await page.isHidden('#lock-screen'), 'lock screen shown after deleting everything');
-    const keys = await page.evaluate(() => localStorage.length);
-    assert(keys === 0, 'localStorage not cleared');
+    const keys = await page.evaluate(() => Object.keys(localStorage).join());
+    assert(keys === 'flowfinance_bills', `only V2 settings should be left: ${keys}`);
+    assert(!(await inboxFolder(page)), 'the statement folder is still linked');
     await go(page, 'accounts');
     assert(!(await page.textContent('body')).includes('Doomed Account'), 'data survived delete');
   }

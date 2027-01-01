@@ -7,11 +7,12 @@ export const INBOX_EXTENSIONS = /\.(csv|tsv|xlsx|ofx|qfx|pdf)$/i;
 export const MAX_INBOX_FILES = 200;
 export const MAX_FILE_BYTES = 5_000_000;
 export const MAX_PDF_BYTES = 20_000_000;
-const DB = 'flowfinance-v3-inbox', STORE = 'handles', KEY = 'folder';
+export const INBOX_DB = 'flowfinance-v3-inbox';
+const STORE = 'handles', KEY = 'folder';
 export const folderSupported = () => typeof globalThis.showDirectoryPicker === 'function';
 function open() {
     return new Promise((resolve, reject) => {
-        const r = indexedDB.open(DB, 1);
+        const r = indexedDB.open(INBOX_DB, 1);
         r.onupgradeneeded = () => r.result.createObjectStore(STORE);
         r.onsuccess = () => resolve(r.result);
         r.onerror = () => reject(r.error);

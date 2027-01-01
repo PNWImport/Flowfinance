@@ -737,6 +737,32 @@ describe('migrateLegacy edge cases', () => {
   });
 });
 
+describe('migration: text escaped by V2', () => {
+  test('names and descriptions arrive as the user wrote them', () => {
+    const tx = { id: 1, accountId: 1, date: '2024-03-05', type: 'expense', category: 'A &lt; B' };
+    const long = 'R&amp;D '.repeat(40).trim(); // over 200 characters only because of the escapes
+    const raw = {
+      version: 1,
+      accounts: [{ id: 1, name: 'Mom &amp; Dad', type: 'asset', balance: 1 }],
+      transactions: [
+        { ...tx, description: 'AT&amp;T &lt;store&gt;', amount: 5 },
+        { ...tx, id: 2, description: '&amp;lt; typed by hand', amount: 5 },
+        { ...tx, id: 3, description: long, amount: 5 },
+      ],
+    };
+    const { snapshot: s } = migrateLegacy(JSON.stringify(raw), {
+      currency: 'USD',
+      balanceMode: 'opening-balance',
+    });
+    assert.equal(s.accounts[0].name, 'Mom & Dad');
+    assert.deepEqual(
+      s.entries.map((e) => e.description),
+      ['AT&T <store>', '&lt; typed by hand', 'R&D '.repeat(40).trim()]
+    );
+    assert.equal(s.entries[0].category, 'A < B');
+  });
+});
+
 describe('mutation-hardening boundaries', () => {
   beforeEach(() => installNotifications('granted'));
   const budgetOn = (dates, today) => {

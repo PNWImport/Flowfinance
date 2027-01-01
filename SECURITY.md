@@ -52,7 +52,7 @@ account or server holding user data.
 - The statement inbox asks for read-only folder access, reads only top-level CSV, TSV, OFX and QFX
   files of 5 MB or less and PDFs of 20 MB or less, and never writes, moves or uploads them. The
   folder handle is kept in its own IndexedDB database, outside workspace data and backups, and
-  Forget folder removes it.
+  Forget folder and both ways to delete all data remove it.
 - One-button import never guesses. It is offered only when the account, layout and date order are
   already known from the file or from imports the user confirmed, every row parses, and no row is a
   trade, a changed bank record or an in-file repeat; PDFs and images always go through row-by-row

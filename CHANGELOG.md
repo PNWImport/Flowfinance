@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   projected total by the amount in transit.
 - V3 import review: a file with only buys and sells can still be imported after a row is ticked and unticked.
 - MCP server: `update_transaction` refuses a new amount for a split transaction. Before, it removed the split.
+- V3 "Delete all data", on the lock screen and under Backup & data, also removes the link to the statement inbox
+  folder. Before, the folder stayed connected after everything else was deleted.
+- V3 lock screen "Delete all data" removes only V3's own settings. Before, it cleared the whole site's local storage,
+  which includes V2's bills, debts, holdings and rules when both are served from one address. It also waits until the
+  browser has deleted the data, and removes the lock last.
+- V3 import from V2: names and descriptions with `&`, `<` or `>` arrive as written ("AT&T"), not as `AT&amp;T`.
 - Tests: the tax and annual browser suites failed every January, because their fixtures are dated early in the
   current year. Their clock is now set to the middle of it.
 
