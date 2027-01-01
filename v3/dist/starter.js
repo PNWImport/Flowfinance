@@ -7,6 +7,7 @@
  *
  * Each group: category names, best first (the first one the user already has is used), then
  *   things: what was bought, in the singular;
+ *   foods:  the same, but a place named after one is a restaurant: "on chicken" and "at Bush's Chicken";
  *   shops:  names that mean only the shop, wherever they stand;
  *   words:  shops named like an ordinary word, a place or a person, and words that say little. They count only at the
  *           start of a name, and only when nothing else in it is known: "Gap" is a shop, "gap insurance" is not.
@@ -14,18 +15,18 @@
 export const GROUPS = [
   {
     names: ['Groceries', 'Food', 'Supermarket'],
-    things: `groceries|grocery|grocery store|supermarket|food|farmers market|milk|egg|bread|butter|cheese|yogurt|
-      cereal|oatmeal|rice|pasta|flour|sugar|chicken|beef|ground beef|pork|meat|ham|bacon|sausage|salmon|
-      shrimp|seafood|deli meat|fruit|vegetable|veggies|produce|banana|orange|grape|strawberry|blueberry|
+    things: `groceries|grocery|grocery store|supermarket|food|farmers market|meat|deli meat|fruit|vegetable|
+      veggies|produce|snack|candy|chocolate|soda|bottled water|energy drink|spice|frozen food|lunch meat|
+      hamburger meat|meal kit|liquor store|baking supplies|bottle of wine|case of wine|pack of beer|
+      case of beer|12 pack|whiskey|vodka|tequila|liquor|alcohol|booze|gum|market|mart|mini mart|
+      convenience store|corner store|bodega|butcher|6 pack`,
+    foods: `milk|egg|bread|butter|cheese|yogurt|cereal|oatmeal|rice|pasta|flour|sugar|chicken|beef|
+      ground beef|pork|ham|bacon|sausage|salmon|shrimp|seafood|banana|orange|grape|strawberry|blueberry|
       raspberry|berry|melon|watermelon|lemon|lime juice|avocado|tomato|potato|onion|garlic|lettuce|
-      spinach|broccoli|carrot|cucumber|mushroom|corn|beans|tofu|snack|chips|cookie|cracker|candy|
-      chocolate|popcorn|nuts|almond|granola bar|protein bar|juice|orange juice|soda|bottled water|
-      energy drink|ground coffee|coffee beans|coffee pods|tea bags|spice|olive oil|cooking oil|ketchup|honey|
-      peanut butter|jam|syrup|soup|frozen food|frozen pizza|lunch meat|hamburger meat|meal kit|liquor store|
-      fish|turkey|tuna|crab|salsa|hummus|tortilla|waffles|cake|pie|birthday cake|kombucha|baking supplies|
-      taco shell|pasta shell|bottle of wine|case of wine|pack of beer|case of beer|12 pack|whiskey|vodka|
-      tequila|liquor|alcohol|booze|gum|apples|market|mart|mini mart|convenience store|corner store|bodega|
-      butcher|6 pack`,
+      spinach|broccoli|carrot|cucumber|mushroom|corn|beans|tofu|chips|cookie|cracker|popcorn|nuts|almond|
+      granola bar|protein bar|juice|orange juice|ground coffee|coffee beans|coffee pods|tea bags|olive oil|
+      cooking oil|ketchup|honey|peanut butter|jam|syrup|soup|frozen pizza|fish|turkey|tuna|crab|salsa|
+      hummus|tortilla|waffles|cake|pie|birthday cake|kombucha|taco shell|pasta shell|apples`,
     shops: `7-Eleven|Aldi|Lidl|Kroger|Publix|Safeway|Albertsons|Costco|Sam's Club|BJ's Wholesale|Whole Foods|
       Trader Joe's|Food Lion|Grocery Outlet|Giant Eagle|Giant Food|Save A Lot|H-E-B|Meijer|Stop & Shop|
       Sprouts|Hy-Vee|Harris Teeter|Piggly Wiggly|Price Chopper|ShopRite|Winn-Dixie|Ralphs|Jewel-Osco|
@@ -82,7 +83,7 @@ export const GROUPS = [
       Pollo Tropical|Slim Chickens|Dave's Hot Chicken|Bonchon|Marco's Pizza|Cicis|Peter Piper Pizza|Giordano's|
       Nando's|Uber Eats|DoorDash|Grubhub|Postmates|Greggs|Wagamama|Costa Coffee|7 Brew|Blue Bottle|
       Playa Bowls|Chopt|Another Broken Egg|Bubba's 33|Miller's Ale House|Cooper's Hawk|Seasons 52|Saltgrass|
-      Pappadeaux|Marie Callender's|Black Bear Diner|Torchy's`,
+      Pappadeaux|Marie Callender's|Black Bear Diner|Torchy's|Lazy Dog|Dog Haus`,
     words: `Checkers|Perkins|Sonic|Cava|Rita's|Seamless|Cook Out`,
   },
   {
@@ -107,7 +108,7 @@ export const GROUPS = [
     things: `taxi|cab|bus|bus fare|bus pass|train|train ticket|metro|metro card|subway fare|subway ride|
       subway ticket|subway pass|subway card|light rail|transit pass|parking|parking meter|parking garage|toll|
       toll road|ferry|rideshare|scooter rental|bike rental|speeding ticket|parking ticket|traffic ticket|
-      bus ticket|ferry ticket|cab ride|taxi ride|cab fare|taxi fare|train fare|valet|cable car`,
+      bus ticket|ferry ticket|cab ride|taxi ride|cab fare|taxi fare|train fare|valet|cable car|bike share`,
     shops: `Uber|Lyft|Waymo|Caltrain|WMATA|SEPTA|NJ Transit|Long Island Rail Road|Metro-North|MBTA|TriMet|
       Sound Transit|Metrolink|Brightline|Clipper card|E-ZPass|FasTrak|SunPass|TxTag|Peach Pass|I-PASS|
       TollTag|ParkMobile|PayByPhone|SpotHero|ParkWhiz|LAZ Parking|Ace Parking|Diamond Parking|Citi Bike|
@@ -134,7 +135,7 @@ export const GROUPS = [
       Bumper to Bumper|Cadillac|Caliber Car Wash|Christian Brothers Automotive|Chrysler|Classic Collision|
       Commercial Tire|Dunn Tire|GMC|Infiniti|Interstate Batteries|Jeep|KOI Auto Parts|Lexus|LINE-X|Mercedes|
       Mitsubishi|ModWash|NTB|Porsche|Precision Tune|Service King|Speedy Glass|Strickland Brothers|
-      Sullivan Tire|Super Star Car Wash|Tint World|Tommy's Express|Volvo|VW|Zips Car Wash`,
+      Sullivan Tire|Super Star Car Wash|Tint World|Tommy's Express|Volvo|VW|Zips Car Wash|National Tire`,
     words: `NAPA|Midas|Ford|Kia|Take 5|Car|Truck`,
   },
   {
@@ -235,7 +236,7 @@ export const GROUPS = [
       allergy medicine|cold medicine|cough drops|hearing aid|ambulance|cat scan|ct scan|mri|hospital stay|
       doctors appointment|dental work|root canal|teeth cleaning|dental cleaning|ekg|ultrasound|colonoscopy|
       mammogram|physical exam|crutches|clinic|medical|medical center|orthodontics|dermatology|eye care|
-      vision center|health center`,
+      vision center|health center|optical`,
     shops: `CVS|Walgreens|Rite Aid|GNC|Vitamin Shoppe|LensCrafters|Aspen Dental|Pearle Vision|Visionworks|
       America's Best|Duane Reade|Miracle-Ear|Kinney Drugs|Bartell Drugs|Warby Parker|Zenni|1-800 Contacts|
       Eyemart Express|MyEyeDr|Target Optical|Quest Diagnostics|LabCorp|MinuteClinic|CityMD|Concentra|
@@ -252,7 +253,8 @@ export const GROUPS = [
     names: ['Fitness', 'Gym', 'Health'],
     things: `gym|gym membership|yoga|yoga class|pilates|pilates class|personal trainer|fitness class|spin class|
       dance class|boxing class|karate|martial arts|climbing gym|swim lesson|tennis lesson|swim class|
-      swimming lesson|swimming class|gym class|gym bag|fitness|fitness center|athletic club|health club`,
+      swimming lesson|swimming class|gym class|gym bag|fitness|fitness center|athletic club|health club|
+      swim school|swimming school`,
     shops: `Planet Fitness|Anytime Fitness|YMCA|LA Fitness|Snap Fitness|Gold's Gym|24 Hour Fitness|Orangetheory|
       Retro Fitness|Crunch Fitness|Lifetime Fitness|Pure Barre|9Round|Barre3|Barry's Bootcamp|Blink Fitness|
       Burn Boot Camp|Club Pilates|CorePower|CrossFit|CycleBar|EoS Fitness|Equinox|Esporta|F45|Hotworx|
@@ -269,7 +271,7 @@ export const GROUPS = [
     things: `vet|vet bill|veterinarian|dog|cat|puppy|kitten|dog food|cat food|pet food|pet store|pet supplies|
       dog treat|dog toy|cat toy|cat litter|leash|groomer|dog grooming|pet grooming|dog walker|dog sitter|
       pet sitter|kennel|dog boarding|fish tank|flea medicine|bird seed|bird food|fish food|dog collar|
-      dog bed|pet insurance|veterinary|animal hospital|pet`,
+      dog bed|pet insurance|veterinary|animal hospital|pet|pet hospital`,
     shops: `PetSmart|Petco|Chewy|Pet Valu|Pet Supplies Plus|Banfield|VCA Animal Hospital|Wild Birds Unlimited|
       Pet Supermarket|BluePearl|Dogtopia|Mud Bay|Pet Food Express|Petland|Camp Bow Wow|BarkBox|Farmer's Dog|
       Nom Nom|Trupanion|Healthy Paws|Hollywood Feed|PetMeds|Pets at Home|Allivet|EarthWise Pet|Embrace Pet|
@@ -312,7 +314,8 @@ export const GROUPS = [
       Stitch Fix|Rent the Runway|Kay Jewelers|Zales|Jared Jewelers|Pandora Jewelry|Tiffany & Co|Swarovski|
       Claire's|Sunglass Hut|Ray-Ban|Oakley|Fanatics|David's Bridal|Shoe Carnival|Rack Room Shoes|Finish Line|
       JD Sports|Champs Sports|Steve Madden|Birkenstock|Dr Martens|Red Wing Shoes|Boot Barn|Vineyard Vines|
-      Spanx|SKIMS|Samsonite|Vera Bradley|Cole Haan|Burlington|Ross Dress for Less|Nordstrom Rack`,
+      Spanx|SKIMS|Samsonite|Vera Bradley|Cole Haan|Burlington|Ross Dress for Less|Nordstrom Rack|Shoe Show|
+      Lucky Brand|Alo Yoga`,
     words: `Gap|Pink|Express|Guess|Coach|Buckle|Justice|Rainbow|Journeys|Vans|Converse|Puma|Loft|Fossil|Lids|
       Ross|Aldo`,
   },
@@ -470,41 +473,62 @@ export const listed = (s = '') =>
 const plural = (s) =>
   /[^aeiou]y$/.test(s)
     ? `${s.slice(0, -1)}ies`
-    : s + (/(?:s|x|z|ch|sh|[mt]ato|[pt]ato)$/.test(s) ? 'es' : 's');
-/** Joined name → its group. */
+    : s + (/(?:s|x|z|ch|sh|mato|tato)$/.test(s) ? 'es' : 's');
+/** Joined name → the names of its group. */
 const KNOWN = new Map(),
-  WORDS = new Map(),
-  SHOPS = new Set();
-for (const { names, things, shops, words } of GROUPS) {
-  const add = (to, name) => {
-    for (const s of [joined(name), plural(joined(name))]) if (!to.has(s)) to.set(s, names);
+  WORDS = new Map();
+/** Joined names. */
+const SHOPS = new Set(),
+  FOODS = new Set();
+for (const { names, things, foods, shops, words } of GROUPS) {
+  const add = (name) => {
+    const s = joined(name);
+    for (const one of [s, plural(s)]) if (!KNOWN.has(one)) KNOWN.set(one, names);
+    return s;
   };
-  for (const name of listed(things)) add(KNOWN, name);
-  for (const name of listed(shops)) {
-    add(KNOWN, name);
-    SHOPS.add(joined(name));
-  }
+  for (const name of listed(things)) add(name);
+  for (const name of listed(foods)) FOODS.add(add(name)).add(plural(joined(name)));
+  for (const name of listed(shops)) SHOPS.add(add(name));
   for (const name of listed(words)) {
     WORDS.set(joined(name), names);
     SHOPS.add(joined(name));
   }
 }
 const LONGEST = 6; // words in a name
+const DINING = KNOWN.get('restaurant');
+/** They sell all sorts of things, and some have a pharmacy or a gas station. */
+const STORES = new Set([KNOWN.get('supermarket'), KNOWN.get('walmart')]);
 
-/** The group a text belongs to: that of the longest shop or thing in it, the last one of two: a "Shell Shock Diner" is a diner. */
-export function starterGroup(text, { shop = true } = {}) {
-  const words = bare(text);
+/** The longest shop or thing in a name, the last one of two: a "Shell Shock Diner" is a diner. */
+function longest(words) {
   let best;
   for (let i = 0; i < words.length; i++) {
     let s = '';
-    for (const word of words.slice(i, i + LONGEST)) {
-      s += word;
+    for (let end = i + 1; end <= Math.min(words.length, i + LONGEST); end++) {
+      s += words[end - 1];
       if (s.length >= (best?.word.length ?? 0) && KNOWN.has(s))
-        best = { names: KNOWN.get(s), word: s };
+        best = { names: KNOWN.get(s), word: s, end };
     }
   }
-  if (best || !shop) return best;
-  for (let n = Math.min(words.length, LONGEST); n; n--) {
+  return best;
+}
+/**
+ * The group a text belongs to.
+ *
+ * @param {{shop?: boolean, place?: boolean}} [as] shop: it may be one of the shops named like a word. place: it is
+ *   where the money was spent, not what on.
+ * @returns {{names: string[], word: string} | undefined}
+ */
+export function starterGroup(text, { shop = true, place = false } = {}) {
+  const words = bare(text);
+  let best = longest(words);
+  if (best && SHOPS.has(best.word) && STORES.has(best.names)) {
+    // A department counts for what it is: "Kroger Pharmacy", "Costco Tire Center".
+    const inside = longest(words.slice(best.end));
+    if (inside && inside.names !== DINING) best = inside;
+  }
+  if (best) return place && FOODS.has(best.word) ? { ...best, names: DINING } : best;
+  for (let n = shop ? Math.min(words.length, LONGEST) : 0; n; n--) {
     const s = words.slice(0, n).join('');
     if (WORDS.has(s)) return { names: WORDS.get(s), word: s };
   }

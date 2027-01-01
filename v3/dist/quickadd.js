@@ -747,7 +747,7 @@ function whereAndWhat(text, toOrBy) {
     what = (parts && item(parts[2])) || item(before);
   return SOMEWHERE.test(place) && what
     ? { name: what, note: `${/^\s*from/i.test(at[0]) ? 'From' : 'At'} ${place.toLowerCase()}` }
-    : { name: titled(place, true), note: what };
+    : { name: titled(place, true), note: what, place: true };
 }
 
 // ── Said, but not spent ───────────────────────────────────────────────────────
@@ -986,7 +986,7 @@ export function readSentence(sentence, today, accounts) {
     `^(.{1,40}?)\\s+${GIVEN}\\s+(?:me|us${repaid(said) ? '|back' : ''})\\b(.*)$`,
     'i'
   ).exec(text);
-  let { name, note } =
+  let { name, note, place } =
     giver && (income || back)
       ? { name: titled(phrase(giver[1]), true), note: phrase(giver[2]) }
       : whereAndWhat(
@@ -995,13 +995,14 @@ export function readSentence(sentence, today, accounts) {
             (back ? '|by' : '')
         );
   if (EMPTY_ITEM.test(name) && !(income && /^(?:paycheck|salary)$/i.test(name)))
-    [name, note] = [note, '']; // "a deposit of 500 on the apartment"
+    [name, note, place] = [note, '']; // "a deposit of 500 on the apartment"
   if (!name && refund && /\bcash ?back\b/i.test(said)) name = 'Cash back';
   if (!name && filed.category) name = filed.category;
   const known = /\p{L}/u.test(name);
   if (!known && !income) problems.push('description');
   return {
     kind: refund ? 'refund' : income ? 'income' : 'expense',
+    place,
     amount: sum.amount,
     codes: sum.codes,
     date: day.date,
@@ -1089,7 +1090,7 @@ function pickCategory(w, read) {
       ? { category: mine(SALARY), why: 'a guess' }
       : { category: 'Income', why: 'a guess' };
   }
-  const shop = starterGroup(read.description),
+  const shop = starterGroup(read.description, { place: read.place }),
     // A place or a gift card that was used is not what was bought.
     thing = /^(?:at|from|used) /i.test(read.note)
       ? undefined

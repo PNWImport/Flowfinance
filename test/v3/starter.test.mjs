@@ -17,17 +17,18 @@ const { w } = ledger();
 const entry = (sentence, book = w) => draftEntry(book, sentence, TODAY).entry;
 const bare = (s) => s.toLowerCase().replace(/^the /, '').replace(/['’.]/g, '');
 const shopsOf = (group) => [...listed(group.shops), ...listed(group.words)];
+const thingsOf = (group) => [...listed(group.things), ...listed(group.foods)];
 
 test('every shop and every thing leads to its own type', () => {
   for (const group of GROUPS)
-    for (const name of [...shopsOf(group), ...listed(group.things)])
+    for (const name of [...shopsOf(group), ...thingsOf(group)])
       assert.equal(starterGroup(name)?.names[0], group.names[0], name);
 });
 
 test('no name stands twice', () => {
   const seen = new Map();
   for (const group of GROUPS)
-    for (const name of [...shopsOf(group), ...listed(group.things)]) {
+    for (const name of [...shopsOf(group), ...thingsOf(group)]) {
       const joined = name
         .toLowerCase()
         .replace(/['’.]/g, '')
@@ -73,7 +74,7 @@ test('every shop comes back whole, with the right amount and category, written o
 
 test('every thing bought gives its category', () => {
   for (const group of GROUPS)
-    for (const thing of listed(group.things)) {
+    for (const thing of thingsOf(group)) {
       const text = `I spent 20 dollars on ${thing}`,
         e = entry(text);
       assert.equal(e.amountMinor, 2000, text);
@@ -112,6 +113,9 @@ test('the names as people say, write and misspell them', () => {
     ['put 40 dollars of gas in the car', 'Gas'],
     // Shops no list can hold: the kind is in the name.
     ["spent 40 at Bella's Trattoria", 'Dining'],
+    ["spent 40 at Bush's Chicken", 'Dining'],
+    ['spent 40 on chicken', 'Groceries'],
+    ['spent 40 at Smallville Market', 'Groceries'],
     ['spent 40 at Smallville Family Dental', 'Health'],
     ['spent 40 at Main Street Hardware', 'Home improvement'],
     ['spent 40 at Zyxwv', 'Uncategorized'],
@@ -123,6 +127,10 @@ test('what was bought decides where all sorts of things are sold, but extra cost
   for (const [sentence, category] of [
     ['bought shampoo at CVS for 12', 'Personal care'],
     ['spent 12 at CVS', 'Health'],
+    // A department of a store counts for what it is.
+    ['spent 12 at Kroger Pharmacy', 'Health'],
+    ['spent 300 at Costco Tire Center', 'Auto'],
+    ['spent 30 at Kroger Fuel', 'Gas'],
     ['bought a shirt at Target for 20', 'Clothing'],
     ['bought dog food at Costco for 40', 'Pets'],
     ['coffee at Shell 3 dollars', 'Dining'],
