@@ -4,8 +4,8 @@ Where FlowFinance stands and what is likely next. Nothing here is a promise or a
 
 ## Now
 
-- **V2** (`flowfinance-beast.html`) is stable and gets security fixes only.
-- **V3** (`v3/`) is a development preview at 3.0.0-dev.10. It is feature-rich but has only been
+- **V2** (`flowfinance-beast.html`) is the older version. It has known bugs and gets security fixes only.
+- **V3** (`v3/`) is in beta at 3.0.0-beta.1, developed on the `v3` branch. It is feature-rich but has only been
   exercised with synthetic data and automated tests.
 
 ## Before V3 can be called a release

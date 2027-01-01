@@ -6,7 +6,7 @@ financial data stays on your device.
 [![CI](https://github.com/PNWImport/Flowfinance/actions/workflows/ci.yml/badge.svg)](https://github.com/PNWImport/Flowfinance/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 ![V2](https://img.shields.io/badge/V2-2.0.0-blue.svg)
-![V3](https://img.shields.io/badge/V3-3.0.0--dev.10%20preview-yellow.svg)
+![V3](https://img.shields.io/badge/V3-3.0.0--beta.1-yellow.svg)
 ![Tested on](https://img.shields.io/badge/tested%20on-Chromium%20%7C%20Firefox%20%7C%20WebKit-informational.svg)
 
 ![FlowFinance V3 overview](docs/screenshots/v3-overview.png)
@@ -15,12 +15,14 @@ financial data stays on your device.
 
 |             | **V3** ([`v3/`](v3/))                                           | **V2** ([`flowfinance-beast.html`](flowfinance-beast.html)) |
 | ----------- | --------------------------------------------------------------- | ----------------------------------------------------------- |
-| Status      | Development preview. Use synthetic data until it is released.   | Stable.                                                     |
+| Status      | Beta, in active development. Use synthetic data until 3.0.0.    | Older version, kept as it is. It has known bugs.            |
 | Shape       | Modular app: several accounts, exact money, statements, backups | One HTML file: one ledger, monthly budget                   |
 | Run it      | `npm run serve:v3`, then open <http://127.0.0.1:8768/>          | Open the file in a browser                                  |
 | Third party | None. Everything is bundled.                                    | SheetJS from a CDN (with SRI); optional AI worker           |
 
 They use separate browser databases, so V3 never touches V2 data. V3 can import a V2 export.
+
+V3 is developed on the [`v3`](https://github.com/PNWImport/Flowfinance/tree/v3) branch.
 
 ## Contents
 
@@ -171,7 +173,7 @@ npm run fmt:check
 | `npm run serve`               | Serve the repository root (V2) at <http://127.0.0.1:8767/>       |
 | `npm run v3:release`          | Regenerate `v3/sw.js` digests and `v3/SHA256SUMS`                |
 | `npm run test:v3`             | Manifest check and V3 unit tests (`test/v3/*.test.mjs`)          |
-| `npm run test:v3:browser`     | 105 V3 end-to-end scenarios in 8 suites (`test/v3/browser*.mjs`) |
+| `npm run test:v3:browser`     | 112 V3 end-to-end scenarios in 8 suites (`test/v3/browser*.mjs`) |
 | `npm run coverage:v3`         | Browser-suite line coverage per file; lists unrun code in app.js |
 | `npm run test:v2`             | V2 quality, parser stress and security suites (`test/v2/*.py`)   |
 | `npm run test:worker`         | Cloudflare Worker tests                                          |
@@ -190,19 +192,22 @@ Browser tests use Chromium unless told otherwise. Run another engine with
 `FF_EXECUTABLE=/path/to/browser` to launch a browser binary installed outside Playwright's cache.
 The test server applies `v3/_headers`, so the suites run under the production security policy.
 
+To test the production build instead of `v3/`, run `npm run v3:build`, then
+`FF_ROOT=v3-prod npm run test:v3:browser`.
+
 Performance notes and the scaling plan: [`docs/v3-performance.md`](docs/v3-performance.md).
 
 ### CI
 
 `.github/workflows/ci.yml` runs lint, format, the V2 suites, worker and MCP tests, V3 unit tests and
-the browser suites on Chromium, Firefox and WebKit for every push and pull request.
+the browser suites on Chromium, Firefox and WebKit for every pull request and every push to `main` or `v3`.
 
 ### Releasing V3
 
 ```bash
-npm run v3:version -- set 3.0.0-rc.1   # updates the footer version and the release manifests
-# add a "## [3.0.0-rc.1]" section to CHANGELOG.md, commit, merge
-git tag v3.0.0-rc.1 && git push origin v3.0.0-rc.1
+npm run v3:version -- set 3.0.0-beta.2   # updates the footer version and the release manifests
+# add a "## [3.0.0-beta.2]" section to CHANGELOG.md, commit, merge
+git tag v3.0.0-beta.2 && git push origin v3.0.0-beta.2
 ```
 
 The release workflow refuses tags that don't match the version or lack a changelog section, reruns

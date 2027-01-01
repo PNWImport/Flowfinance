@@ -30,7 +30,7 @@ account or server holding user data.
   Browser tests fail on any off-origin request unless the scenario names the origin it expects. The
   SimpleFIN scenarios answer the bridge inside the test (`test/v3/browser-vault.mjs`).
 - All user text is rendered with `textContent`; no `innerHTML`, `eval` or `new Function` in the app.
-  An XSS scenario injects markup through account names and CSV imports and checks all 14 pages.
+  An XSS scenario injects markup through account names and CSV imports and checks every page.
 - Backups and the credit vault use AES-256-GCM with PBKDF2-SHA256 (600,000 iterations). Credit vault
   contents are encrypted at rest in IndexedDB; a test checks the stored record for plaintext.
 - The optional app lock uses the same key derivation and cipher. It keeps an encrypted copy of the

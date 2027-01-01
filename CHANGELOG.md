@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0-beta.1] - 2027-01-01
+
+The first numbered V3 version. It covers everything since 1.1.0: the V3 app, its tests and its release tooling. It is a
+beta because it has been tested only with synthetic data and automated browsers. `docs/roadmap.md` lists what is left
+before 3.0.0.
+
 ### Fixed (debug and review)
 
 - V3 OFX/QFX import: a transaction in another currency is refused, as intended. The check looked for a plain value,
