@@ -38,14 +38,22 @@ const same = (got, want, what) =>
   );
 /** The draft's rows by name, such as { Category: 'Food a guess from “Groceries”' }. */
 const facts = (page) =>
-  page.$$eval('#quick-facts dt', (names) =>
-    Object.fromEntries(names.map((n) => [n.textContent, n.nextElementSibling.textContent]))
+  page.evaluate(() =>
+    Object.fromEntries(
+      [...document.querySelectorAll('#quick-facts dt')].map((name) => [
+        name.textContent,
+        name.nextElementSibling.textContent,
+      ])
+    )
   );
 async function type(page, sentence) {
   await page.fill('#quick-text', sentence);
   await page.press('#quick-text', 'Enter');
   await page.waitForSelector('#quick-draft:not([hidden])');
 }
+/** The card is drawn once per frame, so a read right after typing into it waits for that frame. */
+const drawn = (page) =>
+  page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))));
 const log = (page) => page.evaluate(() => window.__voice.log.splice(0));
 const hears = (page, heard) =>
   page.evaluate((t) => window.__voice.open.onresult({ results: [[{ transcript: t }]] }), heard);
@@ -126,11 +134,8 @@ await scenario(
     await field('accountId').selectOption({ label: 'Sample checking · USD' });
     await field('category').fill('transportation');
     await field('note').fill('Bus card');
-    await page.waitForFunction(
-      () =>
-        document.getElementById('quick-draft-title').textContent ===
-        'Spent USD 52.30 · Safeway Ballard'
-    );
+    await drawn(page);
+    same(await text(page, '#quick-draft-title'), 'Spent USD 52.30 · Safeway Ballard', 'title');
     // An existing category keeps its spelling, and its budget is the one shown.
     same((await facts(page)).Budget, 'USD 186.00 left in January, USD 133.70 after this', 'budget');
 
