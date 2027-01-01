@@ -569,17 +569,38 @@ export function isOFXFile(fileName, bytes) {
 export function readStatement(text, delimiter = ',') {
   return parseCSV(text, delimiter);
 }
+/**
+ * Some exports (Bank of America checking) start with a few summary lines before the real header. When the first
+ * line is not a known header and one of the next lines is, the table starts there, and rows are numbered from it.
+ * Any other file is returned as it is.
+ */
+function fromKnownHeader(text, delimiter) {
+  let at = 0;
+  for (let i = 0; i < 20; i++) {
+    const end = text.indexOf('\n', at);
+    let cells = [];
+    try {
+      cells = parseCSV(end < 0 ? text.slice(at) : text.slice(at, end), delimiter)[0] ?? [];
+    } catch {
+      /* not a header line */
+    }
+    if (detectProfile(cells).label) return text.slice(at);
+    if (end < 0) break;
+    at = end + 1;
+  }
+  return text;
+}
 /** A table statement as delimited text: CSV and TSV as they are, an Excel workbook's first sheet converted to CSV. */
 export async function statementTable(bytes, fileName) {
   assert(
     !/\.xls$/i.test(fileName),
     'Old .xls workbooks cannot be read. In Excel, save as .xlsx or CSV.'
   );
-  if (isXLSX(fileName, bytes)) return { text: toCSV(await readXLSX(bytes)), delimiter: ',' };
-  return {
-    text: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
-    delimiter: fileName.toLowerCase().endsWith('.tsv') ? '\t' : ',',
-  };
+  if (isXLSX(fileName, bytes))
+    return { text: fromKnownHeader(toCSV(await readXLSX(bytes)), ','), delimiter: ',' };
+  const delimiter = fileName.toLowerCase().endsWith('.tsv') ? '\t' : ',';
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  return { text: fromKnownHeader(text, delimiter), delimiter };
 }
 export async function prepareStatement(
   w,

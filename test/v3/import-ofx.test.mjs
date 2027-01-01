@@ -98,6 +98,18 @@ describe('previewCSV dates and rows', () => {
     assert.match(at('31/12/2024', 'mdy').error, /date/i);
     assert.match(at('2023-02-29', 'iso').error, /date/i);
   });
+  test('blank cells past the header are ignored; a filled one is still an error', () => {
+    const p = previewCSV(
+      ws(),
+      'Date,Description,Amount\n2024-01-01,A,1,\n2024-01-01,B,1,, \n2024-01-01,C,1,9\n',
+      'chk',
+      map
+    );
+    assert.deepEqual(
+      p.rows.map((r) => r.entry?.description ?? r.error),
+      ['A', 'B', 'Column count differs from header']
+    );
+  });
   test('column count mismatch, missing description, multiline description', () => {
     const p = previewCSV(
       ws(),
@@ -343,6 +355,19 @@ describe('OFX', () => {
     assert.match(r.transactions[1].error, /Missing or invalid posting date/);
     assert.match(r.transactions[2].error, /no NAME or MEMO/);
     assert.match(r.transactions[3].error, /Foreign-currency/);
+  });
+  test('a currency element naming another currency is refused, in SGML and XML form', () => {
+    const read = (c) =>
+      parseOFX(ofx(trn(`<DTPOSTED>20240101<TRNAMT>-5000<NAME>Hotel${c}`))).transactions[0];
+    for (const tag of ['CURRENCY', 'ORIGCURRENCY'])
+      for (const c of [
+        `<${tag}><CURRATE>0.0067<CURSYM>JPY</${tag}>`,
+        `<${tag}>\n<CURRATE>0.0067\n<CURSYM>JPY\n</${tag}>`,
+        `<${tag}><CURRATE>0.0067</CURRATE><CURSYM>JPY</CURSYM></${tag}>`,
+        `<${tag}><CURRATE>0.0067</${tag}>`,
+      ])
+        assert.match(read(c).error ?? 'accepted', /Foreign-currency/, c);
+    assert.equal(read('<CURRENCY><CURRATE>1<CURSYM>USD</CURRENCY>').amount, '-5000');
   });
   test('XML payee NAME is used when there is no top-level NAME', () => {
     const r = parseOFX(

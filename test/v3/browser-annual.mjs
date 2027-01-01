@@ -15,10 +15,11 @@ import {
   storedWorkspace,
 } from './harness.mjs';
 
-const { scenario, finish, scratch } = await createSuite();
 const text = (page, sel) => page.locator(sel).innerText();
 const rows = (page, sel) => page.locator(`${sel} tbody tr`).count();
 const year = new Date().getFullYear();
+// The fixtures are dated January of this year, so the page's clock is set to the middle of it.
+const { scenario, finish, scratch } = await createSuite({ now: new Date(year, 5, 15, 12) });
 const cur = String(year),
   prev = String(year - 1);
 

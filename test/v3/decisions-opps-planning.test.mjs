@@ -749,6 +749,22 @@ describe('mutation-hardening: planning and compareOffer boundaries', () => {
     assert.deepEqual(f.events, []);
     assert.equal(f.ending.get('USD'), 10000);
   });
+  test('forecast counts a transfer side whose other side is outside the window', () => {
+    const w = ws();
+    createAccount(w, { name: 'Savings', kind: 'savings', currency: 'USD', openingMinor: 0 }, 'sav');
+    transfer(
+      w,
+      { from: 'chk', to: 'sav', amountMinor: 3000, date: '2024-01-14', description: 'Move' },
+      ['p', 't1', 't2']
+    );
+    // A matched bank transfer can land a day or two after it leaves.
+    w.entries.find((e) => e.deltaMinor === 3000).date = '2024-01-17';
+    const landed = forecast(w, '2024-01-15', '2024-01-31');
+    assert.equal(landed.opening.get('USD'), 7000);
+    assert.equal(landed.ending.get('USD'), 10000);
+    const inFlight = forecast(w, '2024-01-10', '2024-01-15');
+    assert.equal(inFlight.ending.get('USD'), 7000);
+  });
   test('bonus is not eligible when nothing is available after the reserve', () => {
     const b = offer({ kind: 'bonus', apyBps: 0, bonusMinor: 30000, depositMinor: 0, holdDays: 0 });
     const r = compareOffer(b, scen({ reserveMinor: 1_000_000, conditions: 'yes' }), '2024-06-01');

@@ -384,7 +384,7 @@ export function createFlowFinanceServer({
     {
       title: 'Update a transaction',
       description:
-        'Change fields of an income, expense or refund by id (from search_transactions). Omitted fields stay as they are. Transfers cannot be edited; cleared entries keep their account, date and amount.',
+        'Change fields of an income, expense or refund by id (from search_transactions). Omitted fields stay as they are. Transfers cannot be edited; cleared entries keep their account, date and amount; a split entry keeps its amount.',
       inputSchema: {
         id: z.string().max(128),
         account: z.string().max(200).optional(),
@@ -402,16 +402,22 @@ export function createFlowFinanceServer({
         const e = x.entries.find((y) => y.id === a.id);
         if (!e) throw new Error('Transaction not found');
         const acct = a.account ? findAccount(x, a.account) : account(x, e.accountId);
+        const amountMinor =
+          a.amount !== undefined ? parseAmount(a.amount, acct.currency) : Math.abs(e.deltaMinor);
+        // The parts must add up to the amount, and only the user knows how to divide a new one.
+        if (e.splits && amountMinor !== Math.abs(e.deltaMinor))
+          throw new Error(
+            'This transaction is split between categories. Change its amount in the app, where the split can be edited too.'
+          );
         return updateEntry(x, e.id, {
           accountId: acct.id,
           kind: a.kind ?? e.kind,
           date: a.date ?? e.date,
           description: (a.description ?? e.description).trim(),
-          amountMinor:
-            a.amount !== undefined ? parseAmount(a.amount, acct.currency) : Math.abs(e.deltaMinor),
+          amountMinor,
           category: a.category !== undefined ? canonicalCategory(x, a.category) : e.category,
           note: a.note ?? e.note ?? '',
-          ...(e.splits && a.amount === undefined ? { splits: e.splits } : {}),
+          ...(e.splits ? { splits: e.splits } : {}),
         });
       });
       return { updated: entryView({ accounts: read().accounts }, result), ...saved(savedTo) };

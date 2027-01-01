@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (debug and review)
+
+- V3 OFX/QFX import: a transaction in another currency is refused, as intended. The check looked for a plain value,
+  but `<CURRENCY>` and `<ORIGCURRENCY>` hold child elements, so a ¥5,000 row could be stored as $5,000.
+- V3 CSV import: blank cells past the last header (a spare comma at the end of each row) no longer make every row an
+  error, and summary lines above a known bank header, as in Bank of America checking exports, are skipped.
+- V3 budget notifications count spending as the Budget page does: only the budget's own currency, refunds deducted
+  and split transactions counted by part. Before, they could report an overspent budget that was not, or miss one.
+- V3 bill notifications: paused bills, bills on archived accounts, and posted bills whose entry was renamed are no
+  longer reported as due. Amounts use the currency's own decimals (80000 JPY, not 800.00).
+- V3 notifications: checked when the app opens or is unlocked, as documented, and not only after a change. They use the
+  device's calendar day instead of UTC, stay quiet while amounts are hidden, and show an icon that exists.
+- V3 Flow Intelligence: the next date of a monthly or yearly charge keeps its calendar day. Before, it was 30 or 365
+  days on, so a drafted schedule could start on the wrong day.
+- V3 cash forecast: a transfer with one side before the forecast window and the other inside it no longer changes the
+  projected total by the amount in transit.
+- V3 import review: a file with only buys and sells can still be imported after a row is ticked and unticked.
+- MCP server: `update_transaction` refuses a new amount for a split transaction. Before, it removed the split.
+- Tests: the tax and annual browser suites failed every January, because their fixtures are dated early in the
+  current year. Their clock is now set to the middle of it.
+
 ### Changed (release readiness)
 
 - V3 SimpleFIN in the release build: the Content-Security-Policy, in both `v3/_headers` and the page's meta

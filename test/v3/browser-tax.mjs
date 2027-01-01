@@ -5,10 +5,11 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSuite, assert, go, act, loadDemo, download, storedWorkspace } from './harness.mjs';
 
-const { scenario, finish } = await createSuite();
 const text = (page, sel) => page.locator(sel).innerText();
 const rows = (page, sel) => page.locator(`${sel} tbody tr`).count();
 const year = String(new Date().getFullYear());
+// The fixtures are dated January and February of this year, so the page's clock is set to the middle of it.
+const { scenario, finish } = await createSuite({ now: new Date(Number(year), 5, 15, 12) });
 
 const mk = (id, date, description, category, deltaMinor, extra = {}) => ({
   accountId: 'acct-usd',

@@ -1602,6 +1602,11 @@ await scenario(
       /Trade: goes to Investments/.test(await text(page, '#preview')),
       'trade rows say where they go'
     );
+    // Trades are imported without being selected, so clearing the last tick must not disable Import.
+    const ready = page.locator('#preview input[type=checkbox]:checked');
+    while (await ready.count()) await ready.first().uncheck();
+    assert(await page.isEnabled('#commit-import'), 'the trade can be imported on its own');
+    await page.locator('#preview input[type=checkbox]').first().check();
     await page.click('#commit-import');
     await expectStatus(page, /1 rows imported\. 1 buy or sell recorded on Investments/);
     await go(page, 'investments');

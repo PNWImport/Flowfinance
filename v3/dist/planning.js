@@ -84,7 +84,11 @@ export function forecast(w, asOf, to) { dateISO(asOf); dateISO(to); assert(asOf 
     if (e.date <= asOf && byAccount.has(e.accountId))
         byAccount.set(e.accountId, add(byAccount.get(e.accountId), e.deltaMinor)); for (const a of w.accounts)
     opening.set(a.currency, add(opening.get(a.currency) ?? 0, byAccount.get(a.id))); for (const [c, n] of opening)
-    ending.set(c, n); const events = w.entries.filter(e => e.date > asOf && e.date <= to && e.kind !== 'transfer').map(e => ({ date: e.date, currency: e.currency, deltaMinor: e.deltaMinor, description: e.description, source: 'Recorded' })); if (asOf < to) {
+    ending.set(c, n); const future = w.entries.filter(e => e.date > asOf && e.date <= to), legs = new Map(); for (const e of future)
+    if (e.kind === 'transfer')
+        legs.set(e.pairId, (legs.get(e.pairId) ?? 0) + 1);
+    // Two sides in the window cancel out. One side alone (the other posted by asOf, or after `to`) moves the total.
+    const events = future.filter(e => e.kind !== 'transfer' || legs.get(e.pairId) === 1).map(e => ({ date: e.date, currency: e.currency, deltaMinor: e.deltaMinor, description: e.description, source: 'Recorded' })); if (asOf < to) {
     const next = new Date(Date.parse(asOf) + 86400000).toISOString().slice(0, 10);
     for (const u of upcoming(w, next, to))
         events.push({ date: u.date, currency: u.currency, deltaMinor: u.deltaMinor, description: u.schedule.description, source: 'Scheduled' });

@@ -5,7 +5,16 @@
 // so no bank service is contacted. Notification permission is replaced in the page by a test double.
 // Bodies passed to page.evaluate() run in the page, so the browser globals they use are declared here.
 /* global localStorage, Storage */
-import { createSuite, assert, act, go, expectStatus, open, storedWorkspace } from './harness.mjs';
+import {
+  createSuite,
+  assert,
+  act,
+  go,
+  expectStatus,
+  open,
+  storedWorkspace,
+  today,
+} from './harness.mjs';
 
 const { scenario, finish } = await createSuite();
 const PASS = 'correct horse battery';
@@ -411,6 +420,42 @@ await scenario(
       window.__shown.find((n) => n.body === 'Notifications are working!')
     );
     assert(shown.title === 'FlowFinance', `test notification title ${shown.title}`);
+  }
+);
+
+await scenario(
+  'notifications: a due bill is announced on opening, after unlocking, and not while amounts are hidden',
+  async (page) => {
+    await addAccount(page, 'Bills account');
+    await expectStatus(page, /account/);
+    await go(page, 'recurring');
+    await page.evaluate(() =>
+      document.getElementById('schedule-form').closest('details')?.setAttribute('open', '')
+    );
+    await page.fill('#schedule-form [name=description]', 'Water bill');
+    await page.fill('#schedule-form [name=category]', 'Home');
+    await page.fill('#schedule-form [name=amount]', '35.00');
+    await page.fill('#schedule-form [name=start]', await today(page));
+    await act(page, () => page.click('#schedule-form button[type=submit]'), /.+/);
+    const titles = () => page.evaluate(() => window.__shown.map((n) => n.title));
+    const announced = async () => (await titles()).includes('Bill due: Water bill');
+    await fakeNotifications(page, 'granted');
+    assert(await announced(), 'not announced when the app opened');
+
+    await page.evaluate(() => (window.__shown.length = 0));
+    await page.click('#privacy');
+    await addAccount(page, 'Second');
+    await expectStatus(page, /account/);
+    assert(!(await titles()).length, 'an amount was announced while amounts are hidden');
+    await page.click('#privacy');
+
+    await enableLock(page);
+    await page.reload();
+    await page.waitForSelector('#lock-screen:not([hidden])');
+    assert(!(await titles()).length, 'announced while locked');
+    await unlock(page, PASS);
+    await waitUnlocked(page);
+    assert(await announced(), 'not announced after unlocking');
   }
 );
 

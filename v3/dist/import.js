@@ -77,6 +77,9 @@ export function previewTable(w, headers, rows, accountId, mapping, firstLine = 2
     const parsed = rows.map((r, i) => {
         try {
             assert(Array.isArray(r), r?.error ?? 'Invalid record');
+            // A row may end with a spare comma that the header lacks. Blank extra cells hold nothing.
+            if (r.length > headers.length && r.slice(headers.length).every(v => v.trim() === ''))
+                r = r.slice(0, headers.length);
             assert(r.length === headers.length, 'Column count differs from header');
             const description = r[desc].trim().replace(/\s*[\r\n]+\s*/g, ' · ');
             assert(description && description.length <= 200, 'Invalid description');

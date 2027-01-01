@@ -10,7 +10,8 @@ export const assert = (c, m) => {
   if (!c) throw new Error(m);
 };
 
-export async function createSuite() {
+/** `now` fixes the page's date (timers keep running), for suites whose fixtures sit at set points in the year. */
+export async function createSuite({ now } = {}) {
   const { base, close } = await serve(join(dirname(fileURLToPath(import.meta.url)), '../../v3'));
   // FF_ARTIFACTS lets CI collect failure screenshots from a known directory.
   const scratch = process.env.FF_ARTIFACTS ?? (await mkdtemp(join(tmpdir(), 'ff-v3-')));
@@ -46,6 +47,7 @@ export async function createSuite() {
       // Off by default: the app runs under its real CSP. Kept for one-off debugging only.
       bypassCSP: opts.bypassCSP ?? false,
     });
+    if (now) await ctx.clock.setFixedTime(now);
     const page = await ctx.newPage();
     // FF_COVERAGE=<dir> (Chromium only) writes V8 JS coverage per scenario for scripts/v3-coverage.mjs.
     const cover = process.env.FF_COVERAGE && browserName === 'chromium';

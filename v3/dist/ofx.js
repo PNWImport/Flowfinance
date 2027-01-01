@@ -78,8 +78,11 @@ export function parseOFX(text) {
             const fitid = leaf(t, 'FITID');
             const description = (name || memo).replace(/\s+/g, ' ').trim();
             assert(description, 'Transaction has no NAME or MEMO');
-            const curr = leaf(t, 'CURRENCY') ?? leaf(t, 'ORIGCURRENCY');
-            assert(!curr, 'Foreign-currency transactions are not supported yet');
+            // <CURRENCY> and <ORIGCURRENCY> hold child elements (<CURRATE>, <CURSYM>), not a value of their own. A row
+            // that names any currency but the statement's is refused, so its amount is never stored as the account's.
+            const foreign = t.match(/<(?:ORIG)?CURRENCY>([\s\S]*?)(?:<\/(?:ORIG)?CURRENCY>|$)/i)?.[1];
+            const code = foreign === undefined ? undefined : (leaf(foreign, 'CURSYM') || foreign.trim().split(/[<\s]/)[0]).toUpperCase();
+            assert(code === undefined || (code && code === currency), 'Foreign-currency transactions are not supported yet');
             return { index: i, date: ofxDate(leaf(t, 'DTPOSTED'), 'posting date'), amount: ofxAmount(leaf(t, 'TRNAMT')), description: description.slice(0, 200), memo: memo && memo !== description ? memo : undefined, fitid: fitid || undefined, type: leaf(t, 'TRNTYPE')?.toUpperCase() };
         }
         catch (e) {

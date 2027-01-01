@@ -426,6 +426,10 @@ function endUndo() {
   undo = [];
   el('undo').disabled = true;
 }
+/** Budget and bill notifications for the user's own calendar day. They show amounts, so privacy mode holds them back. */
+function announceDue() {
+  if (!masked) runNotificationCheck(w, localDay());
+}
 async function mutate(fn, message) {
   const r = await store.mutate(fn, w.revision);
   w = r.workspace;
@@ -441,7 +445,7 @@ async function mutate(fn, message) {
     if (failure) status(lockCopyBehind(failure), true);
   });
   // Check for budget/bill alerts after every data change.
-  runNotificationCheck(w, new Date().toISOString().slice(0, 10));
+  announceDue();
   return r.result;
 }
 /** Read-only views derived from one workspace snapshot. `w` is only ever replaced, never mutated in
@@ -1175,9 +1179,11 @@ function renderPreview() {
   const root = el('preview');
   const summary = el('import-summary');
   const nav = el('import-pagination');
-  el('commit-import').disabled =
+  // A file of only buys and sells can be imported with no row selected.
+  const nothingToImport = () =>
     !preview ||
     !(chosen.size || preview.rows.some((r) => r.entry && r.trade && typeof r.trade === 'object'));
+  el('commit-import').disabled = nothingToImport();
   el('commit-import').hidden = !preview;
   summary.replaceChildren();
   nav.replaceChildren();
@@ -1244,7 +1250,7 @@ function renderPreview() {
   const totalPages = Math.max(1, Math.ceil(rows.length / 100));
   previewPage = Math.min(previewPage, totalPages - 1);
   const refresh = () => {
-    el('commit-import').disabled = !chosen.size;
+    el('commit-import').disabled = nothingToImport();
     summary.querySelector('p').textContent =
       `${rows.length} records · ${errors} invalid · ${dups} duplicate candidates · ${chosen.size} selected`;
   };
@@ -1483,6 +1489,7 @@ async function unlockApp(key) {
     idleLock.reset();
   }
   document.body.dataset.unlock = 'unlocked';
+  announceDue();
 }
 
 function showLockError(text) {
@@ -1751,7 +1758,9 @@ function showLockScreen() {
 async function startupVault() {
   bindLockScreen();
   bindVaultSetupModal();
+  // While locked, nothing is announced: a notification would show what the lock hides. Unlocking runs the check.
   if (vaultEnabled()) showLockScreen();
+  else announceDue();
 }
 
 function renderNotifySettings() {
@@ -1791,7 +1800,7 @@ function bindNotifySettings() {
     }
     const granted = await requestNotificationPermission();
     renderNotifySettings();
-    if (granted) runNotificationCheck(w, new Date().toISOString().slice(0, 10));
+    if (granted) announceDue();
   });
 }
 

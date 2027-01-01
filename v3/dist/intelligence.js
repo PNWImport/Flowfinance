@@ -76,6 +76,17 @@ export function insights(w, today) {
         }
     return out.sort((a, b) => (({ attention: 0, review: 1, progress: 2 }[a.kind] ?? 3) - ({ attention: 0, review: 1, progress: 2 }[b.kind] ?? 3)) || a.id.localeCompare(b.id));
 }
+/** The next date after the last observation: 7 days on, or the same day of the next month or year. A charge on the last
+ * day of a short month goes back to its usual later day (Jan 31, Feb 28 -> Mar 31). */
+function nextExpected(dates, cadence) {
+    const last = dates.at(-1);
+    if (cadence === 'weekly')
+        return shift(last, 7);
+    const [y, m, d] = last.split('-').map(Number), lastDay = (year, month) => new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const day = d === lastDay(y, m) ? Math.max(...dates.map(x => Number(x.slice(8)))) : d;
+    const ny = cadence === 'yearly' || m === 12 ? y + 1 : y, nm = cadence === 'yearly' ? m : m % 12 + 1;
+    return `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}-${String(Math.min(day, lastDay(ny, nm))).padStart(2, '0')}`;
+}
 /** Conservative candidate discovery: exact normalized description, same account/currency, >=3 observations, consistent cadence. Never creates schedules. */
 export function recurringCandidates(w, today) { dateISO(today); const groups = new Map(); const normalized = new Map(); const normalize = (s) => { let v = normalized.get(s); if (v === undefined) {
     v = s.normalize('NFKC').toLocaleLowerCase('en-US').trim().replace(/\s+/g, ' ');
@@ -105,7 +116,7 @@ export function recurringCandidates(w, today) { dateISO(today); const groups = n
     const historical = observations.slice(0, -1).map(e => -e.deltaMinor).sort((a, b) => a - b);
     const typical = historical[Math.floor((historical.length - 1) / 2)];
     const lastAmountMinor = -last.deltaMinor;
-    out.push({ accountId: last.accountId, currency: last.currency, merchant: last.description, category: last.category, cadence, count: observations.length, dates: observations.map(e => e.date), amounts: observations.map(e => -e.deltaMinor), nextDate: shift(last.date, expected), priceChangeMinor: add(lastAmountMinor, -typical), lastAmountMinor });
+    out.push({ accountId: last.accountId, currency: last.currency, merchant: last.description, category: last.category, cadence, count: observations.length, dates: observations.map(e => e.date), amounts: observations.map(e => -e.deltaMinor), nextDate: nextExpected(observations.map(e => e.date), cadence), priceChangeMinor: add(lastAmountMinor, -typical), lastAmountMinor });
 } return out.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.merchant.localeCompare(b.merchant)); }
 const normalizeDescription = (s) => s.normalize('NFKC').toLocaleLowerCase('en-US').trim().replace(/\s+/g, ' ');
 const isDefaultCategory = (kind, category) => category === 'Uncategorized' || (kind === 'income' && category === 'Income');

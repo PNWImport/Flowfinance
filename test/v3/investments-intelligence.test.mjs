@@ -39,6 +39,7 @@ import {
   insights,
   merchantKey,
   learnedCategories,
+  recurringCandidates,
 } from '../../v3/dist/intelligence.js';
 import { addSchedule } from '../../v3/dist/planning.js';
 
@@ -690,5 +691,34 @@ describe('mutation-hardening', () => {
     );
     const ids = insights(w, '2024-06-10').map((i) => i.id);
     assert.ok(!ids.some((id) => id.startsWith('budget-') && !id.startsWith('budget-near-')));
+  });
+});
+
+describe('recurringCandidates: next expected date', () => {
+  const next = (dates) => {
+    const w = emptyWorkspace();
+    createAccount(w, { name: 'C', kind: 'checking', currency: 'USD', openingMinor: 0 }, 'chk');
+    for (const date of dates)
+      record(w, {
+        accountId: 'chk',
+        kind: 'expense',
+        date,
+        description: 'Rent',
+        category: 'Home',
+        amountMinor: 1000,
+      });
+    return recurringCandidates(w, dates.at(-1))[0]?.nextDate;
+  };
+  test('monthly and yearly keep the calendar day', () => {
+    assert.equal(next(['2024-05-01', '2024-06-01', '2024-07-01']), '2024-08-01');
+    assert.equal(next(['2024-10-15', '2024-11-15', '2024-12-15']), '2025-01-15');
+    assert.equal(next(['2022-03-01', '2023-03-01', '2024-03-01']), '2025-03-01');
+  });
+  test('a month-end charge is clamped to short months and returns to its day', () => {
+    assert.equal(next(['2024-01-31', '2024-02-29', '2024-03-31']), '2024-04-30');
+    assert.equal(next(['2023-12-31', '2024-01-31', '2024-02-29']), '2024-03-31');
+  });
+  test('weekly is seven days on', () => {
+    assert.equal(next(['2024-03-01', '2024-03-08', '2024-03-15']), '2024-03-22');
   });
 });

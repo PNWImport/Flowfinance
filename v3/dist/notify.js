@@ -5,6 +5,7 @@
  * Everything runs on-device — no push server required. Requires the user to grant
  * notification permission; silently does nothing when denied or not supported.
  */
+import { decimal, report } from './domain.js';
 
 /** Request notification permission. Returns true if granted. */
 export async function requestNotificationPermission() {
@@ -32,8 +33,7 @@ export function notify(title, opts = {}) {
   if (!notificationsGranted()) return;
   try {
     const n = new Notification(title, {
-      icon: '/v3/icon-192.png',
-      badge: '/v3/icon-192.png',
+      icon: './icon.svg',
       ...opts,
     });
     n.onclick = () => {
@@ -53,26 +53,18 @@ export function runNotificationCheck(w, today) {
   if (!notificationsGranted()) return;
 
   // --- Budget alerts ---
+  // Net spending from the same report the Budget page uses: one currency, splits by part, refunds deducted.
   const month = today.slice(0, 7);
+  const totals = report({ entries: w.entries ?? [] }, { from: month + '-01', to: today });
   for (const b of w.budgets ?? []) {
     if (b.month !== month) continue;
-    // Compute actual spend from entries
-    const spent = (w.entries ?? [])
-      .filter(
-        (e) =>
-          e.date >= month + '-01' &&
-          e.date <= today &&
-          e.accountId &&
-          e.category === b.category &&
-          e.kind === 'expense'
-      )
-      .reduce((sum, e) => sum + Math.abs(e.deltaMinor), 0);
+    const spent = totals.get(b.currency)?.categories.get(b.category) ?? 0;
     if (spent >= b.limitMinor && b.limitMinor > 0) {
       const over = spent - b.limitMinor;
       notify(`Budget: ${b.category}`, {
         body:
           over > 0
-            ? `Over budget by ${(over / 100).toFixed(2)} ${b.currency}`
+            ? `Over budget by ${decimal(over, b.currency)} ${b.currency}`
             : `Reached budget limit for ${b.category}`,
         tag: `budget-${b.id}-${month}`,
       });
@@ -81,7 +73,9 @@ export function runNotificationCheck(w, today) {
 
   // --- Recurring bills due today or overdue ---
   for (const s of w.planning?.schedules ?? []) {
-    if (s.kind !== 'expense') continue;
+    if (s.kind !== 'expense' || s.active === false) continue;
+    const acct = (w.accounts ?? []).find((a) => a.id === s.accountId);
+    if (acct?.archived) continue;
     // Check if there is an upcoming occurrence on or before today that has not been recorded
     const dueDate = s.start <= today ? s.start : null;
     if (!dueDate) continue;
@@ -106,14 +100,18 @@ export function runNotificationCheck(w, today) {
       last = d.toISOString().slice(0, 10);
     }
     if (!last || (s.end && last > s.end)) continue;
-    // Check if already recorded
+    // Recorded from the schedule (which survives a rename), or typed in by hand
     const recorded = (w.entries ?? []).some(
-      (e) => e.date === last && e.description === s.description && e.accountId === s.accountId
+      (e) =>
+        e.sourceId === `recurring:${s.id}:${last}` ||
+        (e.date === last && e.description === s.description && e.accountId === s.accountId)
     );
     if (!recorded) {
-      const amount = s.amountMinor / 100;
+      const amount = acct
+        ? decimal(s.amountMinor, acct.currency)
+        : (s.amountMinor / 100).toFixed(2);
       notify(`Bill due: ${s.description}`, {
-        body: `${last <= today ? (last < today ? 'Overdue since ' + last : 'Due today') : 'Due ' + last} · ${amount.toFixed(2)} ${(w.accounts ?? []).find((a) => a.id === s.accountId)?.currency ?? ''}`,
+        body: `${last <= today ? (last < today ? 'Overdue since ' + last : 'Due today') : 'Due ' + last} · ${amount} ${acct?.currency ?? ''}`,
         tag: `recurring-${s.id}-${last}`,
       });
     }

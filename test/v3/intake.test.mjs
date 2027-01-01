@@ -466,3 +466,21 @@ describe('mutation-hardening', () => {
 function rows12(vals) {
   return vals.map((v) => ({ d: v }));
 }
+
+describe('statementTable: summary lines before the header', () => {
+  const HEADER = 'Date,Description,Amount,Running Bal.';
+  const SUMMARY =
+    'Description,,Summary Amt.\nBeginning balance as of 03/01/2024,,"1,000.00"\nTotal credits,,"10.00"\n\n';
+  const ROWS = '\n03/14/2024,"COFFEE","-4.50","995.50"\n';
+  test('a Bank of America checking export starts at its real header', async () => {
+    const { text, delimiter } = await statementTable(enc(SUMMARY + HEADER + ROWS), 'stmt.csv');
+    assert.equal(text, HEADER + ROWS);
+    assert.equal(delimiter, ',');
+    const crlf = (SUMMARY + HEADER + ROWS).replace(/\n/g, '\r\n');
+    assert.ok((await statementTable(enc(crlf), 'stmt.csv')).text.startsWith(HEADER));
+  });
+  test('a file that starts with its header, or has no known header, is left as it is', async () => {
+    for (const s of [HEADER + ROWS, 'When,What,How much\n2024-01-01,A,1\n', 'one line', ''])
+      assert.equal((await statementTable(enc(s), 'stmt.csv')).text, s);
+  });
+});

@@ -2,8 +2,17 @@
 // Browser globals (window, Notification, IndexedDB) are replaced by small in-test fakes.
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 
-import { emptyWorkspace, createAccount, record, balances } from '../../v3/dist/domain.js';
+import {
+  emptyWorkspace,
+  createAccount,
+  record,
+  balances,
+  budgetRows,
+  validate,
+} from '../../v3/dist/domain.js';
+import { postOccurrence } from '../../v3/dist/planning.js';
 import { WorkspaceStore } from '../../v3/dist/store.js';
 import { encryptBackup, decryptBackup } from '../../v3/dist/backup.js';
 import { migrateLegacy } from '../../v3/dist/migration.js';
@@ -100,10 +109,12 @@ describe('notify()', () => {
     assert.equal(n.title, 'Hello');
     assert.deepEqual(n.opts, {
       icon: '/custom.png',
-      badge: '/v3/icon-192.png',
       body: 'b',
       tag: 't',
     });
+    notify('Plain');
+    const icon = new URL(shown[1].opts.icon, new URL('../../v3/index.html', import.meta.url));
+    assert.ok(existsSync(icon), `the default icon is a file that exists: ${icon}`);
     n.onclick();
     assert.equal(focused, 1);
     assert.equal(n.closed, true);
@@ -185,6 +196,46 @@ describe('runNotificationCheck: budgets', () => {
     runNotificationCheck(w, '2024-03-20');
     assert.equal(shown.length, 0);
   });
+  test('counts spending as the Budget page does: own currency, net of refunds, split by part', () => {
+    const check = (w) => {
+      shown.length = 0;
+      validate(w);
+      runNotificationCheck(w, '2024-03-20');
+      const { spentMinor, limitMinor } = budgetRows(w, '2024-03')[0];
+      assert.equal(shown.length > 0, spentMinor >= limitMinor, 'agrees with the Budget page');
+      return shown[0]?.opts.body;
+    };
+    const yen = budgetWs([]);
+    createAccount(yen, { name: 'Y', currency: 'JPY', kind: 'checking', openingMinor: 0 }, 'yen');
+    const food = { kind: 'expense', date: '2024-03-05', description: 'x', category: 'Food' };
+    record(yen, { ...food, accountId: 'yen', amountMinor: 99999 });
+    assert.equal(check(yen), undefined, 'yen do not count against a dollar budget');
+    yen.budgets[0].currency = 'JPY';
+    assert.equal(check(yen), 'Over budget by 89999 JPY');
+
+    const refunded = budgetWs([['2024-03-05', 12000]]);
+    record(refunded, {
+      ...food,
+      accountId: 'chk',
+      kind: 'refund',
+      amountMinor: 12000,
+      refundOf: 'e0',
+    });
+    assert.equal(check(refunded), undefined, 'refunded spending does not count');
+
+    const split = budgetWs([]);
+    record(split, {
+      ...food,
+      accountId: 'chk',
+      category: 'Misc',
+      amountMinor: 20000,
+      splits: [
+        { category: 'Food', amountMinor: 15000 },
+        { category: 'Home', amountMinor: 5000 },
+      ],
+    });
+    assert.equal(check(split), 'Over budget by 50.00 USD');
+  });
   test('denied permission: no alerts even when over', () => {
     installNotifications('denied');
     runNotificationCheck(budgetWs([['2024-03-05', 99999]]), '2024-03-20');
@@ -252,6 +303,25 @@ describe('runNotificationCheck: bills', () => {
     });
     runNotificationCheck(w, '2024-03-20');
     assert.equal(shown.length, 0);
+  });
+  test('a posted occurrence stays recorded after its entry is renamed', () => {
+    const w = billWs({ category: 'Housing', active: true });
+    postOccurrence(w, 's1', '2024-03-15', '2024-03-20').description = 'Rent, March';
+    runNotificationCheck(w, '2024-03-20');
+    assert.equal(shown.length, 0);
+  });
+  test('paused schedules and archived accounts are skipped', () => {
+    runNotificationCheck(billWs({ active: false }), '2024-03-20');
+    const w = billWs({});
+    w.accounts[0].archived = true;
+    runNotificationCheck(w, '2024-03-20');
+    assert.equal(shown.length, 0);
+  });
+  test('amounts use the decimals of the account currency', () => {
+    const w = billWs({ accountId: 'yen', amountMinor: 80000 });
+    createAccount(w, { name: 'Y', currency: 'JPY', kind: 'checking', openingMinor: 0 }, 'yen');
+    runNotificationCheck(w, '2024-03-15');
+    assert.equal(shown[0].opts.body, 'Due today · 80000 JPY');
   });
   test('unknown account leaves the currency blank', () => {
     runNotificationCheck(billWs({ accountId: 'gone' }), '2024-03-15');

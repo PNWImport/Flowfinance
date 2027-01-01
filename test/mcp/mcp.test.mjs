@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { emptyWorkspace, report, validate } from '../../v3/dist/domain.js';
+import { decimal, emptyWorkspace, report, validate } from '../../v3/dist/domain.js';
 import { loadDemo } from '../../v3/dist/demo.js';
 import { encryptBackup, decryptBackup } from '../../v3/dist/backup.js';
 import { createFlowFinanceServer } from '../../mcp/tools.mjs';
@@ -180,6 +180,23 @@ describe('tools', () => {
     assert.equal(after.deltaMinor, e.deltaMinor);
     assert.equal(after.date, e.date);
     assert.equal(after.note, 'checked receipt');
+  });
+
+  test('update_transaction keeps a split and refuses an amount that no longer matches it', async () => {
+    const s = await connect({ allowWrites: true });
+    const e = s.current.entries.find((x) => x.kind === 'expense' && !x.cleared && !x.splits);
+    const half = Math.floor(-e.deltaMinor / 2);
+    e.splits = [
+      { category: 'Food', amountMinor: half },
+      { category: 'Home', amountMinor: -e.deltaMinor - half },
+    ];
+    const splits = structuredClone(e.splits);
+    const r = await s.call('update_transaction', { id: e.id, amount: '1.00' });
+    assert.ok(r.error && /split between categories/.test(r.text), r.text);
+    assert.equal(s.writes.length, 0);
+    const same = { id: e.id, amount: decimal(-e.deltaMinor, e.currency), note: 'n' };
+    assert.ok(!(await s.call('update_transaction', same)).error);
+    assert.deepEqual(s.current.entries.find((x) => x.id === e.id).splits, splits);
   });
 
   test('set_budget creates a budget the status tool then reports', async () => {
