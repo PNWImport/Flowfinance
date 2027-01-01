@@ -9,6 +9,7 @@ import {
   createSuite,
   expectStatus,
   fakeSpeech,
+  listening,
   go,
   loadDemo,
   storedWorkspace,
@@ -60,8 +61,6 @@ const hears = (page, heard) =>
 const falls = (page) => page.evaluate(() => window.__voice.open.onend());
 const fails = (page, error) =>
   page.evaluate((e) => window.__voice.open.onerror({ error: e }), error);
-const listening = (page) =>
-  page.waitForFunction(() => window.__voice.open && document.querySelector('[data-listening]'));
 const hint = (page, re) =>
   page.waitForFunction(
     (r) => new RegExp(r).test(document.getElementById('quick-hint').textContent),

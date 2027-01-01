@@ -199,6 +199,10 @@ export const storedWorkspace = (page) =>
       })
   );
 
+/** Waits until fakeSpeech is open and the app shows that it listens. Only then can window.__voice.open be answered through. */
+export const listening = (page) =>
+  page.waitForFunction(() => window.__voice.open && document.querySelector('[data-listening]'));
+
 /**
  * Plays the browser's speech recognition: add it with page.addInitScript(fakeSpeech, options) and load the page again.
  * window.__voice then has a log of what the app asked for, and the open recognition to answer through.

@@ -1,7 +1,7 @@
 // Phone layout and readability on every page, in light and dark: no sideways scroll, no
 // zoom-on-focus fields, touch-sized controls, text at least 11px, and WCAG AA text contrast.
 // Run: node test/v3/browser-mobile.mjs [name filter]
-import { createSuite, assert, fakeSpeech, loadDemo } from './harness.mjs';
+import { createSuite, assert, fakeSpeech, listening, loadDemo } from './harness.mjs';
 
 const { scenario, finish } = await createSuite();
 
@@ -114,7 +114,7 @@ async function eachQuickAddState(page, fn) {
   await page.waitForSelector('#quick-consent:not([hidden])');
   await fn('question', '#quick-consent-title', '#quick-not-now');
   await page.click('#quick-service');
-  await page.waitForSelector('[data-listening]');
+  await listening(page);
   await fn('listening', '#quick-speak', '#quick-hint');
   await page.evaluate(() => window.__voice.open.onerror({ error: 'network' }));
   await page.waitForSelector('#quick-hint.error');
