@@ -117,9 +117,14 @@ the site has their own separate workspace, stored in their own browser on that d
 the host never receives it. Use one address: a different domain, including a host's preview URLs, starts empty.
 
 Safari deletes a site's stored data after 7 days of browser use without a visit
-([WebKit](https://webkit.org/tracking-prevention/)). On iPhone and iPad, add FlowFinance to the Home Screen before you
-enter data: Home Screen apps are exempt. In any browser, clearing site data deletes the workspace, so keep an encrypted
-backup.
+([WebKit](https://webkit.org/tracking-prevention/)); the app warns people there. On iPhone and iPad, add FlowFinance to
+the Home Screen, which is exempt, and use it from there. It
+[starts empty](https://bugs.webkit.org/show_bug.cgi?id=181849), so restore a backup if you already entered data in
+Safari. In any browser, clearing site data deletes the workspace and nobody can recover it, so keep an encrypted backup.
+
+On **Cloudflare Pages**, create a project with
+[Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) and drop in the `v3/` folder. There
+is no build step.
 
 PDF and screenshot import use engines bundled in `v3/vendor/` (pdf.js and Tesseract OCR; see
 [`v3/vendor/README.md`](v3/vendor/README.md)), loaded only when such a file is imported. OCR needs
@@ -182,7 +187,7 @@ npm run fmt:check
 | `npm run serve`               | Serve the repository root (V2) at <http://127.0.0.1:8767/>       |
 | `npm run v3:release`          | Regenerate `v3/sw.js` digests and `v3/SHA256SUMS`                |
 | `npm run test:v3`             | Manifest check and V3 unit tests (`test/v3/*.test.mjs`)          |
-| `npm run test:v3:browser`     | 113 V3 end-to-end scenarios in 8 suites (`test/v3/browser*.mjs`) |
+| `npm run test:v3:browser`     | 115 V3 end-to-end scenarios in 8 suites (`test/v3/browser*.mjs`) |
 | `npm run coverage:v3`         | Browser-suite line coverage per file; lists unrun code in app.js |
 | `npm run test:v2`             | V2 quality, parser stress and security suites (`test/v2/*.py`)   |
 | `npm run test:worker`         | Cloudflare Worker tests                                          |

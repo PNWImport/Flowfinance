@@ -137,8 +137,7 @@
         </header>
         <div id="status" role="status" aria-live="polite"></div>
         <p class="notice">
-          Beta · Your V2 database is untouched. Use synthetic data until release
-          validation is complete.
+          Beta · Use synthetic data until release validation is complete.
         </p>
         <section id="overview" class="page">
           <div class="toolbar">
@@ -148,11 +147,30 @@
               ><input type="checkbox" id="invest-in-nw" /> Include holdings in net worth</label
             ><button id="demo" type="button">Load sample workspace</button>
           </div>
+          <article
+            id="storage-notice"
+            class="signal-strip storage-notice"
+            aria-label="Keep your data safe"
+            hidden
+          >
+            <div>
+              <span class="eyebrow">KEEP YOUR DATA SAFE</span>
+              <h2></h2>
+              <p></p>
+            </div>
+            <div class="storage-notice-actions">
+              <button type="button" data-go="data">Back up</button>
+              <button type="button" id="storage-notice-dismiss">Got it</button>
+            </div>
+          </article>
           <div id="welcome" class="welcome">
             <div>
               <span class="eyebrow">GET STARTED</span>
               <h2>A clearer picture of your money.</h2>
-              <p>Start with an account, import transactions, or explore a sample workspace.</p>
+              <p>
+                Start with an account, import transactions, or explore a sample workspace. Everything
+                you enter stays in this browser on this device.
+              </p>
             </div>
             <button class="primary" data-go="accounts" data-open="account-editor">
               Add your first account</button
@@ -1648,6 +1666,12 @@
           <article>
             <h2>Encrypted V3 backup</h2>
             <p>
+              Your data exists only in this browser on this device. Clearing the site's data deletes it, and
+              nobody can recover it for you, so download a backup regularly. A backup also moves your data to
+              another browser or device.
+            </p>
+            <p id="storage-note" class="storage-note" hidden></p>
+            <p>
               Backups use AES-256-GCM with PBKDF2. Live IndexedDB storage is not encrypted. Restore
               replaces the V3 workspace only, after validation. Keep your passphrase safe.
             </p>
@@ -1678,8 +1702,9 @@
             <p>
               This removes all active V3 ledger records, archived credit data, tax reviews,
               decisions and opportunity records, and the links to your bank sync and statement
-              folder. Export an encrypted backup first. Other tabs refresh when focused. Previously downloaded files, browser backups and V2 records are
-              not removed. This is logical deletion, not guaranteed secure erasure.
+              folder. Export an encrypted backup first. Other tabs refresh when focused. Previously
+              downloaded files, browser backups and V2 records are not removed. This is logical
+              deletion, not guaranteed secure erasure.
             </p>
             <form id="reset-workspace" class="form-grid">
               <label

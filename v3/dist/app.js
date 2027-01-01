@@ -150,6 +150,7 @@ import {
   emptyWorkspace,
 } from './domain.js';
 import { WorkspaceStore, WORKSPACE_DB, deleteDatabase } from './store.js';
+import { showStorageNotice } from './storagenotice.js';
 import { encryptBackup, decryptBackup } from './backup.js';
 import { migrateLegacy } from './migration.js';
 import {
@@ -3332,6 +3333,7 @@ void init()
     renderVaultSettings();
     bindNotifySettings();
     renderNotifySettings();
+    showStorageNotice();
     bindSimplefinSettings();
     renderSimplefinSettings();
     return startupVault();

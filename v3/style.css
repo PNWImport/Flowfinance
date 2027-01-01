@@ -1361,6 +1361,18 @@ main {
   color: var(--muted);
   font-size: 13px;
 }
+.storage-notice,
+.storage-note {
+  border-left: 3px solid var(--amber);
+}
+.storage-note {
+  padding-left: 12px;
+}
+.storage-notice-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
 .budget-alerts {
   border-left: 3px solid #b86e00;
   margin: 0 0 16px;

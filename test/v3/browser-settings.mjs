@@ -399,6 +399,67 @@ await scenario(
   }
 );
 
+// ── Storage notice ──────────────────────────────────────────────────────────
+
+/** Make the engine report itself as Safari on a Mac, on an iPhone, or opened from the Home Screen. */
+async function asApple(
+  page,
+  { touchPoints = 0, installed = false, vendor = 'Apple Computer, Inc.' }
+) {
+  await page.addInitScript(
+    ([v, t, i]) => {
+      const set = (k, value) => Object.defineProperty(navigator, k, { value, configurable: true });
+      set('vendor', v);
+      set('maxTouchPoints', t);
+      set('standalone', i);
+    },
+    [vendor, touchPoints, installed]
+  );
+  await page.reload();
+  await page.waitForSelector('nav button[data-page] svg');
+}
+
+await scenario(
+  'storage notice: an iPhone browser is told to use the Home Screen; "Got it" is remembered, the backup note stays',
+  async (page) => {
+    await asApple(page, { touchPoints: 5 });
+    assert(
+      (await text(page, '#storage-notice h2')) === 'Add FlowFinance to your Home Screen',
+      'title'
+    );
+    assert(await page.isVisible('#storage-notice'), 'not shown on the overview');
+    const y = (sel) => page.locator(sel).evaluate((e) => e.getBoundingClientRect().top);
+    assert(
+      (await y('#storage-notice')) < (await y('#welcome')),
+      'must come before the first account'
+    );
+    await page.click('#storage-notice [data-go=data]');
+    assert(await page.isVisible('#backup-form'), 'Back up does not open the backup form');
+    assert(/starts empty there/.test(await text(page, '#storage-note')), 'no note by the backup');
+    await go(page, 'overview');
+    await page.click('#storage-notice-dismiss');
+    assert(await page.isHidden('#storage-notice'), 'still shown after Got it');
+    await page.reload();
+    await page.waitForSelector('nav button[data-page] svg');
+    assert(await page.isHidden('#storage-notice'), 'shown again after a reload');
+    await go(page, 'data');
+    assert(await page.isVisible('#storage-note'), 'the note by the backup must stay');
+  },
+  { viewport: { width: 375, height: 760 } }
+);
+
+await scenario(
+  'storage notice: not shown from the Home Screen, or in an engine without the 7-day rule',
+  async (page) => {
+    await asApple(page, { touchPoints: 5, installed: true });
+    assert(await page.isHidden('#storage-notice'), 'shown in an installed app');
+    await asApple(page, { vendor: 'Google Inc.' });
+    assert(await page.isHidden('#storage-notice'), 'shown in Chrome');
+    await go(page, 'data');
+    assert(await page.isHidden('#storage-note'), 'backup note shown in Chrome');
+  }
+);
+
 // ── Notifications ───────────────────────────────────────────────────────────
 
 /** Replace window.Notification before the app loads. `mode` is the starting permission, or 'none' for an
