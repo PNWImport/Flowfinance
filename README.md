@@ -48,6 +48,8 @@ Play it on the sample data. Nothing you do there is real.
 
 - **Skip the form.** Say "I spent $150 at Lowe's" and it picks the category and the account, and shows what that does to
   your budget. Then it's **Approve**, **Edit** or **Deny**. Typing works too. English only for now.
+- **It knows your shops.** Almost 2,000 shops and services, from Aldi to Zumiez, get a category the first time you name
+  them. File one differently, and it follows you from then on.
 - **Feed it anything.** CSV, Excel, OFX/QFX, PDF statements, even a photo of one. All of it is read on your device.
   [How importing works](docs/importing.md)
 - **See what's coming.** Budgets with alerts, bills, goals, a cash forecast and what-if stress tests.

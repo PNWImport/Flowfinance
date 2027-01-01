@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The app fills in the amount, the shop, the category, the account and the date, shows what is left in that budget before
   and after, and waits for Approve, Edit or Deny. An unclear amount, shop or date is asked, not guessed. So is a sentence
   about a plan, a debt, a shared bill, a count without a price, another currency, or money in and out at once. English only.
+- V3 Quick add knows almost 2,000 shops and services and about 1,000 everyday things by name, in 25 types. So Lowe's is
+  filed under Home improvement and Netflix under Subscriptions the first time, and "spent 40 on dog food at Target" under
+  Pets. It uses the category you already have for that type, and how you filed a shop before always comes first.
 - V3 Speak uses the browser's own speech recognition: on the device where the browser offers that, and otherwise through
   the browser's speech service, after asking once. In an iPhone Home Screen app it points to the keyboard's microphone.
 - V3 import and bank sync: a purchase added by hand is recognised when the bank's row arrives up to 5 days later under a

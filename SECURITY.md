@@ -50,22 +50,24 @@ account or server holding user data.
 - The offline service worker refuses any asset whose SHA-256 does not match the release manifest.
 - Multi-tab writes use revision checks; a stale tab's write is refused rather than merged.
 - Quick add turns one sentence into a draft on the device. Nothing is saved before Approve, and Approve saves what the
-  card shows. An unclear amount, shop or date is asked. A category or account that was not said is a guess, and the card
-  says where it comes from.
+  card shows. An unclear amount, shop or date is asked, and so is a sentence about a plan, a debt, a shared bill, a count
+  without a price, another currency, or money in and out at once. A category or account that was not said is a guess, and
+  the card says where it comes from: how you filed that shop before, or the list of shops in the app
+  (`v3/dist/starter.js`). Nothing is looked up online.
 - Speak uses the browser's own speech recognition. FlowFinance gets only the words, never the recording, and does not
   keep the sentence. Recognition on the device is used where the browser offers it. Otherwise the browser sends the
   recording to a speech service, and Speak asks before the first time. The answer can be taken back under the button,
   and both ways to delete all data remove it. Listening ends after about 30 seconds at most, and when the user opens
   another page or tab or the app locks. `v3/_headers` allows the microphone to this site only
   (`test/v3/voice.test.mjs`, `test/v3/browser-quickadd.mjs`, `test/v3/csp.test.mjs`).
-- The statement inbox asks for read-only folder access, reads only top-level CSV, TSV, OFX and QFX
-  files of 5 MB or less and PDFs of 20 MB or less, and never writes, moves or uploads them. The
+- The statement inbox asks for read-only folder access, reads only top-level CSV, TSV, Excel (`.xlsx`), OFX
+  and QFX files of 5 MB or less and PDFs of 20 MB or less, and never writes, moves or uploads them. The
   folder handle is kept in its own IndexedDB database, outside workspace data and backups, and
   Forget folder and both ways to delete all data remove it.
 - One-button import never guesses. It is offered only when the account, layout and date order are
   already known from the file or from imports the user confirmed, every row parses, and no row is a
-  trade, a changed bank record or an in-file repeat; PDFs and images always go through row-by-row
-  review. The import is a normal batch that can be rolled back.
+  trade, a changed bank record, an in-file repeat or a look-alike of a transaction already there; PDFs
+  and images always go through row-by-row review. The import is a normal batch that can be rolled back.
 - Files dropped on the page are handled by the same import code and size limits. The drop handler
   stops the browser from navigating away to a dropped file.
 - PDF and image statements are read entirely in the browser with pdf.js (`isEvalSupported: false`)

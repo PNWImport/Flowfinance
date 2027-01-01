@@ -51,6 +51,9 @@ The test server applies `v3/_headers`, so the suites run under the production se
 To test the production build instead of `v3/`, run `npm run v3:build`, then
 `FF_ROOT=v3-prod npm run test:v3:browser`.
 
+The shops, services and everyday things Quick add knows are in `v3/dist/starter.js`, by type. To add one, put its name
+in the right group. `test/v3/starter.test.mjs` then checks that it is read whole, gets its category and stands there once.
+
 Performance notes and the scaling plan: [`docs/v3-performance.md`](docs/v3-performance.md).
 
 ## CI
@@ -79,7 +82,7 @@ Flowfinance/
 ├── v3/                      # V3: deployable as-is
 │   ├── index.html, style.css, sw.js, manifest.webmanifest, _headers, SHA256SUMS
 │   ├── dist/                # ES modules (domain, import, intake, investments, xlsx, backup, ...)
-│   └── vendor/              # pdf.js and Tesseract OCR, unmodified, loaded on demand
+│   └── vendor/              # pdf.js and Tesseract OCR, unmodified, loaded on demand; licences
 ├── mcp/                     # MCP server for local AI models
 ├── worker/                  # Optional Cloudflare AI Worker for V2
 ├── test/
@@ -87,7 +90,7 @@ Flowfinance/
 │   ├── v3/                  # Unit tests, browser scenarios, fixtures, benchmark, test server
 │   ├── worker/              # Worker tests
 │   └── mcp/                 # MCP server tests
-├── scripts/                 # lint-html, v3-release, v3-version, v3-package, screenshots
+├── scripts/                 # lint-html, screenshots, and v3-build, -coverage, -package, -release, -version
 ├── docs/
 │   ├── importing.md         # How to get statements in
 │   ├── deploying.md         # How to host it

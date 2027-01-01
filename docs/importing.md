@@ -1,18 +1,18 @@
 # Getting statements into FlowFinance V3
 
-FlowFinance has no live bank connections and never holds your bank login. You download statements
-from your bank the way you already do, and FlowFinance makes the rest as short as it safely can.
+FlowFinance never holds your bank login. Unless you connect SimpleFIN, you download statements from
+your bank the way you already do, and FlowFinance makes the rest as short as it safely can.
 Everything below happens on your device; no file is uploaded.
 
 ## What it can read
 
-| File                         | How it is read                                              | How much checking it needs                        |
-| ---------------------------- | ----------------------------------------------------------- | ------------------------------------------------- |
-| **OFX / QFX**                | Exactly, including the bank's own transaction IDs           | Least. Often labelled Quicken, Money, Web Connect |
-| **CSV / TSV**                | By column. Chase, Bank of America, Mint, Robinhood built in | Columns once per bank, then none                  |
-| **Excel (.xlsx)**            | First sheet, like a CSV. Date cells are read exactly        | Columns once per bank, then none                  |
-| **PDF with selectable text** | From the PDF's text                                         | Every row is shown for review                     |
-| **Scanned PDF, screenshot**  | On-device text recognition (OCR)                            | Every row; unclear ones are not selected          |
+| File                         | How it is read                                           | How much checking it needs                        |
+| ---------------------------- | -------------------------------------------------------- | ------------------------------------------------- |
+| **OFX / QFX**                | Exactly, including the bank's own transaction IDs        | Least. Often labelled Quicken, Money, Web Connect |
+| **CSV / TSV**                | By column. [13 banks and apps](#banks-it-knows) built in | Columns once per bank, then none                  |
+| **Excel (.xlsx)**            | First sheet, like a CSV. Date cells are read exactly     | Columns once per bank, then none                  |
+| **PDF with selectable text** | From the PDF's text                                      | Every row is shown for review                     |
+| **Scanned PDF, screenshot**  | On-device text recognition (OCR)                         | Every row; unclear ones are not selected          |
 
 Limits: 5 MB for CSV, TSV, Excel, OFX and QFX; 20 MB for PDFs and images; 30 PDF pages, of which 10 may
 be scanned. Old `.xls` workbooks and password-protected workbooks cannot be read: save as `.xlsx`
@@ -21,6 +21,25 @@ or CSV.
 If your bank offers OFX or QFX, use it. It carries the account number and a stable ID for each
 transaction, so FlowFinance can tell which account a file belongs to and which transactions it has
 seen before without guessing.
+
+## Banks it knows
+
+The columns of these CSV exports are built in, so you don't fill them in yourself:
+
+- **Checking and credit card:** Bank of America, Capital One, Chase, Wells Fargo
+- **One layout each:** Ally, Citibank, Fidelity, PNC, Schwab checking, SoFi, USAA
+- **Brokerage:** Robinhood, Schwab
+- **Other apps:** Mint
+
+Any other bank works too: you pick the columns once. Banks change their exports now and then, and these layouts were
+tested with made-up files, so look at the preview the first time.
+
+A file needs a line with the column names at the top. Wells Fargo's checking export usually comes without one. Open the
+file in a text editor and add this as the first line:
+
+```
+date,amount,asterisk,check number,description
+```
 
 ## Three ways to hand a file over
 
@@ -56,6 +75,9 @@ When all of that is known and every row reads cleanly, the inbox and the Overvie
 **Import N transactions**. One click imports the new rows, leaves out the ones already in your
 ledger and tells you how many. **Undo import** sits next to the file.
 
+When a file brings nothing new, because all of it is already in your ledger, the button says **Mark as imported**
+instead. It settles the file without adding anything.
+
 ## Purchases you already added yourself
 
 A purchase you added with Quick add, or in the form, counts once. When the bank's row for it arrives, from a file or
@@ -63,7 +85,8 @@ from bank sync, FlowFinance looks for the same account, the same amount, a date 
 it, and the same shop under the bank's longer name ("LOWE'S #1234 SEATTLE WA" for "Lowe's").
 
 - **All of it fits:** the row is left out, and your own entry stays as you wrote it. The preview says which entry the
-  row stands for. Tick the row if it was a second purchase.
+  row stands for. Tick the row if it was a second purchase. Several equal purchases at one shop are paired one to one:
+  three bank rows and two entries of yours leave one row to import.
 - **Only the name is different:** nothing is decided for you. In a file, one-button import stops, and the preview points
   to the entry and leaves the row unticked. With bank sync, both are kept and the report names them, so you can delete
   one.
@@ -91,6 +114,9 @@ A Robinhood activity export is recognised. Deposits, dividends, interest and fee
 transactions as usual. Buys and sells are not spending or income, so they are not selected as cash
 rows; they are recorded on the **Investments** page as holdings instead. Importing an overlapping
 export does not double a position, and rolling back the import removes its trades.
+
+A Schwab brokerage export is recognised too, but its buys and sells are only listed, not recorded: add them on the
+Investments page. Everything else in it imports as cash transactions.
 
 For any other broker, record trades by hand on the Investments page.
 

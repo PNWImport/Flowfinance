@@ -1,5 +1,6 @@
 import { CURRENCIES, budgetRows, dayGap, dayShift, minor } from './domain.js';
 import { sameName } from './handmatch.js';
+import { GROUPS, listed, notCounted, starterGroup } from './starter.js';
 
 /**
  * Turns one spoken or typed sentence ("I spent $150 at Lowe's yesterday") into a draft transaction. Plain rules for
@@ -7,73 +8,10 @@ import { sameName } from './handmatch.js';
  * says so, rather than guess. Nothing is saved until the user approves the draft.
  */
 
-// ── Starter categories ────────────────────────────────────────────────────────
-// Each group: category names, best first (the first one the user already has is used), then the words that suggest it.
-const GROUPS = [
-  [
-    ['Groceries', 'Food', 'Supermarket'],
-    'groceries|grocery|supermarket|7 eleven|safeway|kroger|costco|sams club|trader joes|whole foods|aldi|lidl|publix|winco|fred meyer|albertsons|heb|wegmans|food lion|sprouts|meijer|instacart|tesco|sainsburys|asda|food',
-  ],
-  [
-    ['Dining', 'Dining out', 'Restaurants', 'Eating out', 'Food'],
-    'restaurant|diner|bakery|lunch|dinner|breakfast|brunch|pizza|takeout|take out|coffee|cafe|burger|taco|sushi|drink|beer|bar|starbucks|dunkin|mcdonalds|chipotle|subway|burger king|taco bell|wendys|chick fil a|panera|dominos|olive garden|chilis|dennys|ihop|panda express|jack in the box|in n out|five guys|tgi fridays|ruby tuesday|on the border|doordash|uber eats|grubhub',
-  ],
-  [
-    ['Gas', 'Fuel', 'Transportation', 'Transport', 'Auto', 'Car'],
-    'gas|gas station|fuel|petrol|diesel|filled up|shell|chevron|exxon|mobil|texaco|arco|sunoco|valero|circle k|76',
-  ],
-  [
-    ['Transportation', 'Transport', 'Travel'],
-    'uber|lyft|taxi|cab|bus|train|metro|parking|toll|ferry|speeding ticket|parking ticket|traffic ticket',
-  ],
-  [
-    ['Auto', 'Car', 'Transportation', 'Transport'],
-    'oil change|tire|car wash|mechanic|autozone|oreilly|napa|jiffy lube|car repair',
-  ],
-  [
-    ['Home improvement', 'Home', 'House', 'Household'],
-    'lowes|home depot|ace hardware|menards|true value|harbor freight|hardware|lumber|paint|tools|plumber|electrician',
-  ],
-  [
-    ['Household', 'Home', 'House', 'Shopping'],
-    'ikea|furniture|cleaning supplies|home goods|homegoods|wayfair|wine glasses|drinking glasses',
-  ],
-  [['Housing', 'Rent', 'Mortgage', 'Home'], 'rent|mortgage|landlord|hoa'],
-  [
-    ['Utilities', 'Bills'],
-    'electric bill|electricity|power bill|water bill|gas bill|internet|wifi|phone bill|cell phone|comcast|xfinity|verizon|t mobile|at&t|trash|garbage',
-  ],
-  [
-    ['Subscriptions', 'Entertainment'],
-    'subscription|netflix|spotify|hulu|disney plus|youtube premium|icloud|audible|patreon',
-  ],
-  [
-    ['Health', 'Medical', 'Healthcare', 'Pharmacy'],
-    'doctor|dentist|pharmacy|prescription|medicine|copay|hospital|cvs|walgreens|rite aid|glasses',
-  ],
-  [['Fitness', 'Gym', 'Health'], 'gym|planet fitness|yoga'],
-  [['Pets', 'Pet care'], 'vet|petco|petsmart|chewy|dog food|cat food|pet food|groomer'],
-  [['Personal care', 'Health'], 'haircut|barber|salon|nails|makeup'],
-  [
-    ['Shopping', 'Household'],
-    'amazon|walmart|target|best buy|ebay|etsy|temu|tj maxx|marshalls|kohls|macys|old navy|barnes and noble|forever 21|under armour|dollar tree|dollar general|family dollar|dollar store|clothes|clothing|shoes|shirt|jacket|book',
-  ],
-  [
-    ['Entertainment', 'Fun'],
-    'movie|cinema|concert|ticket|game|steam|bowling|arcade|chuck e cheese|dave & busters|show',
-  ],
-  [
-    ['Travel', 'Vacation'],
-    'hotel|motel|motel 6|super 8|airbnb|flight|airline|plane ticket|rental car|rent a car|car rental',
-  ],
-  [['Insurance'], 'insurance|geico|state farm|progressive'],
-  [['Childcare', 'Kids'], 'daycare|babysitter|diapers'],
-  [['Education'], 'tuition|textbook|school supplies|course'],
-  [['Gifts', 'Giving'], 'gift|donation|donated|charity'],
-];
-const KNOWN_WORDS = new Set(GROUPS.flatMap(([, words]) => words.split('|')));
-/** Stores that sell everything: there, what was bought says more than where. */
-const GENERAL = new Set(['Groceries', 'Shopping']);
+/** Places that sell all sorts of things: there, what was bought says more than where. */
+const GENERAL = new Set(['Groceries', 'Shopping', 'Clothing', 'Gas', 'Health']);
+/** What comes on top of a price. At a known shop it does not say what was bought: "60 at Target before tax". */
+const ON_TOP = new Set(['Taxes', 'Shipping', 'Fees']);
 const SALARY = ['Salary', 'Paycheck', 'Wages', 'Income'];
 
 // ── Words ─────────────────────────────────────────────────────────────────────
@@ -142,16 +80,11 @@ const tidy = (s) =>
 
 // ── Names that look like something else ───────────────────────────────────────
 // "Forever 21" is not an amount and "Ruby Tuesday" is not a day, so these are set aside before anything is read.
+const PAID_AT = '(?<=(?:^|\\b(?:at|from|paid|to) )(?:the )?)';
+const NOT_MONEY = '(?!\\s*(?:dollars?|bucks?|cents?|euros?|pounds?|percent|%))';
 const NAMES = [
   ['7-Eleven', '(?:7|seven)[\\s-]+(?:11|eleven)'],
-  ['Five Guys', '(?:5|five) guys'],
-  ['Forever 21', 'forever (?:21|twenty[\\s-]?one)'],
-  ['Motel 6', 'motel (?:6|six)'],
-  ['Super 8', 'super (?:8|eight)'],
-  ['Pier 1', 'pier (?:1|one)'],
-  ['Big 5', 'big (?:5|five)'],
   ['Century 21', 'century (?:21|twenty[\\s-]?one)'],
-  ['99 Ranch', '(?:99|ninety[\\s-]?nine) ranch'],
   ['99 Cents Only', '(?:99|ninety[\\s-]?nine) cents? (?:only|store)(?: store)?'],
   ['Dollar Tree', 'dollar tree'],
   ['Dollar General', 'dollar general'],
@@ -160,19 +93,18 @@ const NAMES = [
   ['Under Armour', 'under armou?r'],
   ['Ruby Tuesday', 'ruby tuesdays?'],
   ['TGI Fridays', "(?:tgi|t\\.g\\.i\\.) ?friday['’]?s?"],
+  ['Tuesday Morning', `${PAID_AT}tuesday morning`],
   ['Black Friday', 'black friday'],
+  ['March of Dimes', 'march of dimes'],
   ['On the Border', 'on the border'],
+  ['On the Run', `${PAID_AT}on the run`],
+  ['Dash In', `${PAID_AT}dash in`],
+  ['Take 5', `${PAID_AT}take (?:5|five)(?! (?:off|from|out|percent))${NOT_MONEY}`],
   ['Cash App', 'cash app'],
   ['HelloFresh', 'hello ?fresh'],
   ['Cost Plus', 'cost plus'],
   ['Pick ’n Save', "pick ['’]?n['’]? save"],
-  ['Five Below', '(?:5|five) below'],
-  ['Six Flags', '(?:6|six) flags'],
-  ['Four Seasons', '(?:4|four) seasons'],
-  ['One Medical', '(?:1|one) medical'],
-  ['Two Men and a Truck', '(?:2|two) men and a truck'],
   ['Ten Thousand Villages', '(?:10,?000|ten thousand) villages'],
-  ['Phillips 66', 'phillips (?:66|sixty[\\s-]?six)'],
   ['24/7', '(?<!\\bon )24/7'],
   ['In-N-Out', "in[\\s-]+(?:n|['’]n['’])[\\s-]+out|(?<=\\bat )in (?:and|&) out"],
   [
@@ -180,14 +112,42 @@ const NAMES = [
     '(?<=\\bat )(?:76|seventy[\\s-]?six)(?!\\s*(?:[%:.,]?\\d|dollars?|bucks?|cents?|euros?|pounds?))',
   ],
 ];
+/** A number the way it is written or said: 24 is "24", "twenty four" or "twenty-four". */
+const eitherWay = (n) => {
+  const words = [...Object.keys(UNITS), ...Object.keys(TENS)],
+    say = (i) =>
+      i < 20
+        ? words[i]
+        : words[18 + Math.floor(i / 10)] + (i % 10 ? `[\\s-]?${words[i % 10]}` : ''),
+    rest = n % 100 ? `(?: and)? ?${say(n % 100)}` : '';
+  return `(?:${n}|${n < 100 ? say(n) : `${say(Math.floor(n / 100))}(?: hundred)?${rest}`})`;
+};
+// Built-in shops with a number or a small word in their name: "24 Hour Fitness", "Toys R Us", "Rooms To Go".
+const ODD = new RegExp(
+  `\\d|\\b(?:${NUMBER_WORD}|for|with|to|at|us|no|we|buy|cost|dollar|today|drive-in)\\b`,
+  'i'
+);
+for (const name of new Set(GROUPS.flatMap(({ shops }) => listed(shops))))
+  if (ODD.test(name) && name !== '76' && !NAMES.some(([known]) => key(known) === key(name)))
+    NAMES.push([
+      name,
+      name
+        .match(/\d+|[^\s\d-]+/g)
+        .map((part) => {
+          const n = /^\d/.test(part)
+            ? +part
+            : (UNITS[part.toLowerCase()] ?? TENS[part.toLowerCase()]);
+          return n === undefined ? escaped(part).replace('&', '(?:&|and)') : eitherWay(n);
+        })
+        .join('[\\s-]*') + (/(?:\d|\bone)$/i.test(name) ? NOT_MONEY : ''),
+    ]);
 const MARK = 'qzname';
 const markOf = (i) => MARK + String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26));
-const setAside = (text) =>
-  NAMES.reduce(
-    (t, [, pattern], i) =>
-      t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, 'giu'), markOf(i)),
-    text
-  );
+const SET_ASIDE = NAMES.map(([, pattern], i) => [
+  new RegExp(`(?<![\\p{L}\\p{N}$€£])(?:${pattern})(?![\\p{L}\\p{N}])`, 'giu'),
+  markOf(i),
+]);
+const setAside = (text) => SET_ASIDE.reduce((t, [pattern, mark]) => t.replace(pattern, mark), text);
 const putBack = (text) =>
   text.replace(
     new RegExp(`${MARK}[a-z]{2}`, 'gi'),
@@ -398,13 +358,19 @@ const digits = (text) =>
     const sum = addUp(words);
     return sum === undefined ? run.split(/[\s-]+/).join('~') : String(sum);
   });
-/** "two and a half thousand" → "2.5 thousand", "2 grand" → "2 thousand", "a dollar and a half" → "1.5 dollars". */
+/** "two and a half thousand" → "2.5 thousand", "half a grand" → "500", "a dollar and a half" → "1.5 dollars". */
 const HALVES = new RegExp(
   `(?<![\\p{L}\\p{N}.,])((?:(?:${Object.keys(TENS).join('|')})[\\s-])?(?:${NUMBER_WORD})|\\d{1,3}) and a half(?! (?:hours?|hrs?|minutes?|days?|weeks?|months?|years?|miles?)\\b)`,
   'giu'
 );
 const spoken = (text) =>
   text
+    .replace(/(?<!\p{L})half an? (hundred|thousand|grand)(?!\p{L})/giu, (_, n) =>
+      /^h/i.test(n) ? '50' : '500'
+    )
+    .replace(/(?<!\p{L})(?:an?|one) (hundred|thousand|grand) and a half(?!\p{L})/giu, (_, n) =>
+      /^h/i.test(n) ? '150' : '1500'
+    )
     .replace(HALVES, (_, n) => `${/^\d/.test(n) ? n : addUp(n.toLowerCase().split(/[\s-]+/))}.5`)
     .replace(
       /(?<![\p{L}\p{N}])(an?|one|\d+) (dollar|buck|euro|pound)s? and a half(?!\p{L})/giu,
@@ -572,7 +538,7 @@ function readAmount(text) {
     counts(b) &&
     !b[2] &&
     /^\d+$/.test(b[1]) &&
-    !KNOWN_WORDS.has(plain(next(b))) &&
+    !notCounted(text.slice(b.index + b[0].length)) &&
     !/^(?:cash|back|change|extra|total|even|stimulus|checks?|cheques?|bonus|paycheck|refund)$/i.test(
       next(b)
     ) &&
@@ -719,7 +685,7 @@ const DONE = any(
 const TRAILING = new RegExp(
   `(?:^|\\s)(?:${any(
     'for, on, at, from, to, of, in, by, with, and, or, then, please, thanks, thank you, of course, it, me, us, there, here, was, were, is, came, came to, ran, set me back, total, a total, so, i, we, no, another, including, tipped, refunded, reimbursed'
-  )}|but(?: (?:i|we))?(?: (?:only|just))?|(?:and |then )?(?:${DONE})(?: (?:it|that|this))?)$`,
+  )}|but(?: (?:i|we))?(?: (?:only|just))?|(?:and |then )?(?<!\\b(?:service|interest|finance|bank|cover) )(?:${DONE})(?: (?:it|that|this))?)$`,
   'i'
 );
 const EMPTY_ITEM = new RegExp(
@@ -753,16 +719,16 @@ const titled = (s, all) =>
       : word.replace(/^\p{Ll}/u, (c) => c.toLocaleUpperCase('en-US'))
   );
 const SOMEWHERE =
-  /^(?:work|home|school|office|store|mall|airport|park|beach|hospital|house|shop)$/i;
+  /^(?:work|home|school|office|store|mall|airport|park|beach|hospital|house|shop|vacation)$/i;
 const RIDE = /^(?:uber|lyft|taxi|cab|bus|train|flight|ferry|plane)\b/i;
 const ONLINE =
-  'on (?=(?:amazon|ebay|etsy|temu|steam|doordash|uber eats|grubhub|instacart|airbnb|expedia|ticketmaster)\\b)';
+  'on (?=(?:amazon|ebay|etsy|temu|shein|aliexpress|zappos|poshmark|depop|mercari|offerup|wayfair|chewy|steam|doordash|uber eats|grubhub|instacart|airbnb|vrbo|expedia|priceline|ticketmaster|stubhub|facebook marketplace|craigslist)\\b)';
 /** Splits "groceries at Safeway for the week" into the merchant and what was bought. */
 function whereAndWhat(text, toOrBy) {
   const at = new RegExp(`(?:^|\\s)(?:(?:at|from|@${toOrBy})\\s+|${ONLINE})(.+)$`, 'i').exec(text);
   const before = phrase(at ? text.slice(0, at.index) : text);
   const split = (s) =>
-    /^(.+?)(?:(?<!\b(?:[a-z]|st|dr|mr|mrs|ms|jr|no))[.;!?]+\s+|,\s+|\s+(?=(?:for(?! \d\s*(?:$|[,.;!?]|(?:at|on|from|with)\b))|on|with|because|since|after|before|while|when|during)\s|(?:and|then|where|but|so) (?:(?:i|we) )?(?:spent|bought|got|paid|picked up|grabbed|ordered|had|returned)\b))(.+)$/i.exec(
+    /^(.+?)(?:(?<!\b(?:[a-z]|st|dr|mr|mrs|ms|jr|no))[.;!?]+\s+|,\s+|\s+(?=(?:for(?! \d\s*(?:$|[,.;!?]|(?:at|on|from|with)\b))|on|with|because|since|after|before|while|when|during)\s|(?:and|then|where|but|so) (?:(?:i|we) )?(?:spent|bought|got|paid|picked up|grabbed|ordered|had|returned|used)\b))(.+)$/i.exec(
       s
     );
   const item = (s) => {
@@ -780,7 +746,7 @@ function whereAndWhat(text, toOrBy) {
     place = placeName(parts ? parts[1] : at[1]),
     what = (parts && item(parts[2])) || item(before);
   return SOMEWHERE.test(place) && what
-    ? { name: what, note: `At ${place.toLowerCase()}` }
+    ? { name: what, note: `${/^\s*from/i.test(at[0]) ? 'From' : 'At'} ${place.toLowerCase()}` }
     : { name: titled(place, true), note: what };
 }
 
@@ -1079,23 +1045,14 @@ function moneyMove(said, accounts, paidCard) {
 }
 
 // ── Category ──────────────────────────────────────────────────────────────────
-function starterGroup(text) {
-  const padded = ` ${plain(text)} `;
-  let best;
-  for (const [names, words] of GROUPS)
-    for (const word of words.split('|'))
-      if (
-        (padded.includes(` ${word} `) || padded.includes(` ${word}s `)) &&
-        word.length > (best?.word.length ?? 0)
-      )
-        best = { names, word };
-  return best;
-}
 const isDefault = (e) =>
   e.category === 'Uncategorized' || (e.kind === 'income' && e.category === 'Income');
 /** The same merchant, and not one of another sort that starts alike: "Uber" is not "UBER EATS". */
 const sameShop = (name, bank) =>
-  sameName(name, bank) && (starterGroup(name)?.names ?? 0) === (starterGroup(bank)?.names ?? 0);
+  sameName(name, bank) &&
+  // A bank puts the store's number and its city behind the name, and "BELLAS 0412 ORANGE CA" sells no oranges.
+  starterGroup(name)?.names ===
+    starterGroup(bank.replace(/(?<=\p{L}.*)[\s#*]+\d{3,}.*$/u, ''))?.names;
 /** How the user filed this merchant before: the most used category, the latest one on a tie. */
 function fromHistory(w, kind, name) {
   const counts = new Map(),
@@ -1122,8 +1079,8 @@ function pickCategory(w, read) {
     const one = (s) => key(s).replace(/ies$/, 'y').replace(/s$/, ''), // "grocery" is "Groceries"
       said = one(read.category),
       exact = used.get(key(read.category)) ?? [...used.values()].find((c) => one(c) === said),
-      group = GROUPS.find(([names]) => one(names[0]) === said);
-    return { category: exact ?? (group ? mine(group[0]) : read.category), why: 'you said so' };
+      group = GROUPS.find(({ names }) => one(names[0]) === said);
+    return { category: exact ?? (group ? mine(group.names) : read.category), why: 'you said so' };
   }
   if (read.kind === 'income') {
     const past = fromHistory(w, 'income', read.description);
@@ -1133,21 +1090,21 @@ function pickCategory(w, read) {
       : { category: 'Income', why: 'a guess' };
   }
   const shop = starterGroup(read.description),
-    thing = starterGroup(read.note),
+    // A place or a gift card that was used is not what was bought.
+    thing = /^(?:at|from|used) /i.test(read.note)
+      ? undefined
+      : starterGroup(read.note, { shop: false }),
     past = fromHistory(w, 'expense', read.description);
   const guess = (group, from) => ({ category: mine(group.names), why: `a guess from “${from}”` });
-  // At a store that sells everything, the thing bought decides: a gift from Target, gas at Costco. Coffee or beer from
-  // a supermarket is still groceries.
-  if (
-    thing &&
-    (shop ? GENERAL.has(shop.names[0]) : !past) &&
-    !(
-      shop?.names[0] === 'Groceries' &&
-      thing.names[0] === 'Dining' &&
-      !/^(?:lunch|dinner|breakfast|brunch|take ?out)$/.test(thing.word)
-    )
-  )
-    return guess(thing, read.note);
+  // At a store that sells everything, the thing bought decides: a gift from Target, gas at Costco. Something to eat or
+  // drink decides anywhere, but coffee or beer from a supermarket is still groceries.
+  const [where, what] = [shop?.names[0], thing?.names[0]];
+  const decides =
+    what === 'Dining'
+      ? where !== 'Groceries' ||
+        /^(?:lunch|dinner|breakfast|brunch|supper|takeout)$/.test(thing.word)
+      : GENERAL.has(where) && !ON_TOP.has(what);
+  if (thing && (shop ? decides && what !== where : !past)) return guess(thing, read.note);
   if (past) return { category: past.category, why: 'how you filed it before' };
   if (shop) return guess(shop, read.description);
   return { category: 'Uncategorized', why: 'not recognised' };

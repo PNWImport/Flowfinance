@@ -17,7 +17,7 @@ At 5,000 transactions: search 287 → 62 ms, save 439 → 183 ms, cold start 519
 
 ## What was slow, and why
 
-1. **Every action re-rendered all 14 pages.** One `render()` rebuilt every page's DOM and re-ran every
+1. **Every action re-rendered every page**, 14 at the time. One `render()` rebuilt every page's DOM and re-ran every
    page's analysis on each keystroke, filter change, page turn and save, including 13 hidden pages.
 2. **Hidden-page analyses dominated.** Per render at 50k entries (unthrottled): transfer matching
    ~160 ms (seven `Date` round-trips per expense), statement registry ~85 ms (ledger scan per account

@@ -83,9 +83,9 @@ Add your Worker URL to the app (see client integration below).
 
 ## Free Tier Limits
 
-- **10,000 neurons/day** - roughly 100-300 requests
-- **No credit card required**
-- **Global edge deployment** - fast everywhere
+- **10,000 neurons a day at no charge**, on the free and the paid Workers plan
+- How many requests that covers depends on the model and on how much text goes in and out. Each answer is capped at 400
+  tokens (`max_tokens` in `src/index.js`).
 
 ## API Usage
 
@@ -165,10 +165,5 @@ For local testing, set `ALLOWED_ORIGIN = "*"` in wrangler.toml.
 
 ## Cost
 
-**$0** - Workers AI free tier is sufficient for personal use.
-
-If you exceed free tier:
-
-- Workers AI: $0.011 per 1,000 neurons
-- Typical request: ~30-50 neurons
-- 1,000 requests ≈ $0.50
+Nothing within the free allowance. Beyond it, Workers AI needs the paid Workers plan and costs $0.011 per 1,000 neurons.
+Cloudflare lists the rate of each model under [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/).

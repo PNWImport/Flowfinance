@@ -12,11 +12,21 @@ run `node scripts/v3-release.mjs`.
 | `tesseract/tesseract-core-simd-lstm.wasm.js` | `tesseract.js-core@7.0.0` | Apache-2.0 (`tesseract/LICENSE-tesseract.js-core`) |
 | `tesseract/eng.traineddata.gz` | `@tesseract.js-data/eng@1.0.0` `4.0.0_best_int/` | MIT package; model from tesseract-ocr/tessdata (Apache-2.0) |
 
+## Data
+
+`dist/starter.js`, the list Quick add guesses a category from, holds about 1,900 shop and service
+names and 1,000 everyday things. Most shops were picked with `name-suggestion-index@9.1.20261231`
+(BSD-3-Clause, `name-suggestion-index/LICENSE.md`), OpenStreetMap's list of brands by type and
+country. The rest was written by hand. Nothing is looked up while the app runs.
+
+## Security
+
 The OCR worker needs `'wasm-unsafe-eval'`; `v3/_headers` grants it to `/vendor/tesseract/*` only.
 
 ## SHA-256
 
 ```
+dbe5a83dc796d22a025b0a8c230046092e5bf75ed5093076ec566b51882ac51b  ./name-suggestion-index/LICENSE.md
 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594  ./pdfjs/LICENSE
 3a88402882cfa3e7e72c2c9b5149f52f0f88baf1c5b62aa11a41abdbc2072440  ./pdfjs/pdf.min.mjs
 1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa  ./pdfjs/pdf.worker.min.mjs

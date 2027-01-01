@@ -338,7 +338,7 @@ test('direction: money that came in is never logged as spending', () => {
       ['I got paid, so I bought dinner for 40 dollars', 'expense 40.00 Dinner'],
       [
         'I returned from vacation and bought groceries for 50 dollars',
-        'expense 50.00 Vacation (Groceries)',
+        'expense 50.00 Groceries (From vacation)',
       ],
       ["I got back from Lowe's, spent 40", "expense 40.00 Lowe's"],
       ['I venmoed John 40 for pizza', 'expense 40.00 John (Pizza)'],
