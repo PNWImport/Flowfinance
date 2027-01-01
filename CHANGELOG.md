@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- README rewritten for the current app, with a short guided run through the sample data. Setup, testing and releasing
+  moved to `CONTRIBUTING.md`, and hosting to `docs/deploying.md`.
+
 ## [3.0.0-beta.1] - 2027-01-01
 
 The first numbered V3 version. It covers everything since 1.1.0: the V3 app, its tests and its release tooling. It is a
