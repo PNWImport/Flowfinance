@@ -180,7 +180,133 @@ test('what and where: the merchant is the name, what was bought is the note', ()
   );
   assert.deepEqual(asked('spent $30'), ['description']);
   assert.deepEqual(asked('hello'), ['amount', 'description']);
-  assert.deepEqual(asked('paid 40 for 2'), ['amount', 'description']);
+  assert.deepEqual(asked('paid 40 for 2'), ['description']);
+});
+
+test('amounts: a second number, a count, a unit price or a share is asked, never picked', () => {
+  const amounts = (sentences, problem) => {
+    for (const sentence of sentences) {
+      const d = draft(sentence);
+      assert.equal(d.entry.amountMinor, undefined, sentence);
+      assert.match(d.problems[0].text, problem, sentence);
+      assert.equal(d.problems[0].field, 'amount', sentence);
+    }
+  };
+  amounts(
+    [
+      'I spent 45 at Safeway with a $5 coupon',
+      'I spent 54 at Olive Garden including a $9 tip',
+      'I spent 45 at Olive Garden and tipped $10',
+      'I paid 500 down on a $20,000 car',
+      'I paid 500 of my $2,000 rent',
+      'spent 20 to 30 dollars at Target',
+      'dinner was $120 but I only paid 40',
+      'I spent 40 dollars at Target I mean 45',
+      'I spent $40 at Target, scratch that, 50',
+      'spent 40 make that 50 at Target',
+      'I spent $50 on gas and another 20 on snacks at Shell',
+      'I paid 60 dollars and 12 for parking',
+      'dinner for four at Olive Garden 120',
+      'tickets for two at AMC 30',
+      'got 2 shirts 40',
+    ],
+    /more than one amount/
+  );
+  amounts(
+    ['I got 3 shirts from Target', 'bought 2 pizzas', '3 coffees at Starbucks', 'dinner for two'],
+    /how many, not what it cost/
+  );
+  amounts(
+    [
+      '4 tickets at $15',
+      'the hotel was 120 dollars a night for 2 nights',
+      'I bought 3 shirts for 20 dollars per shirt',
+      '2 beers at 6 dollars each',
+    ],
+    /a price for each/
+  );
+  amounts(
+    ['I paid half of a 60 dollar dinner', 'split a $60 dinner with John', 'we split the bill, $80'],
+    /shared bill/
+  );
+  amounts(
+    [
+      'I spent a couple hundred bucks at Ikea',
+      'several hundred dollars at Best Buy',
+      'delete the last one',
+    ],
+    /did not catch the amount/
+  );
+  amounts(['I spent 45 at Olive Garden plus a $10 tip'], /plus something more/);
+  // and the same words when the amount is clear
+  each(
+    [
+      ['I spent 2 grand on a couch', 'expense 2000.00 Couch'],
+      ['I spent two and a half thousand dollars on a laptop', 'expense 2500.00 Laptop'],
+      ['I spent five and a half dollars on a coffee', 'expense 5.50 Coffee'],
+      ['a dollar and a half for gum', 'expense 1.50 Gum'],
+      ['50 cents for gum', 'expense 0.50 Gum'],
+      ['I got four tires from Costco for $600', 'expense 600.00 Costco (4 tires)'],
+      ['got 2 shirts for 40 at Target', 'expense 40.00 Target (2 shirts)'],
+      [
+        'I spent $120 on dinner for four at Olive Garden',
+        'expense 120.00 Olive Garden (Dinner for 4)',
+      ],
+      ['I spent 45 on dinner for two', 'expense 45.00 Dinner for 2'],
+      ['bought a $20 gift card at Target', 'expense 20.00 Target (Gift card)'],
+      ['5 Starbucks', 'expense 5.00 Starbucks'],
+      ['I paid 9.99 a month for Spotify', 'expense 9.99 Spotify'],
+      ['my share of dinner was 30 dollars', 'expense 30.00 Share of dinner'],
+      ["spent $150 at Lowe's for 3 gallons of paint", "expense 150.00 Lowe's (3 gallons of paint)"],
+    ],
+    said
+  );
+  for (const sentence of ['I spent 45 on dinner for two', 'my share of dinner was 30 dollars'])
+    assert.deepEqual(asked(sentence), [], sentence);
+});
+
+test('said, but not spent: plans, debts, bills and negations ask when it happened', () => {
+  for (const sentence of [
+    "I didn't spend 20 dollars at Target",
+    'I was going to spend 50 dollars at Target',
+    'I need to pay 90 dollars to the dentist',
+    'should I buy a jacket for 60 dollars',
+    'I almost bought a TV for 400 dollars',
+    'John owes me 50 dollars',
+    'rent is due, 1200 dollars',
+    'I received a bill from the dentist for $90',
+    'my card was declined at Target for 40 dollars',
+  ]) {
+    const d = draft(sentence);
+    assert.match(d.problems[0].text, /not happened, or not yet/, sentence);
+    assert.equal(d.entry.date, undefined, sentence);
+  }
+  each(
+    [
+      ['can you add 20 dollars at Target', 'expense 20.00 Target'],
+      ['I forgot to log 20 dollars at Target', 'expense 20.00 Target'],
+      ['I had to pay 90 dollars to the dentist', 'expense 90.00 Dentist'],
+      ['ended up spending 50 dollars at Target', 'expense 50.00 Target'],
+    ],
+    (sentence) => (assert.deepEqual(asked(sentence), [], sentence), said(sentence))
+  );
+});
+
+test('names: shops whose names hold small words or numbers come back whole', () => {
+  each(
+    [
+      ['spent 20 at New Balance', 'expense 20.00 New Balance'],
+      ['paid Just Tires 20', 'expense 20.00 Just Tires'],
+      ['paid No Frills 20', 'expense 20.00 No Frills'],
+      ['paid AT&T 85 dollars', 'expense 85.00 AT&T'],
+      ['spent 20 at Five Below', 'expense 20.00 Five Below'],
+      ['spent 20 at seven springs', 'expense 20.00 Seven Springs'],
+      ['spent 20 at two men and a truck', 'expense 20.00 Two Men and a Truck'],
+      ['spent 30 at 24/7 Fitness', 'expense 30.00 24/7 Fitness'],
+      ['spent 20 at Phillips 66', 'expense 20.00 Phillips 66'],
+    ],
+    (sentence) => (assert.deepEqual(asked(sentence), [], sentence), said(sentence))
+  );
 });
 
 test('direction: money that came in is never logged as spending', () => {
@@ -194,14 +320,26 @@ test('direction: money that came in is never logged as spending', () => {
       ['got 50 bucks from grandma for my birthday', 'income 50.00 Grandma (Birthday)'],
       ['sold my old bike for 200', 'income 200.00 Sold my old bike'],
       ['tax refund 800', 'income 800.00 Tax refund'],
-      ['won 50 on a scratch ticket', 'income 50.00 Won (Scratch ticket)'],
+      ['won 50 on a scratch ticket', 'income 50.00 Scratch ticket'],
       ['John paid me back 20', 'refund 20.00 John'],
       ['got paid back 20 by John', 'refund 20.00 John'],
       ["I got $20 back from Lowe's", "refund 20.00 Lowe's"],
       ['got a refund of 30 from Amazon', 'refund 30.00 Amazon'],
       ['returned a drill to Home Depot for $89.99', 'refund 89.99 Home Depot (Drill)'],
       ['got 12 cash back', 'refund 12.00 Cash back'],
+      ['got back 60 dollars from Target', 'refund 60.00 Target'],
+      ['John paid back 50 dollars', 'refund 50.00 John'],
+      ['I was paid 500 for the gig', 'income 500.00 Gig'],
+      ['got a 1200 dollar stimulus check', 'income 1200.00 Stimulus check'],
       // and the same words about spending
+      ['I found a jacket at Goodwill for 12 dollars', 'expense 12.00 Goodwill (Found a jacket)'],
+      ['I won a jacket on eBay for 30 dollars', 'expense 30.00 eBay (Jacket)'],
+      ['state income tax 120 dollars', 'expense 120.00 State income tax'],
+      ['I got paid, so I bought dinner for 40 dollars', 'expense 40.00 Dinner'],
+      [
+        'I returned from vacation and bought groceries for 50 dollars',
+        'expense 50.00 Vacation (Groceries)',
+      ],
       ["I got back from Lowe's, spent 40", "expense 40.00 Lowe's"],
       ['I venmoed John 40 for pizza', 'expense 40.00 John (Pizza)'],
       ['gave 20 to charity', 'expense 20.00 Charity'],
@@ -209,6 +347,22 @@ test('direction: money that came in is never logged as spending', () => {
     ],
     said
   );
+});
+
+test('direction: money out and money in, or borrowed money, is pointed out', () => {
+  for (const sentence of [
+    'I bought a shirt for 20 and returned it',
+    'I returned the rental car and paid 120 dollars',
+    'mom gave me 50 dollars and I spent it at Target',
+  ])
+    assert.match(draft(sentence).problems[0].text, /money out and money in/, sentence);
+  const borrowed = draft('I borrowed 50 bucks from John');
+  assert.equal(borrowed.entry.kind, 'income');
+  assert.deepEqual(
+    borrowed.problems.map((p) => p.field),
+    ['kind']
+  );
+  assert.deepEqual(asked('I paid back the 50 dollars I borrowed from John'), []);
 });
 
 test('dates: one clear day is used, and anything vague or ahead is asked', () => {
@@ -232,7 +386,21 @@ test('dates: one clear day is used, and anything vague or ahead is asked', () =>
       ['spent 20 at Target on 12/30', '2026-12-30'],
       ['spent 20 at Target on 30/12/2025', '2025-12-30'],
       ['spent 20 at Target on 2026-11-05', '2026-11-05'],
+      ['spent 20 at Target on Monday, December 21st', '2026-12-21'], // not last Monday
+      ['spent 20 at Target on Friday the 25th', '2026-12-25'],
+      ['spent 20 at Target twenty five days ago', '2026-12-07'],
+      ['spent 20 at Target two nights ago', '2026-12-30'],
+      ['spent 20 at Target day before yesterday', '2026-12-30'],
+      ['I spent 20 dollars Saturday at Target', '2026-12-26'],
+      ['went to Target Sunday and spent 20 dollars', '2026-12-27'],
+      ['this morning I spent 20 at Target today', TODAY],
+      ['spent 20 dollars on the second movie', TODAY], // not the 2nd
+      ['bought groceries for the week, 140 dollars', TODAY],
       // asked
+      ['spent 20 at Target on Monday, December 22nd', undefined], // that was a Tuesday
+      ['spent 20 at Target on Monday no Tuesday', undefined],
+      ['spent 20 at Target two months ago', undefined],
+      ['spent 20 at Target on Christmas', undefined],
       ['spent 20 at Target on 3/4', undefined], // March 4 or 3 April
       ['spent 20 at Target last week', undefined],
       ['spent 20 at Target the other day', undefined],
@@ -257,8 +425,19 @@ test('accounts: named by name, by kind or by brand; one that does not exist is a
       ['got paid 500 put it in savings', 'savings'],
       ['spent €30 on dinner', 'euro'],
       ['spent 30 euros on dinner', 'euro'],
+      ['spent 20 at Target and used my credit card', 'visa'],
+      ['spent 20 at Target, used my Visa', 'visa'],
+      // Everyday words that are also in an account's name do not pick it.
+      ['spent 20 at Target on my day off', 'checking'],
+      ['spent 200 on the trip to Vegas', 'checking'],
+      ['spent 200 from my Rainy Day fund', 'savings'],
+      ['spent 20 EUR at Zara', 'euro'],
       ['spent 20 on my Amex at Target', undefined],
       ['spent 20 on my Chase card at Target', undefined],
+      ['15 dollars cash at the farmers market', undefined],
+      ['spent 500 pesos on tacos', undefined],
+      ['spent 50,000 won on dinner', undefined],
+      ['spent 20 Canadian dollars at Tim Hortons', undefined],
       ['paid cash 20 for parking', undefined],
       ['spent 20 pounds at Tesco', undefined],
       ['spent €30 on dinner on my visa', undefined],
@@ -340,6 +519,13 @@ test('category: said, then how the user filed it before, then a guess they can s
       ['beer at Safeway 14', ['Groceries', 'a guess from “Safeway”']],
       ['spent 12 at Zyxwv', ['Uncategorized', 'not recognised']],
       ['got paid 3200 from Acme', ['Salary', 'a guess']],
+      // The same first word is not the same shop.
+      ['spent 20 at Shell Shock Diner', ['Dining', 'a guess from “Shell Shock Diner”']],
+      [
+        'paid 180 dollars for a speeding ticket',
+        ['Transportation', 'a guess from “Speeding ticket”'],
+      ],
+      ['take 40 out of my grocery budget for milk', ['Groceries', 'you said so']],
     ],
     category
   );
@@ -361,6 +547,12 @@ test('moving money and changing a budget are not logged as purchases', () => {
       ['paid my visa bill 300 from checking', ['transfer', 'checking', 'visa']],
       ['paid 300 to my visa', ['transfer', undefined, 'visa']],
       ['withdrew 100 from the ATM', ['transfer', undefined, undefined]],
+      ['paid 300 toward my credit card', ['transfer', undefined, 'visa']],
+      ['paid the minimum on my credit card 35 dollars', ['transfer', undefined, 'visa']],
+      ['paid the phone bill on my credit card 80 dollars', [undefined, undefined, undefined]],
+      ['took 500 out of savings', ['transfer', 'savings', undefined]],
+      ['my grocery budget is 400 dollars', ['budget', undefined, undefined]],
+      ['set groceries to 400 dollars', ['budget', undefined, undefined]],
       ['add 200 to my grocery budget', ['budget', undefined, undefined]],
       ['raise my food budget to 600', ['budget', undefined, undefined]],
       ['atm fee 3 dollars', [undefined, undefined, undefined]],

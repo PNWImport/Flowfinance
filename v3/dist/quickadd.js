@@ -24,7 +24,7 @@ const GROUPS = [
   ],
   [
     ['Transportation', 'Transport', 'Travel'],
-    'uber|lyft|taxi|cab|bus|train|metro|parking|toll|ferry',
+    'uber|lyft|taxi|cab|bus|train|metro|parking|toll|ferry|speeding ticket|parking ticket|traffic ticket',
   ],
   [
     ['Auto', 'Car', 'Transportation', 'Transport'],
@@ -36,7 +36,7 @@ const GROUPS = [
   ],
   [
     ['Household', 'Home', 'House', 'Shopping'],
-    'ikea|furniture|cleaning supplies|home goods|homegoods|wayfair',
+    'ikea|furniture|cleaning supplies|home goods|homegoods|wayfair|wine glasses|drinking glasses',
   ],
   [['Housing', 'Rent', 'Mortgage', 'Home'], 'rent|mortgage|landlord|hoa'],
   [
@@ -64,13 +64,14 @@ const GROUPS = [
   ],
   [
     ['Travel', 'Vacation'],
-    'hotel|motel|motel 6|super 8|airbnb|flight|airline|plane ticket|rental car',
+    'hotel|motel|motel 6|super 8|airbnb|flight|airline|plane ticket|rental car|rent a car|car rental',
   ],
   [['Insurance'], 'insurance|geico|state farm|progressive'],
   [['Childcare', 'Kids'], 'daycare|babysitter|diapers'],
   [['Education'], 'tuition|textbook|school supplies|course'],
   [['Gifts', 'Giving'], 'gift|donation|donated|charity'],
 ];
+const KNOWN_WORDS = new Set(GROUPS.flatMap(([, words]) => words.split('|')));
 /** Stores that sell everything: there, what was bought says more than where. */
 const GENERAL = new Set(['Groceries', 'Shopping']);
 const SALARY = ['Salary', 'Paycheck', 'Wages', 'Income'];
@@ -88,17 +89,39 @@ const ORDINALS = index(
 );
 const NUMBER_WORD = [...Object.keys(UNITS), ...Object.keys(TENS)].join('|');
 const DAY = `\\d{1,2}(?:st|nd|rd|th)?|(?:twenty|thirty)[ -](?:${Object.keys(ORDINALS).slice(0, 9).join('|')})|thirtieth|${Object.keys(ORDINALS).join('|')}`;
+/** A day of the month on its own: "the 5th", not "the 5 dollar menu". */
+const NTH = `\\d{1,2}(?:st|nd|rd|th)|(?:twenty|thirty)[ -](?:${Object.keys(ORDINALS).slice(0, 9).join('|')})|thirtieth`;
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
 const MONTH =
   'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
-const UNIT = 'dollars?|bucks?|euros?|pounds?|quid|yen|rupees?';
+const COUNTRY =
+  '(?:us|u\\.s\\.|american|canadian|australian|aussie|new zealand|singapore|hong kong|mexican|british|swiss|korean|chinese|japanese|indian|brazilian)';
+const UNIT = `(?:${COUNTRY} )?(?:dollars?|bucks?|euros?|pounds?(?! of [a-z])|quid|yen|rupees?|pesos?|won|francs?|reais|kroner|kronor|krona|krone|zloty|zlotys|rand|yuan|rmb|dinars?|rials?|baht|shekels?|lira|rubles?|dirhams?|${Object.keys(CURRENCIES).join('|')})`;
+// A word that no list holds belongs to none of the user's accounts, and is asked.
 const MONEY_WORDS = [
+  [/^(?:us|u\.s\.|american) /, ['USD']],
+  [/^canadian /, ['CAD']],
+  [/^(?:australian|aussie) /, ['AUD']],
+  [/^new zealand /, ['NZD']],
+  [/^singapore /, ['SGD']],
+  [/^hong kong /, ['HKD']],
   [/^(?:\$|dollar|buck)/, ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD', 'MXN']],
   [/^(?:€|euro)/, ['EUR']],
-  [/^(?:£|pound|quid)/, ['GBP']],
-  [/^(?:¥|yen)/, ['JPY', 'CNY']],
-  [/^(?:₹|rupee)/, ['INR']],
+  [/^(?:£|(?:british )?pound|quid)/, ['GBP']],
+  [/^(?:¥|(?:japanese )?yen)/, ['JPY', 'CNY']],
+  [/^(?:₹|(?:indian )?rupee)/, ['INR']],
+  [/^mexican peso/, ['MXN']],
+  [/^peso/, ['MXN', 'CLP']],
+  [/^(?:korean )?won/, ['KRW']],
+  [/^(?:swiss )?franc/, ['CHF']],
+  [/^(?:brazilian )?reais/, ['BRL']],
+  [/^kron/, ['SEK', 'NOK', 'DKK']],
+  [/^zloty/, ['PLN']],
+  [/^rand/, ['ZAR']],
+  [/^(?:(?:chinese )?yuan|rmb)/, ['CNY']],
+  [/^dinar/, ['KWD', 'BHD', 'JOD', 'TND']],
+  [/^rial/, ['OMR']],
 ];
 const NUMBER = String.raw`(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?|\.\d+`;
 
@@ -140,6 +163,17 @@ const NAMES = [
   ['Black Friday', 'black friday'],
   ['On the Border', 'on the border'],
   ['Cash App', 'cash app'],
+  ['HelloFresh', 'hello ?fresh'],
+  ['Cost Plus', 'cost plus'],
+  ['Pick ’n Save', "pick ['’]?n['’]? save"],
+  ['Five Below', '(?:5|five) below'],
+  ['Six Flags', '(?:6|six) flags'],
+  ['Four Seasons', '(?:4|four) seasons'],
+  ['One Medical', '(?:1|one) medical'],
+  ['Two Men and a Truck', '(?:2|two) men and a truck'],
+  ['Ten Thousand Villages', '(?:10,?000|ten thousand) villages'],
+  ['Phillips 66', 'phillips (?:66|sixty[\\s-]?six)'],
+  ['24/7', '(?<!\\bon )24/7'],
   ['In-N-Out', "in[\\s-]+(?:n|['’]n['’])[\\s-]+out|(?<=\\bat )in (?:and|&) out"],
   [
     '76',
@@ -147,19 +181,17 @@ const NAMES = [
   ],
 ];
 const MARK = 'qzname';
+const markOf = (i) => MARK + String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26));
 const setAside = (text) =>
   NAMES.reduce(
     (t, [, pattern], i) =>
-      t.replace(
-        new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, 'giu'),
-        MARK + String.fromCharCode(97 + i)
-      ),
+      t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, 'giu'), markOf(i)),
     text
   );
 const putBack = (text) =>
   text.replace(
-    new RegExp(`${MARK}([a-z])`, 'gi'),
-    (whole, c) => NAMES[c.toLowerCase().charCodeAt(0) - 97]?.[0] ?? whole
+    new RegExp(`${MARK}[a-z]{2}`, 'gi'),
+    (mark) => NAMES.find((_, i) => markOf(i) === mark.toLowerCase())?.[0] ?? mark
   );
 const CLOCK =
   /\b(?:(?:at|around|about|by) )?(?:\d{1,2}(?::\d\d)? ?[ap]\.?m\b\.?|\d{1,2} o['’]?clock|noon|midnight)|\b(?:at|around|by) \d{1,2}:\d\d(?!\d)/gi;
@@ -187,35 +219,81 @@ function pastDay(month, day, today) {
   }
   return undefined;
 }
+const DAY_PART = '(?: (?:morning|afternoon|evening|night))?';
+/** What may come after a day inside a sentence: "20 dollars Saturday at Target", not "Sunday brunch". */
+const GOES_ON =
+  '(?=\\s*(?:$|[,;!?]|\\.(?!\\w)|(?:at|for|on|from|with|to|in|by|and|but|then|i|we|spent|paid|bought|got|had|went)\\b))';
+const HOLIDAY =
+  "(?:christmas(?: (?:day|eve))?|new year['’]?s(?: (?:day|eve))?|thanksgiving|halloween|easter(?: sunday)?|valentine['’]?s(?: day)?|memorial day|labor day|independence day|my birthday|payday)";
 /** @returns {{rest: string, date: string, problem?: 'date'|'future'}} */
 function readDate(text, today) {
+  const weekday = WEEKDAYS.join('|');
+  // "on Monday, December 21st", "on Friday the 25th": the date counts, and the weekday has to agree with it.
+  const both = new RegExp(
+    `\\b(?:on )?(${weekday}),? (?=(?:the )?(?:(?:${MONTH})\\.? (?:the )?(?:${DAY})\\b|(?:${DAY}) (?:of )?(?:${MONTH})\\b|(?:the )?(?:${NTH}|${Object.keys(ORDINALS).join('|')})${GOES_ON}))`,
+    'i'
+  ).exec(text);
+  const day = readDay(
+    both
+      ? text.replace(both[0], 'on ').replace(/\bon (?=\d{1,2}(?:st|nd|rd|th)\b)/i, 'on the ')
+      : text,
+    today
+  );
+  if (day.problem) return day;
+  if (both && new Date(day.date).getUTCDay() !== WEEKDAYS.indexOf(both[1].toLowerCase()))
+    return { ...day, problem: 'date' };
+  // A second day is left ("on Monday no Tuesday"), or a feast that could also be what it was for.
+  const second = new RegExp(
+      `\\b(?:(?:no|or|and|maybe) )?(?:(?:yesterday|today|tonight)(?![\\w'’])|(?:on |last )?(?:${weekday})${DAY_PART}${GOES_ON})`,
+      'i'
+    ).exec(day.rest),
+    feast = new RegExp(`\\bon ${HOLIDAY}${GOES_ON}`, 'i').test(day.rest);
+  if (second) {
+    const again = readDay(day.rest, today);
+    if (!again.problem && again.date === day.date) return again; // the same day, said twice
+    return { rest: cut(day.rest, second), date: today, problem: 'date' };
+  }
+  return feast ? { ...day, problem: 'date' } : day;
+}
+/** The day a text names, taken out of it; without one, today. */
+function readDay(text, today) {
   let m;
   const find = (pattern) => (m = new RegExp(pattern, 'i').exec(text));
   const take = (date, problem) => ({ rest: cut(text, m), date: date ?? today, problem });
   const checked = (date) => take(date, !date ? 'date' : date > today ? 'future' : undefined);
   const weekday = WEEKDAYS.join('|');
   if (find(`\\b(?:tomorrow|next (?:week|month|year|${weekday}))\\b`)) return take(today, 'future');
-  if (find('\\bthe day before yesterday\\b')) return take(dayShift(today, -2));
+  if (find('\\b(?:the )?day before yesterday\\b')) return take(dayShift(today, -2));
   if (find('\\b(?:yesterday(?: (?:morning|afternoon|evening|night))?|last night)\\b'))
     return take(dayShift(today, -1));
-  if (find(`\\b(a|an|a couple(?: of)?|\\d{1,3}|${NUMBER_WORD}) (day|week)s? ago\\b`)) {
+  if (
+    find(
+      `\\b(a|an|a couple(?: of)?|\\d{1,3}|(?:${Object.keys(TENS).join('|')})[ -](?:${NUMBER_WORD})|${NUMBER_WORD}) (day|night|week)s? ago\\b`
+    )
+  ) {
     const said = m[1].toLowerCase(),
-      n = /^an?$/.test(said) ? 1 : /couple/.test(said) ? 2 : (UNITS[said] ?? TENS[said] ?? said);
-    return take(dayShift(today, -Number(n) * (/^w/i.test(m[2]) ? 7 : 1)));
+      n = /^an?$/.test(said)
+        ? 1
+        : /couple/.test(said)
+          ? 2
+          : /^\d/.test(said)
+            ? Number(said)
+            : addUp(said.split(/[ -]/));
+    return n === undefined
+      ? take(today, 'date')
+      : take(dayShift(today, -n * (/^w/i.test(m[2]) ? 7 : 1)));
   }
   // Said, but not one day: asked, never taken as today.
   if (
     find(
-      `\\b(?:a few (?:days|weeks) ago|the other (?:day|night|week)|(?:(?:over|on|during) )?(?:the|this|last|this past) (?:weekend|week|month|year)|(?:in|last|back in) (?:${MONTH})(?! \\d))\\b`
+      `\\b(?:(?:a few|several|some) (?:days|nights|weeks) ago|(?:an?|a couple(?: of)?|a few|\\d+|${NUMBER_WORD}) (?:months?|years?) ago|the other (?:day|night|week)|(?<!\\b(?:for|of) )(?:(?:over|on|during) )?(?:the|this|last|this past) (?:weekend|week|month|year)|(?:in|last|back in) (?:${MONTH})(?! \\d))\\b`
     )
   )
     return take(today, 'date');
   if (
-    find(
-      `\\b(on|last|this past|past|this) (${weekday})(?: (?:morning|afternoon|evening|night))?\\b`
-    ) ||
-    find(`()\\b(${weekday})(?: (?:morning|afternoon|evening|night))?(?=\\s*(?:$|[,.;!?]))`) ||
-    find(`^()(${weekday})(?: (?:morning|afternoon|evening|night))?\\b`)
+    find(`\\b(on|last|this past|past|this) (${weekday})${DAY_PART}\\b`) ||
+    find(`()\\b(${weekday})${DAY_PART}${GOES_ON}`) ||
+    find(`^()(${weekday})${DAY_PART}\\b`)
   ) {
     const now = new Date(today + 'T00:00:00Z').getUTCDay(),
       back = (now - WEEKDAYS.indexOf(m[2].toLowerCase()) + 7) % 7;
@@ -232,7 +310,12 @@ function readDate(text, today) {
       day = dayNumber(named[1]);
     return checked(named[2] ? iso(Number(named[2]), month, day) : pastDay(month, day, today));
   }
-  if (find(`\\bon the (${DAY})(?! (?:${UNIT}|\\p{L}+ (?:street|floor)))\\b`)) {
+  if (
+    find(
+      `\\bon the (${NTH})(?! (?:\\S+ )?(?:street|st|avenue|ave|floor|hole|birthday|anniversary)\\b)\\b`
+    ) ||
+    find(`\\bon the (${Object.keys(ORDINALS).join('|')})${GOES_ON}`)
+  ) {
     const day = dayNumber(m[1]);
     let y = Number(today.slice(0, 4)),
       month = Number(today.slice(5, 7));
@@ -291,17 +374,57 @@ function addUp(words) {
   }
   return total + part;
 }
+/** What may follow the number in a shop's name: "at Seven Springs", not "at five dollars each" or "at seven pm". */
+const IN_A_NAME = new RegExp(
+  `^ (?!(?:${UNIT}|cents?|percent|each|apiece|[ap]m|o['’]?clock|an?|the|for|on|in|at|from|to|with|and|or|plus|off)\\b)\\p{L}`,
+  'iu'
+);
 /**
  * "one hundred and fifty" → "150". A run that is not one number ("twelve fifty" could be 12.50 or 1,250) is joined
  * with "~" instead, so that no part of it can be taken for the amount.
  */
 const digits = (text) =>
-  text.replace(NUMBER_RUN, (run) => {
+  text.replace(NUMBER_RUN, (run, at, all) => {
+    const next = all.slice(at + run.length);
+    if (/\b(?:at|from) $/i.test(all.slice(0, at)) && IN_A_NAME.test(next)) return run;
     const words = run.toLowerCase().split(/[\s-]+/);
-    if (words.length === 1 && /^\d+$/.test(words[0])) return run;
+    if (words.length === 1) {
+      if (/^\d+$/.test(words[0])) return run;
+      // "the last one" holds no number, and "2.5 thousand" is read as it stands.
+      if (words[0] === 'one' && !new RegExp(`^ (?:${UNIT}|cents?|percent)\\b`, 'iu').test(next))
+        return run;
+      if (/^(?:hundred|thousand)$/.test(words[0]) && /\d\.\d+ $/.test(all.slice(0, at))) return run;
+    }
     const sum = addUp(words);
     return sum === undefined ? run.split(/[\s-]+/).join('~') : String(sum);
   });
+/** "two and a half thousand" → "2.5 thousand", "2 grand" → "2 thousand", "a dollar and a half" → "1.5 dollars". */
+const HALVES = new RegExp(
+  `(?<![\\p{L}\\p{N}.,])((?:(?:${Object.keys(TENS).join('|')})[\\s-])?(?:${NUMBER_WORD})|\\d{1,3}) and a half(?! (?:hours?|hrs?|minutes?|days?|weeks?|months?|years?|miles?)\\b)`,
+  'giu'
+);
+const spoken = (text) =>
+  text
+    .replace(HALVES, (_, n) => `${/^\d/.test(n) ? n : addUp(n.toLowerCase().split(/[\s-]+/))}.5`)
+    .replace(
+      /(?<![\p{L}\p{N}])(an?|one|\d+) (dollar|buck|euro|pound)s? and a half(?!\p{L})/giu,
+      (_, n, unit) => `${/^\d/.test(n) ? n : 1}.50 ${unit}s`
+    )
+    .replace(
+      new RegExp(
+        `(?<![\\p{L}\\p{N}])(an?|\\d[\\d.,]*|${NUMBER_WORD}|couple|few|several) grand(?! (?:canyon|hotel|central|prix|piano|rapids|total)\\b)(?!\\p{L})`,
+        'giu'
+      ),
+      '$1 thousand'
+    );
+/** An amount nobody can read exactly: "a couple hundred bucks", "several thousand". */
+const VAGUE = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:an? )?(?:couple(?: of)?|few|several|some|many) (?:(?:hundred|thousand|million)s?(?: (?:of )?(?:${UNIT}))?|(?:${UNIT}))(?![\\p{L}\\p{N}])`,
+  'iu'
+);
+/** What one costs: "$15 each", "20 dollars per shirt", "120 a night". A month or a week is how bills are paid. */
+const PER =
+  '(?:each|apiece|per (?!month|week|year)\\p{L}+|an? (?:night|day|hour|person|head|piece|pop|plate|ticket|gallon|pound|dozen|box|bag|bottle|pair|seat|shirt|item|unit|session|class|visit|mile|yard|foot))';
 const LEAD = String.raw`(?:\b(?:for|of|about|around|roughly|almost|nearly|like|was|is|total|totaled|came to)[\s,]+)*`;
 const AFTER_VERB =
   /\b(?:spent|spend|paid|pay|cost|costs|cost me|cost us|charged|charged me|dropped|blew|earned|received|got|made|refunded|it was)\s+$/i;
@@ -311,6 +434,14 @@ const scaled = (raw, scale) => {
     ? String(Number((Number(text) * (/^h/i.test(scale) ? 100 : 1000)).toFixed(3)))
     : text;
 };
+/** Words that come before a second amount, so a number behind one of them is in doubt. */
+const IN_DOUBT =
+  /^(?:plus|minus|less|or|maybe|no|not|wait|sorry|to|between|another|only|just|make|makes|that|mean|extra|additional|total|totaled|totaling|was|is|spent|spend|paid|pay|cost|costs|charged|tipped|tip|saved|sent|gave)$/i;
+/** A part of a price, not the price: with another number beside it ("45 with a $5 coupon") it is asked. */
+const PART =
+  /^\s*(?:off\b|down\b|(?:\S+ )?(?:coupons?|tips?|discount|rebate|voucher|gift ?card|fees?|tax(?:es)?|shipping|delivery|deposit|credit|cash ?back|surcharge|gratuity)\b)/i;
+const PLURAL = /[^s'’]s$/i;
+const TIME_UNIT = /^(?:hours?|hrs?|minutes?|mins?|days?|nights?|weeks?|months?|years?|miles?)$/i;
 const LINK_WORD =
   /^(?:for|on|at|from|to|in|with|by|and|or|plus|minus|less|not|no|then|but|the|a|an|my|about|around|like|maybe|wait|sorry|was|is|it|total)$/i;
 /** Of a sentence with two purchases, the words of the first one; else all the words. */
@@ -319,19 +450,21 @@ const firstOf = (first, all) => (/\p{L}{3}/u.test(phrase(first)) ? first : all);
  * The text without the numbers that may belong to the amount ("$20 plus 5 tip", "20, maybe 25"), or undefined when
  * there are none. A count ("3 shirts") and a number in a name ("iPhone 15", "Pier 39") are not in doubt.
  */
-function withoutDoubt(rest) {
+function withoutDoubt(rest, part) {
   let first;
   const all = rest.replace(
     /((?:^|\s)(\S+)\s+)?((?<![\w.,%#~/(-])[$€£¥₹]?\d[\d.,]*(?![\w%/-]))(?=(?:\s*(\S+))?)/g,
     (whole, lead, before = '', number, next = '', at) => {
       const after = next.replace(/[,.;!?]+$/, '');
-      const unsure =
-        /^(?:plus|minus|less|or|maybe|no|not|wait|sorry|to|between)$/i.test(before) ||
-        /^(?:tips?|tax|taxes|shipping|fees?|off|discount|percent|or|plus)$/i.test(after) ||
-        !(
-          (/^\p{L}/u.test(before) && !before.endsWith(',') && !LINK_WORD.test(before)) ||
-          (/^\p{L}/u.test(after) && !LINK_WORD.test(after))
-        );
+      // "dinner for 4": how many it was for.
+      if (/^for$/i.test(before) && /^\d$/.test(number) && (!after || LINK_WORD.test(after)))
+        return whole;
+      const counts = /^\p{L}/u.test(after) && !LINK_WORD.test(after),
+        unsure =
+          (IN_DOUBT.test(before) && !TIME_UNIT.test(after) && !(counts && PLURAL.test(after))) ||
+          /^(?:tips?|tax|taxes|shipping|fees?|off|discount|percent|or|plus)$/i.test(after) ||
+          (part && !counts) ||
+          !((/^\p{L}/u.test(before) && !before.endsWith(',') && !LINK_WORD.test(before)) || counts);
       if (!unsure) return whole;
       first ??= rest.slice(0, at) + (lead ?? '');
       return LINK_WORD.test(before) ? ' ' : `${lead ?? ''} `;
@@ -339,29 +472,34 @@ function withoutDoubt(rest) {
   );
   return first === undefined ? undefined : firstOf(first, all);
 }
-/** @returns {{rest: string, amount?: string, codes?: string[], problem?: 'amount'|'several'|'each'|'plus'}} */
+/** @returns {{rest: string, amount?: string, codes?: string[], problem?: 'amount'|'several'|'each'|'plus'|'count'}} */
 function readAmount(text) {
-  const codes = (word) => MONEY_WORDS.find(([re]) => re.test(word.toLowerCase()))?.[1];
+  const codes = (word) =>
+    word.toUpperCase() in CURRENCIES
+      ? [word.toUpperCase()]
+      : (MONEY_WORDS.find(([re]) => re.test(word.toLowerCase()))?.[1] ?? []);
   /** What is left for the merchant and the note: without a run of numbers that made no sense. */
   const clean = (rest) => rest.replace(/[$€£¥₹]?\S*~\S*/g, ' ');
-  const found = (rest, amount, word) => {
-    const extra = /\bplus (?:a |the |\d\S* )?(?:tips?|tax|taxes|shipping|fees?)\b/i;
+  const found = (raw, amount, word, part = false) => {
+    const extra = /\bplus (?:a |the |\d\S* )?(?:tips?|tax|taxes|shipping|fees?)\b/i,
+      rest = raw.replace(/\s+/g, ' ');
     if (extra.test(rest)) return { rest: clean(rest.replace(extra, ' ')), problem: 'plus' };
-    const kept = withoutDoubt(rest);
+    const kept = withoutDoubt(rest, part);
     return kept === undefined
-      ? { rest: clean(rest), amount, codes: word && codes(word) }
+      ? { rest: clean(rest), amount, codes: word && !/^cent/i.test(word) ? codes(word) : undefined }
       : { rest: clean(kept), problem: 'several' };
   };
-  if (/\b(?:each|apiece)\b/i.test(text))
-    return {
-      rest: clean(
-        text.replace(
-          new RegExp(`[$€£¥₹]?\\s*(?:${NUMBER})?(?: (?:${UNIT}|cents?))? (?:each|apiece)\\b`, 'gi'),
-          ' '
-        )
-      ),
-      problem: 'each',
-    };
+  const one = new RegExp(
+      `(?:\\b(?:at|for) )?(?:[$€£¥₹]\\s*(?:${NUMBER})|(?<![\\w.,])(?:${NUMBER}))(?: (?:${UNIT}|cents?))? ${PER}(?![\\p{L}\\p{N}])|\\b(?:each|apiece)\\b`,
+      'giu'
+    ),
+    // "4 tickets at $15", but one ticket at $15 is the total.
+    times = new RegExp(
+      `(?<![\\w.,$€£¥₹])(?!1 )(\\d{1,3} (?!(?:${UNIT}|cents?|percent)\\b)(?:\\p{L}+ ){1,3})(?:at|@) (?:[$€£¥₹]\\s*(?:${NUMBER})|(?:${NUMBER}))(?: (?:${UNIT}|cents?))?(?![\\w%])(?=\\s*(?:$|[,.;!?]|(?:at|from|for|on|with|and)\\b))`,
+      'iu'
+    );
+  if (one.test(text)) return { rest: clean(text.replace(one, ' ')), problem: 'each' };
+  if (times.test(text)) return { rest: clean(text.replace(times, '$1')), problem: 'each' };
   // "1,50" and "1:50" could be 1.50 or 150, as in the rest of the app.
   if (/\d[,:]\d{1,2}(?!\d)/.test(text))
     return { rest: clean(text.replace(/\S*\d[,:]\d{1,2}(?!\d)\S*/g, ' ')), problem: 'amount' };
@@ -370,7 +508,7 @@ function readAmount(text) {
     '1 $1'
   );
   let m = new RegExp(
-    `${LEAD}(?<![\\w.,~$€£])(\\d+) (dollars?|bucks?|euros?|pounds?|quid)(?:,? and|,)? (?:(\\d{1,2}) (?:cents?|pence)|(\\d\\d)(?=\\s*(?:$|[,.;!?]|(?:at|on|for|from|to|in|with|and)\\b)))(?!\\w)`,
+    `${LEAD}(?<![\\w.,~$€£])(\\d+) (dollars?|bucks?|euros?|pounds?|quid)(?:(?:,? and|,)? (\\d{1,2}) (?:cents?|pence)| (\\d\\d)(?=\\s*(?:$|[,.;!?]|(?:at|on|for|from|to|in|with|and)\\b)))(?!\\w)`,
     'i'
   ).exec(text);
   if (m) return found(cut(text, m), `${m[1]}.${(m[3] ?? m[4]).padStart(2, '0')}`, m[2]);
@@ -406,7 +544,7 @@ function readAmount(text) {
       if (!/^\d{1,2}$/.test(amount)) return unclear;
       amount = `0.${amount.padStart(2, '0')}`;
     }
-    return found(cut(text, m), amount, word);
+    return found(cut(text, m), amount, word, PART.test(text.slice(m.index + m[0].length)));
   }
   // No currency was said: a bare number, but not one that is part of a word, a share ("20%") or a count.
   const bare = [
@@ -420,13 +558,48 @@ function readAmount(text) {
   // Of several numbers, the one said as a price ("for 40", "spent 40"), else the one that counts nothing ("2 shirts 40").
   const ends = (b) =>
       /^\s*(?:$|[,.;!?]|(?:at|on|from|for|with)\b)/i.test(text.slice(b.index + b[0].length)),
+    // "dinner for two": how many it was for, or what it cost.
+    people = (b) => /^for\s/i.test(b[0]) && /^[1-9]$/.test(b[1]) && !b[2],
     price = bare.filter(
       (b) => (/^for\s/i.test(b[0]) && ends(b)) || AFTER_VERB.test(text.slice(0, b.index))
     ),
     last = bare.filter(ends);
-  const chosen = bare.length < 2 ? bare : price.length ? price : last;
-  if (chosen.length !== 1)
-    return { rest: clean(text), problem: bare.length > 1 ? 'several' : 'amount' };
+  // "got 2 shirts 40", "paid 5 below 20": the first one counts something or is part of a name, so it is asked.
+  const next = (b) => /^ (\p{L}[\p{L}'’]*)/u.exec(text.slice(b.index + b[0].length))?.[1],
+    counts = (b) => next(b) !== undefined && !LINK_WORD.test(next(b));
+  // "got 3 shirts", "2 pizzas from Domino's": only how many, unless the word is a shop ("5 Starbucks").
+  const many = (b) =>
+    counts(b) &&
+    !b[2] &&
+    /^\d+$/.test(b[1]) &&
+    !KNOWN_WORDS.has(plain(next(b))) &&
+    !/^(?:cash|back|change|extra|total|even|stimulus|checks?|cheques?|bonus|paycheck|refund)$/i.test(
+      next(b)
+    ) &&
+    (/\b(?:bought|got|ordered|grabbed|purchased|picked up|had|found|won)\s+$/i.test(
+      text.slice(0, b.index)
+    ) ||
+      (Number(b[1]) <= 12 && PLURAL.test(next(b))));
+  const MEAL = /\b(?:lunch|dinner|brunch|breakfast|meal|table|tickets?|reservations?|seats?)\s+$/i;
+  const sure = price.filter((b) => !counts(b) && !people(b));
+  const chosen =
+    bare.length < 2
+      ? bare.filter((b) => !many(b) && !(people(b) && MEAL.test(text.slice(0, b.index))))
+      : !price.length
+        ? last
+        : sure.length
+          ? sure
+          : last.some((b) => !price.includes(b))
+            ? []
+            : price;
+  if (chosen.length !== 1) {
+    const totals = last.filter((b) => !people(b)),
+      kept = bare.length < 2 ? [] : totals.length ? totals : last;
+    return {
+      rest: clean(kept.reduceRight((rest, b) => cut(rest, b), text)),
+      problem: bare.length > 1 ? 'several' : bare.length ? 'count' : 'amount',
+    };
+  }
   if (loose(chosen[0])) return { rest: clean(without(chosen[0])), problem: 'amount' };
   return found(cut(text, chosen[0]), scaled(chosen[0][1], chosen[0][2]));
 }
@@ -439,7 +612,13 @@ const KIND_WORDS = {
   cash: 'cash',
   'credit-card': `credit card|credit|card|${CARD}`,
 };
-const NOT_A_NAME = new Set('account card bank credit debit my the sample'.split(' '));
+const NOT_A_NAME = new Set('account card bank credit debit my the sample fund savings'.split(' '));
+/** Words of an account's name that are said about other things: "on my day off", "on the trip", "for the kids". */
+const EVERYDAY = new Set(
+  'day trip car auto kids kid baby house home travel vacation holiday business family everyday daily main joint personal work school college wedding medical health food bills bill rent tax taxes emergency rainy fun shopping house gift gifts dog pet new old first second big little online free plus gold silver blue green red black white'.split(
+    ' '
+  )
+);
 /** "My Amex" is not the card named "Visa Rewards", but may be the one named "Blue card". */
 const otherBrand = (a, word) => {
   const brands = CARD.split('|');
@@ -449,13 +628,14 @@ const otherBrand = (a, word) => {
     brands.some((brand) => key(a.name).includes(brand))
   );
 };
-const USING = '(?:on|with|using|from|to|into|in|by|via)';
+const USING =
+  '(?:(?:and |i |we )*used|on|with|using|from|to|into|in|by|via|towards?|(?<!ran )out of)';
 /**
  * The account a sentence names ("on my Visa", "from checking", "paid cash"). `several` holds the accounts when the
  * words fit more than one; `said` alone means there is no such account.
  */
 function readAccount(text, accounts) {
-  const end = '(?: (?:card|account))*(?![\\p{L}\\p{N}])';
+  const end = '(?: (?:card|account|fund|savings))*(?![\\p{L}\\p{N}])';
   const look = (tries) => {
     let best;
     for (const [said, pattern, a] of tries) {
@@ -474,15 +654,20 @@ function readAccount(text, accounts) {
       ...name
         .split(/[^\p{L}\p{N}'’]+/u)
         .filter((word) => word.length >= 3 && !NOT_A_NAME.has(word.toLowerCase()))
-        .map((word) => [
-          word,
-          `${USING} (?:(?:my|the) ${escaped(word)}|${escaped(word)}(?= (?:card|account)))`,
-          a,
-        ]),
+        .map((word) => {
+          const named = `${escaped(word)}(?= (?:card|account|fund|savings)\\b)`;
+          return [
+            word,
+            EVERYDAY.has(word.toLowerCase()) || !['checking', 'credit-card'].includes(a.kind)
+              ? `${USING} (?:my |the )?${named}`
+              : `${USING} (?:(?:my|the) ${escaped(word)}|${named})`,
+            a,
+          ];
+        }),
     ];
   });
   const kindPattern = (word) =>
-    `(?:${USING} (?:my |the |a )?|(?<=\\b(?:paid|pay) )(?=cash))${word}(?! (?:back|app|register)\\b)`;
+    `(?:${USING} (?:my |the |a )?|(?:^|(?<=\\b(?:paid|pay) ))(?=cash))${word}(?! (?:back|app|register|converters|advance)\\b)`;
   const byKind = accounts.flatMap((a) =>
     (KIND_WORDS[a.kind]?.split('|') ?? [])
       .filter((word) => !otherBrand(a, word))
@@ -496,7 +681,7 @@ function readAccount(text, accounts) {
     return {
       rest: cut(text, best.m),
       said: asHeard(best),
-      how: best.m[0].split(' ')[0].toLowerCase(),
+      how: /^(?:out of|\S+)/i.exec(best.m[0])[0].toLowerCase(),
       ...(several.length === 1 ? { account: several[0] } : { several }),
     };
   }
@@ -510,19 +695,21 @@ function readAccount(text, accounts) {
   ]);
   if (other) return { rest: cut(text, other.m), said: asHeard(other) };
   const named =
-    /\b(?:on|with|using) (?:my|the) ([\p{L}\p{N}'’& -]{2,30}?) (?:card|account)\b/iu.exec(text);
+    /\b(?:on|with|using|used) (?:my|the) ([\p{L}\p{N}'’& -]{2,30}?) (?:card|account)\b/iu.exec(
+      text
+    );
   return named ? { rest: cut(text, named), said: named[1] } : { rest: text };
 }
 
 // ── What and where ────────────────────────────────────────────────────────────
 const any = (words) => words.replaceAll(', ', '|');
 const DID = any(
-  'spent, spend, paid, pay, bought, buy, got, get, had, ordered, grabbed, purchased, picked up, dropped, blew, put, gave, sent, lent, loaned, venmoed, venmo’d, zelled, charged, cost, costs'
+  'spent, spend, paid, pay, bought, buy, got, get, had, ordered, grabbed, purchased, picked up, dropped, blew, put, gave, sent, lent, loaned, venmoed, venmo’d, zelled, charged, cost, costs, took, spending, paying, buying, getting, ordering, adding, logging, recording, shelled out, forked over, lost, won'
 );
 const LEADING = new RegExp(
   `^(?:${DID}|${any(
-    "hey, hi, hello, ok, okay, so, and, then, well, just, like, please, now, of course, i, we, ive, i['’]ve, i['’]m, have, has, it, that, this, there, me, my, our, was, were, is, went, stopped, earned, received, receive, made, a payment, payment, returned, refunded, refund, back, add, subtract, deduct, take, minus, log, record, track, new, the, a, an, some, for, on, at, by, from, to, of, off, in, with, much, plus, no, nope, wait, sorry, maybe"
-  )})(?![\\p{L}\\p{N}'’]|-\\p{L})[\\s,]*`,
+    "hey, hi, hello, ok, okay, so, and, then, well, just, like, please, now, of course, i, we, ive, i['’]ve, i['’]m, have, has, it, that, this, there, me, my, our, was, were, is, went, stopped, earned, received, receive, made, a payment, payment, returned, refunded, refund, back, add, subtract, deduct, take, minus, log, record, track, the, a, an, some, for, on, at, by, from, to, of, out of, off, in, with, much, plus, no, nope, wait, sorry, maybe, but, we['’]re, we['’]ve, needed, wanted"
+  )})(?![\\p{L}\\p{N}'’&]|-\\p{L})[\\s,]*`,
   'iu'
 );
 // Not "buy" or "pay": Best Buy and Apple Pay end with them.
@@ -531,8 +718,8 @@ const DONE = any(
 );
 const TRAILING = new RegExp(
   `(?:^|\\s)(?:${any(
-    'for, on, at, from, to, of, in, by, with, and, or, then, please, thanks, thank you, of course, it, me, us, there, here, was, were, is, came, came to, ran, set me back, total, a total'
-  )}|(?:and |then )?(?:${DONE})(?: (?:it|that|this))?)$`,
+    'for, on, at, from, to, of, in, by, with, and, or, then, please, thanks, thank you, of course, it, me, us, there, here, was, were, is, came, came to, ran, set me back, total, a total, so, i, we, no, another, including, tipped, refunded, reimbursed'
+  )}|but(?: (?:i|we))?(?: (?:only|just))?|(?:and |then )?(?:${DONE})(?: (?:it|that|this))?)$`,
   'i'
 );
 const EMPTY_ITEM = new RegExp(
@@ -541,12 +728,22 @@ const EMPTY_ITEM = new RegExp(
   )})$`,
   'i'
 );
-function phrase(raw) {
+function strip(raw, edge) {
   let s = tidy(raw);
-  for (const edge of [LEADING, TRAILING])
-    for (let next; (next = tidy(s.replace(edge, ''))) !== s;) s = next;
+  for (let next; (next = tidy(s.replace(edge, ''))) !== s;) s = next;
   return s;
 }
+/** Without the words around it. Inside a sentence a capital starts a name: "paid Just Tires", "paid No Frills". */
+function phrase(raw) {
+  let s = tidy(raw);
+  for (let m, first = true; (m = LEADING.exec(s)); first = false) {
+    if (!first && /^\p{Lu}\p{Ll}/u.test(s)) break;
+    s = tidy(s.slice(m[0].length));
+  }
+  return strip(s, TRAILING);
+}
+/** What follows "at" is a name, which may start with any word: "New Balance", "No Frills", "Cost Cutters". */
+const placeName = (raw) => strip(strip(raw, /^(?:the|an?|my|our|this|that|like)\s+/i), TRAILING);
 const SMALL = new Set('a an and at by for from in of on or the to with'.split(' '));
 /** "lowe's" → "Lowe's", "jack in the box" → "Jack in the Box". A word that has capitals keeps them ("iPhone"). */
 const titled = (s, all) =>
@@ -565,7 +762,7 @@ function whereAndWhat(text, toOrBy) {
   const at = new RegExp(`(?:^|\\s)(?:(?:at|from|@${toOrBy})\\s+|${ONLINE})(.+)$`, 'i').exec(text);
   const before = phrase(at ? text.slice(0, at.index) : text);
   const split = (s) =>
-    /^(.+?)(?:(?<!\b(?:[a-z]|st|dr|mr|mrs|ms|jr|no))[.;!?]+\s+|,\s+|\s+(?=(?:for|on|with|because|since|after|before|while|when|during)\s|(?:and|then|where) (?:(?:i|we) )?(?:spent|bought|got|paid|picked up|grabbed|ordered|had)\b))(.+)$/i.exec(
+    /^(.+?)(?:(?<!\b(?:[a-z]|st|dr|mr|mrs|ms|jr|no))[.;!?]+\s+|,\s+|\s+(?=(?:for(?! \d\s*(?:$|[,.;!?]|(?:at|on|from|with)\b))|on|with|because|since|after|before|while|when|during)\s|(?:and|then|where|but|so) (?:(?:i|we) )?(?:spent|bought|got|paid|picked up|grabbed|ordered|had|returned)\b))(.+)$/i.exec(
       s
     );
   const item = (s) => {
@@ -580,12 +777,44 @@ function whereAndWhat(text, toOrBy) {
     return parts ? { name: phrase(parts[1]), note: item(parts[2]) } : { name: whole, note: '' };
   }
   const parts = split(at[1]),
-    place = phrase(parts ? parts[1] : at[1]),
+    place = placeName(parts ? parts[1] : at[1]),
     what = (parts && item(parts[2])) || item(before);
   return SOMEWHERE.test(place) && what
     ? { name: what, note: `At ${place.toLowerCase()}` }
     : { name: titled(place, true), note: what };
 }
+
+// ── Said, but not spent ───────────────────────────────────────────────────────
+const SPEND =
+    'spend|pay|buy|get|order|purchase|give|send|donate|grab|pick up|cost|charge|earn|receive|make|tip|return|transfer|move|withdraw',
+  SPENT =
+    'spent|paid|bought|got|ordered|purchased|gave|sent|donated|grabbed|picked up|charged|earned|received|made|tipped|returned|refunded|reimbursed';
+const WILL =
+  "(?:(?:i|we|you|he|she|it|they|that)['’](?:ll|d)|will|would|should|could|can|may|might|must|shall|gonna|wanna|gotta|(?:going|wants?|wanted|needs?|needed|have|has|got|plans?|planned|planning|hope|hoping|trying|about|supposed|forgot|forget|remember|remind me) to|if)";
+const BETWEEN =
+  '(?:(?:i|we|you|please|just|also|probably|maybe|really|go ahead and|(?:like|love|want|need|have) to)\\s+)*';
+/** A polite way to say "add": "can you add", "let me log", "I forgot to record". */
+const POLITE = new RegExp(
+  `\\b(?:${WILL}|let me|let['’]?s|go ahead(?: and)?|help me|please)\\s+${BETWEEN}(?=(?:add|log|record|track|enter|file|note|subtract|deduct|take|put|raise|lower|increase|reduce|set|change|(?:save|write) (?:it|this|that))\\b)`,
+  'gi'
+);
+/** A longer way to say that it did happen: "had to pay", "ended up spending". */
+const AFTER_ALL =
+  /\b(?:had to|must(?:['’]ve| have)|ended up|finished|went ahead and)\s+(?=(?:spen[dt]|pay|paid|buy|bought|get|order|give|send|grab)(?:ing|ting)?\b)/gi;
+/** "I need to pay", "did I spend", "didn't buy", "could have bought": the money has not moved, or may not have. */
+const PLAN = new RegExp(
+  `\\b(?:${WILL}\\s+${BETWEEN}(?:(?:not|never)\\s+)?(${SPEND})|(?:did|do|does)\\s+(?:i|we)\\s+(${SPEND})|(?:(?:did|do|does|have|has|had|was|were|is|are|could|would|should|ca|wo)n['’]?t|(?:did|do|does|have|has|had|was|were|is|are|could|would|should|will) not|(?:may|might|could|should|would)(?:['’]ve| have)|cannot|never|almost|nearly)\\s+(?:(?:even|really|actually|ever|just|i|we)\\s+)*(${SPEND}|${SPENT}))\\b`,
+  'gi'
+);
+/** Money that is only talked about: a debt, a price, a bill, a saving. */
+const TALK =
+  /\b(?:owes?|owed|owing|(?:(?:is|are|was|comes?) )?(?:past )?due|declined|cancell?ed|quoted|estimated|supposed to be|sav(?:e|ed|ing)(?= (?:me |us |up |about |around |almost |over )*[$€£¥₹]?\d)|sent (?:an? |the |my )?(?:\S+ )?(?:invoice|bill|quote)|(?:got|received|have|there['’]?s) (?:an? |the |my )?(?:\S+ ){0,2}(?:quote|estimate|bill|invoice)(?= (?:for|of|from)\b))\b/gi;
+const MOVED = new RegExp(`\\b(?:${SPENT})\\b`, 'i');
+/** True when the sentence does not say that money changed hands. */
+const unspent = (text) => {
+  const rest = text.replace(PLAN, ' ').replace(TALK, ' ');
+  return rest !== text && !MOVED.test(rest);
+};
 
 // ── The sentence ──────────────────────────────────────────────────────────────
 const COMMAND =
@@ -607,7 +836,7 @@ function readCategory(text, accounts) {
   let category;
   for (const pattern of [
     `,?\\s*\\b${COMMAND}\\s+(?:to|under|in|into|as|towards?)\\s+${MINE}${SAID}(?:\\s+(?:category|budget|sector|section|bucket))?${STOP}`,
-    `,?\\s*\\b(?:in|into|under|for|from|to|as|out of|against)\\s+${MINE}${SAID}\\s+(?:category|budget|sector)\\b`,
+    `,?\\s*\\b(?:in|into|under|for|from|to|as|out of|off|off of|on|against)\\s+${MINE}${SAID}\\s+(?:category|budget|sector)\\b`,
     `,?\\s*\\b(?:the |as )?category(?: is|:)?\\s+${MINE}${SAID}${STOP}`,
     `,?\\s*\\bunder\\s+${MINE}${SAID}${STOP}`,
   ]) {
@@ -623,54 +852,121 @@ function readCategory(text, accounts) {
   return { rest: text, category };
 }
 
+/** "40, I mean 45", "scratch that, 50", "Monday, I mean Tuesday": said twice, so it is asked. */
+const CORRECTION = new RegExp(
+  `[,.]?\\s*\\b(?:scratch that|make (?:that|it)|i meant?|correction|no wait|wait,? no|or rather)\\b[\\s,:]*(?=[$€£¥₹]?\\d|(?:${NUMBER_WORD}|a (?:hundred|thousand|grand)|(?:on )?(?:${WEEKDAYS.join('|')})|yesterday|today)\\b)`,
+  'gi'
+);
+/** Changing a budget, not spending from it: "my grocery budget is 400", "set groceries to 400". */
+const isLimit = (text) =>
+  !/\b(?:spent|paid|bought|cost|charged)\b/i.test(text) &&
+  ((/\b(?:add|raise|increase|lower|reduce|set|change|bump)\b(?!\s+(?:it|that|this)\b).*\bbudget\b/i.test(
+    text
+  ) &&
+    !/\b(?:at|from)\b/i.test(text)) ||
+    /\bbudget (?:is|should be|will be|to|of|at)\b/i.test(text) ||
+    new RegExp(
+      `^[\\s,]*(?:(?:please|now|hey|ok|okay),? )*(?:set|change|raise|increase|lower|reduce|bump)(?: up)? (?:my |the |our )?[\\p{L}& ]{2,30}? (?:to|by|at) (?:[$€£¥₹]?\\d|(?:${NUMBER_WORD}|an?)\\b)`,
+      'iu'
+    ).test(text));
+// Who the money went to: a debt paid back and a return reduce spending, the rest coming in is income.
+const GIVEN = "(?:paid|gave|sent|venmoed|venmo[’']d|zelled|cash ?apped|wired)";
+const AMOUNT = `(?:(?:about|around|like|roughly) )*[$€£¥₹]?\\s*\\d[\\d.,]*(?: (?:${UNIT}|cents?))?`;
+/** An amount with its currency, so that "got 4 tires from Costco" is not one. */
+const MONEY = `(?:(?:about|around|like|roughly) )*(?:[$€£¥₹]\\s*\\d[\\d.,]*|\\d[\\d.,]* (?:${UNIT}|cents?))`;
+const says = (...patterns) => {
+  const all = patterns.map((p) => new RegExp(p, 'i'));
+  return (text) => all.some((p) => p.test(text));
+};
+/** "John paid back 50", not "I paid back 50". */
+const repaid = says(
+  `^(?:(?:and|so|then|ok|okay|hey|well|no),? )*(?!(?:i|we|i['’]ve|we['’]ve|just|finally|and|so|then|got|was|were|been)\\b)[a-z'’]+(?: (?!got|was|were|been)[a-z'’]+)? paid (?:${AMOUNT} )?back\\b`
+);
+const moneyOut = (text) =>
+  /\b(?:spent|spend|bought|buy|costs?|ordered|purchased)\b/i.test(text) ||
+  (/\bpaid\b/i.test(text) &&
+    !/\b(?:got|get|getting|was|were|been) paid\b|\bpaid (?:me|us)\b/i.test(text) &&
+    !repaid(text));
+const debtBack = says(
+  `\\b${GIVEN} (?:me|us) (?:${AMOUNT} )?back\\b`,
+  `\\b(?:got|was|were|been) paid (?:${AMOUNT} )?back\\b`
+);
+const moneyBack = (text) =>
+  debtBack(text) ||
+  repaid(text) ||
+  (!/\btax (?:refund|return)\b/i.test(text) &&
+    /\b(?:refund(?:ed)?|returned(?! (?:from|home|back))|reimbursed?|money back)\b/i.test(text)) ||
+  (!moneyOut(text) && /\bcash ?back\b/i.test(text)) ||
+  says(
+    `\\bgot (?:${AMOUNT} back|back ${AMOUNT})`,
+    "\\bgot (?:my|the|our|some|a) (?:[a-z'’]+ )?(?:deposit|money|cash|payment|fee|bond) back\\b"
+  )(text);
+const PAY = '\\b(?:got paid|paycheck|payday|salary|wages|bonus)\\b';
+const moneyIn = says(
+  PAY,
+  `\\b${GIVEN} (?:me|us)\\b`,
+  "(?:\\b(?:i|we|i['’]ve|we['’]ve) |^)(?:was|were|been|get|getting) paid\\b",
+  '\\b(?:earned|earn|deposited|direct deposit|deposit from|sold|income(?! tax)|dividends?|tax (?:refund|return))\\b',
+  '\\breceived (?!(?:an? |my |the |our )?(?:\\S+ ){0,2}(?:bill|invoice|ticket|fine|package|order|delivery)\\b)',
+  `\\b(?:won|found) (?:an? |my |the |some )?(?:${AMOUNT}|(?:\\S+ )?(?:money|cash|prize|lottery|jackpot|raffle|bet|pool)\\b)`,
+  '\\bwon (?:at|in) ',
+  `\\bgot (?:${AMOUNT} |${MONEY} (?:(?:in )?cash |extra )?)from\\b`,
+  `\\b(?:got|cashed) (?:an? |my |the |our )?(?:${AMOUNT} )?(?:(?:stimulus|paper|insurance|government|settlement|birthday|rebate|cashier['’]s) )?(?:checks?|cheques?|stipend|grant|inheritance|settlement|prize|commission|allowance|reimbursement|payout|rebate)\\b(?! ?(?:up|in|out|engine)\\b)`,
+  `\\bgot ${AMOUNT} (?:in |of )?tips\\b`,
+  `\\bmade ${AMOUNT}`
+);
+/** The part of the sentence with the amount decides; "I got paid, so I bought dinner for 40" is a dinner. */
+const partOf = (said) =>
+  said
+    .split(/\s*(?:[.;!?]+(?=\s|$)|,(?!\d)|\b(?:and|but|then|so)\b(?!\s+[$€£¥₹]?\d))\s*/i)
+    .find((part) => /\d/.test(part)) ?? said;
+/** A bill shared with others, unless the sentence says what the user's own part came to. */
+const isShared = (text) =>
+  /(?:^|\b(?:i|we|and|then) )split\b|\bsplitting\b|\bsplit (?:with|between|\d+ ways|the|our|a|it)\b|\bhalf (?:of|the (?!price))\b|\b(?:paid|covered) (?:for )?half\b(?! (?:price|off))/i.test(
+    text
+  ) && !/\bmy (?:own )?(?:share|half|part|portion|third|quarter|cut)\b/i.test(text);
+
 /** The parts of one sentence. It knows the user's accounts, and nothing else about the ledger. */
 export function readSentence(sentence, today, accounts) {
   const problems = [];
-  let text = setAside(sentence.normalize('NFKC').replace(/\s+/g, ' ').trim()).replace(
-    /\b(?:um+|uh+|erm*|hmm+|you know|i mean|i think|i guess|i believe|of course|basically|actually|literally)\b,?/gi,
-    ' '
-  );
-  const limit =
-    /\b(?:add|raise|increase|lower|reduce|set|change|bump)\b(?!\s+(?:it|that|this)\b).*\bbudget\b/i.test(
-      text
-    ) && !/\b(?:spent|paid|bought|cost|charged|at|from)\b/i.test(text);
+  let text = setAside(sentence.normalize('NFKC').replace(/\s+/g, ' ').trim())
+    .replace(CORRECTION, ' no ')
+    .replace(
+      /\b(?:um+|uh+|erm*|hmm+|you know|i mean|i think|i guess|i believe|of course|basically|actually|literally)\b,?/gi,
+      ' '
+    )
+    .replace(POLITE, ' ')
+    .replace(AFTER_ALL, '');
+  const limit = isLimit(text);
   const filed = readCategory(text, accounts);
   const day = readDate(filed.rest, today);
-  if (day.problem) problems.push(day.problem);
-  const said = digits(day.rest.replace(CLOCK, ' ')).replace(CLOCK, ' ');
+  let said = spoken(day.rest.replace(CLOCK, ' '));
+  const vague = VAGUE.exec(said);
+  if (vague) said = cut(said, vague);
+  said = digits(said).replace(CLOCK, ' ');
+  const planned = unspent(said),
+    when = planned && day.problem !== 'future' ? 'unspent' : day.problem;
+  if (when) problems.push(when);
+  said = said.replace(PLAN, (_, a, b, c) => a ?? b ?? c);
+  if (planned) said = said.replace(TALK, ' ');
   const sum = readAmount(said);
+  if (vague) Object.assign(sum, { amount: undefined, problem: 'amount' });
   if (sum.problem) problems.push(sum.problem);
+  else if (isShared(said)) problems.push('share');
   text = tidy(sum.rest);
 
-  const amount = `(?:(?:about|around|like|roughly) )*[$€£¥₹]?\\s*\\d[\\d.,]*(?: (?:${UNIT}|cents?))?`;
   const has = (pattern) => new RegExp(pattern, 'i').test(said);
-  // Who the money went to: a debt paid back and a return reduce spending, the rest coming in is income.
-  const GIVEN = "(?:paid|gave|sent|venmoed|venmo[’']d|zelled|cash ?apped|wired)";
-  const spent =
-    has('\\b(?:spent|spend|bought|buy|cost|costs|ordered|purchased)\\b') ||
-    (has('\\bpaid\\b') &&
-      !has('\\b(?:got|get|getting|was|were|been) paid\\b') &&
-      !has('\\bpaid (?:me|us)\\b'));
-  const back =
-    has(`\\b${GIVEN} (?:me|us) (?:${amount} )?back\\b`) ||
-    has(`\\b(?:got|was|were|been) paid (?:${amount} )?back\\b`);
-  const refund =
-    back ||
-    (!has('\\btax (?:refund|return)\\b') &&
-      has('\\b(?:refund(?:ed)?|returned|reimbursed?|money back)\\b')) ||
-    (!spent && has('\\bcash ?back\\b')) ||
-    has(`\\bgot ${amount} back\\b`);
-  const wages = !spent && has('\\b(?:got paid|paycheck|payday|salary|wages|bonus)\\b');
-  const income =
-    !refund &&
-    !spent &&
-    (wages ||
-      has(`\\b${GIVEN} (?:me|us)\\b`) ||
-      has(
-        '\\b(?:earned|earn|received|deposited|direct deposit|deposit from|sold|won|found|income|dividends?|tax (?:refund|return))\\b'
-      ) ||
-      has(`\\bgot ${amount} (?:\\S+ )?from\\b`) ||
-      has(`\\bmade ${amount}`));
+  const part = partOf(said),
+    spent = moneyOut(said),
+    back = debtBack(said) || repaid(said),
+    refund = moneyBack(part) || (!moneyOut(part) && moneyBack(said)),
+    borrowed = !spent && has('\\bborrow(?:ed)?\\b'),
+    income =
+      !refund &&
+      !(moneyOut(part) && !says(PAY)(part)) &&
+      (borrowed || moneyIn(part) || (!spent && moneyIn(said))),
+    wages = income && !spent && has(PAY);
+  if (borrowed) problems.push('direction');
 
   const cards = accounts.filter((a) => a.kind === 'credit-card');
   const from = readAccount(text, accounts);
@@ -682,28 +978,48 @@ export function readSentence(sentence, today, accounts) {
     cards.length > 0 &&
     ((bill && readAccount(`on my ${bill[1]}`, cards).account) ||
       /\bcredit card (?:payment|bill)\b/i.test(text) ||
-      (bill && /^(?:credit )?cards?$/i.test(bill[1])));
+      (bill && /^(?:credit )?cards?$/i.test(bill[1])) ||
+      // "paid the minimum on my credit card"
+      ([from.account, ...(from.several ?? [])].some((a) => a?.kind === 'credit-card') &&
+        /\b(?:paid|pay|paying)(?: off)? (?:my |the |our )?(?:(?:full|whole|entire|minimum|statement|remaining) )*(?:minimum|balance|statement|payment|amount due)\b/i.test(
+          from.rest
+        )));
   // "paid 300 to my Visa", "put 50 into savings": money that stays the user's own.
   const ownAccount =
     !income &&
     !refund &&
-    /^(?:to|into)$/.test(from.how) &&
+    /^(?:to|into|towards?)$/.test(from.how) &&
     ['credit-card', 'savings'].includes(from.account?.kind);
   const moving =
     paidCard ||
     ownAccount ||
+    (!spent &&
+      /^(?:from|out of)$/.test(from.how) &&
+      from.account?.kind === 'savings' &&
+      has('\\b(?:took|take|pulled|got|get)\\b')) ||
     has('\\btransferr?(?:ed|ing)?\\b') ||
-    has(`\\bmoved? (?:${amount}|(?:some )?money)`) ||
-    has(`\\bput ${amount} (?:in|into) (?:my |the )?savings\\b`) ||
+    has(`\\bmoved? (?:${AMOUNT}|(?:some )?money)`) ||
+    has(`\\bput ${AMOUNT} (?:in|into) (?:my |the )?savings\\b`) ||
     (has(
       '\\bwithdrew\\b|\\bwithdrawal\\b|\\btook out\\b.*\\b(?:atm|cash)\\b|\\bfrom (?:the|an) atm\\b'
     ) &&
       !has('\\bfee\\b'));
+  if (
+    part !== said &&
+    (moneyOut(part) ? moneyBack(said) && !moneyBack(part) : (refund || moneyIn(part)) && spent)
+  )
+    problems.push('both');
   if (moving) problems.push('transfer');
   else if (limit) problems.push('limit');
 
   text = tidy(from.rest);
-  const giver = new RegExp(`^(.{1,40}?)\\s+${GIVEN}\\s+(?:me|us)\\b(.*)$`, 'i').exec(text);
+  text = text.replace(/\b(?:an?|per|every) (?:month|week|year)\b(?! of\b)/i, ' '); // "9.99 a month"
+  if (problems.includes('share'))
+    text = text.replace(/\b(?:half of|splitting|split|half)\b(?: (?:an?|the|our|my))?/i, ' ');
+  const giver = new RegExp(
+    `^(.{1,40}?)\\s+${GIVEN}\\s+(?:me|us${repaid(said) ? '|back' : ''})\\b(.*)$`,
+    'i'
+  ).exec(text);
   let { name, note } =
     giver && (income || back)
       ? { name: titled(phrase(giver[1]), true), note: phrase(giver[2]) }
@@ -715,6 +1031,7 @@ export function readSentence(sentence, today, accounts) {
   if (EMPTY_ITEM.test(name) && !(income && /^(?:paycheck|salary)$/i.test(name)))
     [name, note] = [note, '']; // "a deposit of 500 on the apartment"
   if (!name && refund && /\bcash ?back\b/i.test(said)) name = 'Cash back';
+  if (!name && filed.category) name = filed.category;
   const known = /\p{L}/u.test(name);
   if (!known && !income) problems.push('description');
   return {
@@ -743,17 +1060,20 @@ export function readSentence(sentence, today, accounts) {
 /** The two accounts of "200 from checking to savings", as far as they were named. */
 function moneyMove(said, accounts, paidCard) {
   const one = (pattern) => {
-    const m = new RegExp(pattern, 'i').exec(said);
-    return m ? readAccount(`on my ${tidy(m[1])}`, accounts).account?.id : undefined;
+    for (const m of said.matchAll(new RegExp(pattern, 'gi'))) {
+      const id = readAccount(`on my ${tidy(m[1])}`, accounts).account?.id;
+      if (id) return id;
+    }
+    return undefined;
   };
   const only = (kind) => {
     const fit = accounts.filter((a) => a.kind === kind);
     return fit.length === 1 ? fit[0].id : undefined;
   };
-  const from = one('\\bfrom (?:my |the )?(.+?)(?= (?:to|into|in) |$)');
+  const from = one('\\b(?:from|out of) (?:my |the )?(.+?)(?= (?:to|into|in) |$)');
   const to = paidCard
     ? (paidCard.id ?? only('credit-card'))
-    : (one('\\b(?:to|into|in) (?:my |the )?(.+?)(?= from |$)') ??
+    : (one('\\b(?:to|into|in|towards?) (?:my |the )?(.+?)(?= from |$)') ??
       (/\b(?:withdrew|withdrawal|atm)\b/i.test(said) ? only('cash') : undefined));
   return { from: from === to ? undefined : from, to };
 }
@@ -773,6 +1093,9 @@ function starterGroup(text) {
 }
 const isDefault = (e) =>
   e.category === 'Uncategorized' || (e.kind === 'income' && e.category === 'Income');
+/** The same merchant, and not one of another sort that starts alike: "Uber" is not "UBER EATS". */
+const sameShop = (name, bank) =>
+  sameName(name, bank) && (starterGroup(name)?.names ?? 0) === (starterGroup(bank)?.names ?? 0);
 /** How the user filed this merchant before: the most used category, the latest one on a tie. */
 function fromHistory(w, kind, name) {
   const counts = new Map(),
@@ -780,7 +1103,7 @@ function fromHistory(w, kind, name) {
   for (let i = w.entries.length - 1; i >= 0; i--) {
     const e = w.entries[i];
     if (e.kind !== kind || e.splits || isDefault(e)) continue;
-    if (!seen.has(e.description)) seen.set(e.description, sameName(name, e.description));
+    if (!seen.has(e.description)) seen.set(e.description, sameShop(name, e.description));
     if (seen.get(e.description)) counts.set(e.category, (counts.get(e.category) ?? 0) + 1);
   }
   const top = [...counts].sort((a, b) => b[1] - a[1])[0];
@@ -796,8 +1119,10 @@ function pickCategory(w, read) {
     return names[0];
   };
   if (read.category) {
-    const exact = used.get(key(read.category)),
-      group = GROUPS.find(([names]) => key(names[0]) === key(read.category));
+    const one = (s) => key(s).replace(/ies$/, 'y').replace(/s$/, ''), // "grocery" is "Groceries"
+      said = one(read.category),
+      exact = used.get(key(read.category)) ?? [...used.values()].find((c) => one(c) === said),
+      group = GROUPS.find(([names]) => one(names[0]) === said);
     return { category: exact ?? (group ? mine(group[0]) : read.category), why: 'you said so' };
   }
   if (read.kind === 'income') {
@@ -841,6 +1166,17 @@ function usualAccount(w, accounts) {
 }
 /** What is unclear: the sentence shown, the field left empty for it, and the page that fits better, if any. */
 const PROBLEMS = {
+  unspent: {
+    text: 'It sounds like this has not happened, or not yet. If it has, enter the date.',
+    field: 'date',
+  },
+  both: { text: 'I heard money out and money in. Add them one at a time.' },
+  direction: {
+    text: 'Borrowed money comes in, but it is not earned. Check the type and the category.',
+    field: 'kind',
+  },
+  share: { text: 'I heard a shared bill. Enter your part.', field: 'amount' },
+  count: { text: 'I heard how many, not what it cost. Enter the total.', field: 'amount' },
   several: {
     text: 'I heard more than one amount. Enter the total, or say one purchase at a time.',
     field: 'amount',

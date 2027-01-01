@@ -55,6 +55,7 @@ import {
 import {
   detectMapping,
   suggestImport,
+  SIGNATURES,
   suggestAccount,
   planImport,
   readStatement,
@@ -910,7 +911,7 @@ function ensurePlans() {
 async function quickImport(x) {
   const plan = x.plan;
   assert(
-    plan?.ready && plan.lines.length && inbox.plannedFor === w,
+    plan?.ready && (plan.lines.length || plan.matched) && inbox.plannedFor === w,
     'This file needs another look. Select Review.'
   );
   const learn = document.querySelector('#import-form [name=learnCategories]').checked;
@@ -928,11 +929,22 @@ async function quickImport(x) {
     : '';
   await mutate(
     (d) => commitStatement(d, p, plan.lines),
-    `${count(plan.lines.length, 'transaction')} imported into “${derived(w).names.get(plan.accountId)}” from ${x.file.name}.${left} Undo import is next to the file.`
+    !plan.lines.length
+      ? `Nothing new in ${x.file.name}. ${byHandNote(plan.matched)}`
+      : `${count(plan.lines.length, 'transaction')} imported into “${derived(w).names.get(plan.accountId)}” from ${x.file.name}.${left} Undo import is next to the file.`
   );
 }
+/** What an import says about transactions that were added by hand before the bank listed them. */
+const byHandNote = (n) =>
+  `${count(n, 'transaction')} you added by hand ${n === 1 ? 'has its' : 'have their'} bank row now.`;
 async function undoImported(x, batch) {
-  if (!confirm(`Remove the ${count(batch.selected, 'transaction')} imported from ${x.file.name}?`))
+  if (
+    !confirm(
+      batch.selected
+        ? `Remove the ${count(batch.selected, 'transaction')} imported from ${x.file.name}?`
+        : `List ${x.file.name} as new again? No transaction is removed.`
+    )
+  )
     return;
   await mutate(
     (d) => undoStatement(d, batch.id),
@@ -967,7 +979,10 @@ function inboxRow(x) {
     return {
       chip: 'Imported',
       tone: 'done',
-      detail: `${count(batch.selected, 'transaction')} in ${derived(w).names.get(batch.accountId) ?? 'a removed account'}`,
+      detail:
+        batch.selected || !batch.matched
+          ? `${count(batch.selected, 'transaction')} in ${derived(w).names.get(batch.accountId) ?? 'a removed account'}`
+          : byHandNote(batch.matched),
       actions: [
         named(
           btn('Undo import', () => undoImported(x, batch)),
@@ -997,8 +1012,17 @@ function inboxRow(x) {
     return {
       chip: 'Nothing new',
       tone: 'done',
-      detail: `All ${count(plan.duplicates, 'row')} are already in your ledger`,
-      actions: [review()],
+      detail: `All ${count(plan.duplicates, 'row')} are already in your ledger${plan.matched ? `, ${plan.matched} added by hand` : ''}`,
+      // Recorded, so that a later, equal purchase is not taken for one of these.
+      actions: plan.matched
+        ? [
+            named(
+              btn('Mark as imported', () => quickImport(x)),
+              'Mark as imported:'
+            ),
+            review(),
+          ]
+        : [review()],
     };
   return {
     chip: 'Needs review',
@@ -1188,10 +1212,17 @@ function renderPreview() {
   const root = el('preview');
   const summary = el('import-summary');
   const nav = el('import-pagination');
-  // A file of only buys and sells can be imported with no row selected.
+  // A file of only buys and sells, or of purchases that were added by hand, can be imported with no row selected.
   const nothingToImport = () =>
     !preview ||
-    !(chosen.size || preview.rows.some((r) => r.entry && r.trade && typeof r.trade === 'object'));
+    !(
+      chosen.size ||
+      preview.rows.some(
+        (r) =>
+          (r.entry && r.trade && typeof r.trade === 'object') ||
+          (r.duplicateReason === 'by-hand' && !r.hand.tied)
+      )
+    );
   el('commit-import').disabled = nothingToImport();
   el('commit-import').hidden = !preview;
   summary.replaceChildren();
@@ -2117,7 +2148,8 @@ async function init() {
     openTransfer(move) {
       navigate('transactions');
       const form = el('transfer-form').elements;
-      for (const [name, v] of Object.entries(move)) if (v) form.namedItem(name).value = v;
+      for (const [name, v] of Object.entries(move))
+        if (v !== undefined) form.namedItem(name).value = v;
       openEditor('transfer-editor');
     },
   });
@@ -2253,6 +2285,8 @@ async function init() {
     render();
   });
   const intakeForm = el('import-form');
+  for (const [profile, label] of SIGNATURES)
+    intakeForm.elements.namedItem('profile').append(new Option(label, profile));
   el('coverage-year').value = String(new Date().getFullYear());
   el('coverage-year').addEventListener('change', renderStatementRegistry);
   // A required column field that is empty must be reachable: open the folded section so the browser can point at it.
@@ -2552,7 +2586,7 @@ async function init() {
           ? ''
           : ` Dates could be month-first or day-first; check Date format (set to ${s.mapping.dateFormat === 'dmy' ? 'DD/MM/YYYY' : s.mapping.dateFormat === 'iso' ? 'YYYY-MM-DD' : 'MM/DD/YYYY'}).`;
         const trades =
-          s.profile === 'robinhood'
+          s.profile === 'robinhood' || s.profile === 'schwab-brokerage'
             ? ' Buys and sells will be listed but not selected, because they are not spending or income.'
             : '';
         finish(
@@ -2652,9 +2686,14 @@ async function init() {
         assert(intake, 'Preview missing');
         const p = intake,
           selected = [...chosen];
+        const byHandRows = p.preview.rows.filter(
+          (r) => r.duplicateReason === 'by-hand' && !r.hand.tied
+        ).length;
         const batch = await mutate(
           (x) => commitStatement(x, p, selected),
-          `${selected.length} rows imported.`
+          selected.length || !byHandRows
+            ? `${selected.length} rows imported.`
+            : `Nothing new to import. ${byHandNote(byHandRows)}`
         );
         if (batch.trades)
           status(

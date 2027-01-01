@@ -13,7 +13,13 @@ import {
   readStatement,
   statementTable,
   fileNameKey,
+  suggestImport,
+  prepareStatement,
+  commitStatement,
+  planImport,
+  SIGNATURES,
 } from '../../v3/dist/intake.js';
+import { parseCSV } from '../../v3/dist/import.js';
 import { money, toLines, findPeriod, parseStatement } from '../../v3/dist/statementtext.js';
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -284,6 +290,61 @@ describe('headerKey() / detectProfile()', () => {
       'pnc'
     );
     assert.deepEqual(detectProfile(['foo', 'bar']), { profile: 'generic', label: undefined });
+  });
+  test('every bank layout the app recognises imports to the end', async () => {
+    const out = {
+      amount: '-12.50',
+      debit: '12.50',
+      withdrawal: '12.50',
+      withdrawals: '12.50',
+      'transaction type': 'debit',
+    };
+    for (const [profile, label, need] of SIGNATURES) {
+      const cells = need.map(
+        (h) =>
+          out[h] ??
+          (/date$/.test(h) ? '01/15/2027' : /^(description|payee|name)$/.test(h) ? 'Cafe' : '')
+      );
+      const w = ws(),
+        id = 'chk';
+      const text = `${need.join(',')}\n${cells.join(',')}\n`;
+      const s = suggestImport(parseCSV(text), w, id);
+      assert.equal(s.profile, profile, label);
+      const p = await prepareStatement(
+        w,
+        new TextEncoder().encode(text),
+        'a.csv',
+        s.profile,
+        id,
+        s.mapping
+      );
+      assert.equal(p.preview.rows[0].error, undefined, label);
+      assert.equal(commitStatement(w, p, [2]).profile, profile, label);
+      const [e] = w.entries;
+      assert.deepEqual([e.date, e.deltaMinor, e.description], ['2027-01-15', -1250, 'Cafe'], label);
+    }
+  });
+  test('Schwab brokerage: buys and sells are listed, never selected as spending or income', async () => {
+    const w = ws(),
+      id = 'chk';
+    const file = (...rows) =>
+      ['Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount', ...rows].join('\n');
+    const text = file(
+      '01/15/2027,Buy,VTI,TOTAL MARKET ETF,10,$250.00,,"-$2,500.00"',
+      '01/14/2027,Sell,AAPL,APPLE INC,5,$200.00,$0.02,$999.98',
+      '01/13/2027,Qualified Dividend,VTI,TOTAL MARKET ETF,,,,$12.34'
+    );
+    const s = suggestImport(parseCSV(text), w, id);
+    assert.equal(s.profile, 'schwab-brokerage');
+    const p = await prepareStatement(w, enc(text), 'Individual_77.csv', s.profile, id, s.mapping);
+    assert.deepEqual(
+      p.preview.rows.map((r) => !!r.trade),
+      [true, true, false]
+    );
+    // The next file of this account could be a one-button import, which takes every row: it asks instead.
+    commitStatement(w, p, [4]);
+    const later = enc(file('01/20/2027,Buy,VTI,TOTAL MARKET ETF,1,$251.00,,-$251.00'));
+    assert.match((await planImport(w, later, 'Individual_77.csv')).reason, /buys or sells/);
   });
 });
 

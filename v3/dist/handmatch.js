@@ -1,5 +1,3 @@
-import { dayGap } from './domain.js';
-
 /**
  * Recognises a bank row that is a purchase the user already added by hand, so it is not counted twice. Banks post
  * card purchases days later and under a longer name ("LOWE'S #1234 SEATTLE WA" for "Lowe's").
@@ -11,6 +9,12 @@ const FILLER = new Set(['the', 'and', 'my', 'from', 'for', 'with']);
 /** Words that many merchants share, so one of them alone does not name anybody. */
 const COMMON = new Set(
   'home best first city corner new old big great american national united bank store market shop cafe coffee pizza grill bar food foods gas fuel rent lunch dinner breakfast groceries grocery online payment purchase card credit debit super family general center centre house club'.split(
+    ' '
+  )
+);
+/** Words that start the names of different shops: "Dollar Tree" is not "DOLLAR GENERAL". */
+const STARTS = new Set(
+  'dollar family burger taco papa little golden red blue green white black royal car water power electric phone internet rental bike dog cat pet baby kids school state county park parking central north south east west sun star happy lucky good just one two three four five six seven texas california pacific jack trader whole'.split(
     ' '
   )
 );
@@ -32,65 +36,136 @@ function holds(bank, name) {
     let text = '';
     for (let j = i; j < bank.length && text.length < name.length; j++) text += bank[j];
     if (text === name) return true;
-    // A store code may be glued on ("MCDONALDSF123"); a short name must end where a word or a number does.
-    if (text.startsWith(name) && (name.length >= 5 || /^\d/.test(text.slice(name.length))))
+    // A store code or ".com" may be glued on ("MCDONALDSF123"), but "APPLEBEES" does not hold "Apple".
+    if (
+      text.startsWith(name) &&
+      (name.length >= 8 || /^(?:com|\p{L}{0,2}\d)/u.test(text.slice(name.length)))
+    )
       return true;
   }
   return false;
 }
 
-/** True when the bank's text names the merchant the user wrote. */
-export function sameName(written, bank) {
+/** True when the bank's text has all of the name the user wrote. */
+export function wholeName(written, bank) {
   const a = words(written),
     b = words(bank);
   if (a.join(' ') === b.join(' ')) return true;
   // "Coffee" is not the name of a shop, so "COFFEE HOUSE RENTALS" is not taken for it.
   if (a.length === 1 && COMMON.has(a[0])) return false;
   const name = a.join('');
-  if (name.length >= 3 && /\p{L}/u.test(name) && holds(b, name)) return true;
+  return name.length >= 3 && /\p{L}/u.test(name) && holds(b, name);
+}
+
+/** True when the bank's text names the merchant the user wrote, or most likely does. */
+export function sameName(written, bank) {
+  if (wholeName(written, bank)) return true;
+  const a = words(written),
+    b = words(bank);
   const telling = a.filter((word) => word.length >= 3 && /\p{L}/u.test(word) && !FILLER.has(word)),
     shared = telling.filter((word) => b.includes(word));
   return (
     shared.length >= 2 ||
-    (shared.length === 1 && shared[0] === telling[0] && !COMMON.has(shared[0]))
+    (shared.length === 1 &&
+      shared[0] === telling[0] &&
+      !COMMON.has(shared[0]) &&
+      !STARTS.has(shared[0]))
   );
 }
 
-/** Entered by hand and not yet tied to a bank row by a sync, an import or a schedule. */
-const byHand = (e) =>
-  e.sourceId === undefined && e.batchId === undefined && e.kind !== 'transfer' && !e.pairId;
+/**
+ * Entered by hand, not by an import, a schedule or a transfer. A sync leaves its `sf:` id on an entry it recognised.
+ * A file still has its own row for that purchase, so for files such an entry counts as well.
+ */
+export const byHand = (e, file = true) =>
+  e.batchId === undefined &&
+  e.kind !== 'transfer' &&
+  !e.pairId &&
+  (e.sourceId === undefined || (file && e.sourceId.startsWith('sf:')));
+
+const dayOf = (iso) => Date.parse(iso) / 86_400_000;
+const near = (mine, bank) => bank.day - mine.day <= LATE && mine.day - bank.day <= EARLY;
+const gap = (mine, bank) => Math.abs(bank.day - mine.day);
+const fold = (s) => s.trim().toLowerCase();
+
+/** Pairs the hand entries and the bank rows of one amount. Both are sorted by date; `bank[].mine` is the result. */
+function pairUp(all, bank, same, file) {
+  const names = (m, b) => same(m.entry.description, b.row.description);
+  const pair = (m, b) => {
+    if (m.bank) m.bank.mine = undefined;
+    m.bank = b;
+    b.mine = m;
+  };
+  // An entry that an earlier file recognised belongs to that one row. After an undo it may take another.
+  const open = all.filter((m) => {
+    const tie = file && m.entry.bankRow;
+    if (!tie) return true;
+    const rows = bank.filter((b) => !b.mine && b.row.date === tie.date);
+    const row =
+      rows.find((b) => fold(b.row.description) === fold(tie.description)) ??
+      rows.find((b) => names(m, b));
+    if (row) pair(m, row);
+    return !row && tie.batchId === undefined;
+  });
+  // In date order, and the oldest entry first, because its time runs out first. So a coffee on Friday and one on
+  // Monday keep their own rows when the bank posts them on Monday and Thursday.
+  let from = 0;
+  for (const b of bank) {
+    if (b.mine) continue;
+    while (from < open.length && (open[from].bank || b.day - open[from].day > LATE)) from++;
+    for (let i = from; i < open.length && open[i].day - b.day <= EARLY; i++)
+      if (!open[i].bank && near(open[i], b) && names(open[i], b)) {
+        pair(open[i], b);
+        break;
+      }
+  }
+  // With rows to spare, each entry takes the closest one.
+  for (let i = open.length - 1; i >= 0; i--) {
+    const m = open[i];
+    if (!m.bank) continue;
+    for (let j = bank.indexOf(m.bank) + 1; j < bank.length; j++) {
+      if (bank[j].day - m.day >= gap(m, m.bank)) break;
+      if (!bank[j].mine && gap(m, bank[j]) < gap(m, m.bank) && names(m, bank[j])) pair(m, bank[j]);
+    }
+  }
+  for (const b of bank) b.sure = !!b.mine;
+  // Of what is left only the amount and the rough date agree.
+  for (const m of open) {
+    if (m.bank) continue;
+    let best;
+    for (const b of bank)
+      if (!b.mine && near(m, b) && (!best || gap(m, b) < gap(m, best))) best = b;
+    if (best) pair(m, best);
+  }
+}
 
 /**
- * Pairs bank rows ({ date, deltaMinor, description }) of one account with hand entries. Each entry pairs with one
- * row at most, the closest in date first. Returns Map(row → { entry, sure }). `sure` means the merchant matches too,
- * or the entry was already tied to a row of that date; otherwise only the amount and the rough date agree.
+ * Pairs bank rows ({ date, deltaMinor, description }) of one account with hand entries, one to one. Returns
+ * Map(row → { entry, sure }). `sure` means the merchant matches too, or the entry was already tied to this row;
+ * otherwise only the amount and the rough date agree. A file and a sync (`file: false`) each have a row of their own
+ * for one purchase, so what one of them recognised does not count for the other.
  */
-export function matchByHand(entries, accountId, rows) {
-  const pool = new Map();
-  for (const e of entries)
-    if (e.accountId === accountId && byHand(e)) {
-      if (!pool.has(e.deltaMinor)) pool.set(e.deltaMinor, []);
-      pool.get(e.deltaMinor).push(e);
+export function matchByHand(entries, accountId, rows, { file = true } = {}) {
+  const amounts = new Map();
+  for (const entry of entries)
+    if (entry.accountId === accountId && byHand(entry, file)) {
+      if (!amounts.has(entry.deltaMinor)) amounts.set(entry.deltaMinor, { mine: [], bank: [] });
+      amounts.get(entry.deltaMinor).mine.push({ entry, day: dayOf(entry.date) });
     }
-  const found = new Map();
-  if (!pool.size) return found;
-  const pairs = [];
   for (const row of rows)
-    for (const entry of pool.get(row.deltaMinor) ?? []) {
-      const days = dayGap(entry.date, row.date),
-        near = days <= (row.date >= entry.date ? LATE : EARLY);
-      if (entry.bankDate !== undefined) {
-        if (entry.bankDate === row.date) pairs.push({ row, entry, sure: true, rank: -1 });
-      } else if (near) {
-        const sure = sameName(entry.description, row.description);
-        pairs.push({ row, entry, sure, rank: sure ? days : 100 + days });
-      }
-    }
-  const used = new Set();
-  for (const { row, entry, sure } of pairs.sort((a, b) => a.rank - b.rank)) {
-    if (found.has(row) || used.has(entry)) continue;
-    used.add(entry);
-    found.set(row, { entry, sure });
+    amounts.get(row.deltaMinor)?.bank.push({ row, day: dayOf(row.date), mine: undefined });
+  const known = new Map();
+  const same = (a, b) => {
+    const both = `${a}\u0000${b}`;
+    if (!known.has(both)) known.set(both, sameName(a, b));
+    return known.get(both);
+  };
+  const found = new Map(),
+    byDay = (a, b) => a.day - b.day;
+  for (const { mine, bank } of amounts.values()) {
+    if (!bank.length) continue;
+    pairUp(mine.sort(byDay), bank.sort(byDay), same, file);
+    for (const b of bank) if (b.mine) found.set(b.row, { entry: b.mine.entry, sure: b.sure });
   }
   return found;
 }

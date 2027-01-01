@@ -208,9 +208,11 @@ export function fakeSpeech({ device, install = true } = {}) {
   const voice = { log: [], device };
   class SpeechRecognition {
     start() {
-      voice.open = this;
       voice.log.push(`${this.processLocally ? 'device' : 'service'} ${this.lang}`);
-      setTimeout(() => this.onstart?.());
+      setTimeout(() => {
+        voice.open = this; // not before it has started, so a test that waits for it cannot be early
+        this.onstart?.();
+      });
     }
     stop() {
       voice.log.push('stop');

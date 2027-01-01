@@ -1550,6 +1550,37 @@ await scenario(
     ]);
     await expectStatus(page, /2 statements listed in your inbox, 1 not imported yet/);
     assert(await page.locator('#imports').isVisible(), 'several files open the inbox');
+
+    // A file that holds nothing but what was added by hand can be marked as imported, and that can be undone.
+    await go(page, 'transactions');
+    await open(page, 'entry-editor');
+    await page.fill('#entry-form [name=description]', 'Payroll');
+    await page.fill('#entry-form [name=amount]', '2100');
+    await page.fill('#entry-form [name=date]', '2024-03-14');
+    await page.selectOption('#entry-form [name=kind]', 'income');
+    await act(page, () => page.click('#entry-form button[type=submit]'), /Transaction saved/);
+    const mar = 'Harbor CU Checking Mar 2024.csv';
+    await writeFile(join(scratch, mar), head + '15/03/2024,Payroll ACME,,2100.00\n');
+    await go(page, 'imports');
+    await page.setInputFiles('#inbox-files', [join(scratch, mar)]);
+    const done = page.getByRole('button', { name: `Mark as imported: ${mar}` });
+    await done.waitFor();
+    assert(
+      /Nothing new.*1 added by hand/s.test(await row('Mar 2024').innerText()),
+      `row before: ${await row('Mar 2024').innerText()}`
+    );
+    const added = /1 transaction you added by hand has its bank row now\./;
+    await act(page, () => done.click(), added);
+    await page.getByRole('button', { name: `Undo import of ${mar}` }).waitFor();
+    assert(added.test(await row('Mar 2024').innerText()), 'row after');
+    await act(
+      page,
+      () => page.getByRole('button', { name: `Undo import of ${mar}` }).click(),
+      /Import of Harbor CU Checking Mar 2024\.csv undone/
+    );
+    await done.waitFor();
+    await go(page, 'transactions');
+    assert(/2024-03-14/.test(await text(page, '#entry-list')), 'the hand entry is gone');
   }
 );
 
@@ -1713,6 +1744,20 @@ await scenario(
     );
     await page.click('#commit-import');
     await expectStatus(page, /2 rows imported/);
+
+    // Every recognised bank is a preset of the form, so its file imports to the end.
+    const wells = join(scratch, 'Checking1.csv');
+    await writeFile(
+      wells,
+      'date,amount,asterisk,check number,description\n01/15/2024,-12.50,*,,CORNER CAFE\n'
+    );
+    await page.setInputFiles('#import-form [name=file]', wells);
+    await expectStatus(page, /Checking1\.csv: looks like a Wells Fargo checking export/);
+    assert((await field('profile')) === 'wellsfargo-checking', 'the form does not know the bank');
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /1 rows reviewed/);
+    await page.click('#commit-import');
+    await expectStatus(page, /1 rows imported/);
 
     // A day-first generic export: the date format is read from the values.
     const eu = join(scratch, 'bank.csv');

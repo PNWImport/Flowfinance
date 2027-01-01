@@ -210,6 +210,19 @@ test('cancel closes the microphone and reports nothing', async () => {
   assert.equal(rec.log.at(-1), 'abort');
 });
 
+test('a microphone that opens after cancel is closed again', async () => {
+  fakeBrowser();
+  const calls = [];
+  const note = (x) => calls.push(x);
+  const handle = listen({ lang: 'en-US', onDone: note, onError: note, limits: SHORT });
+  handle.cancel();
+  rec.log = [];
+  rec.onstart();
+  assert.deepEqual(rec.log, ['abort']);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.deepEqual([calls, rec.log], [[], ['abort']], 'no timer is left running');
+});
+
 test('phones that repeat each longer guess do not repeat the amount', () => {
   const join = (...texts) => joinResults(heard(...texts).results);
   assert.equal(
@@ -220,7 +233,7 @@ test('phones that repeat each longer guess do not repeat the amount', () => {
   assert.equal(join('I spent $20', ' at Target'), 'I spent $20 at Target');
   assert.equal(join('spent 20', '20'), 'spent 20 20', 'kept, so the reader asks');
   assert.equal(join('', '  '), '');
-  assert.equal(join('x'.repeat(900)).length, 300);
+  assert.equal(join('x'.repeat(900)).length, 900, 'the card says when it is too long');
 });
 
 test('on the device: checked first, in the user’s English, then American', async () => {

@@ -35,7 +35,7 @@
  * SimpleFIN Bridge spec: https://www.simplefin.org/protocol.html
  */
 
-import { matchByHand } from './handmatch.js';
+import { byHand, matchByHand, sameName } from './handmatch.js';
 import { CURRENCIES, assert, minor, uid, validateEntry } from './domain.js';
 import { pairSimplefinTransfers } from './intake.js';
 import { taxBasis } from './tax.js';
@@ -678,15 +678,6 @@ export function simplefinEntries({
       skip('a zero-amount transaction');
       continue;
     }
-    // Entered by hand: this bank row is that transaction, so it is linked, not added again. One entry
-    // matches one row, so two identical bank rows still add a second entry when the user entered one.
-    const hand = manual.get(manualKey(account.id, t.posted, amount))?.shift();
-    if (hand) {
-      out.matched++;
-      if (typeof hand.sourceId !== 'string') out.adopt.push({ entryId: hand.id, sourceId });
-      known.add(sourceId);
-      continue;
-    }
     const income = amount > 0;
     const entry = {
       id: newId(),
@@ -710,17 +701,35 @@ export function simplefinEntries({
     known.add(sourceId);
     out.entries.push(entry);
   }
-  // Banks post card purchases days later, so what is left is compared again by amount, near date and merchant.
-  const left = [...manual.values()].flat().filter((e) => e.accountId === account.id);
-  const hits = matchByHand(left, account.id, out.entries);
-  for (const [row, { entry, sure }] of hits)
-    if (sure) {
-      out.matched++;
+  // A bank row that is already here is linked, not added again. One entry matches one row, so two equal bank rows
+  // still add a second entry when the user entered one.
+  const link = (row, entry) => {
+    out.matched++;
+    if (typeof entry.sourceId !== 'string')
       out.adopt.push({ entryId: entry.id, sourceId: row.sourceId });
-      for (const list of manual.values())
-        if (list.includes(entry)) list.splice(list.indexOf(entry), 1);
-    } else out.lookalikes.push({ bank: row.description, hand: entry.description });
-  out.entries = out.entries.filter((e) => !hits.get(e)?.sure);
+    const same = manual.get(manualKey(account.id, entry.date, entry.deltaMinor));
+    same.splice(same.indexOf(entry), 1);
+  };
+  const linkSameDay = (fits) => {
+    out.entries = out.entries.filter((row) => {
+      const entry = manual
+        .get(manualKey(account.id, row.date, row.deltaMinor))
+        ?.find((e) => fits(e.description, row.description, e));
+      if (entry) link(row, entry);
+      return !entry;
+    });
+  };
+  // First what a file brought in, which has the bank's own date.
+  linkSameDay((a, b, e) => !byHand(e, false) && (sameName(a, b) || sameName(b, a)));
+  // Banks post card purchases days later, so those added by hand are compared by amount, near date and merchant.
+  const near = () =>
+    matchByHand([...manual.values()].flat(), account.id, out.entries, { file: false });
+  const sure = new Map([...near()].filter(([, hit]) => hit.sure));
+  for (const [row, { entry }] of sure) link(row, entry);
+  out.entries = out.entries.filter((row) => !sure.has(row));
+  linkSameDay(() => true); // the same day and amount is enough, whatever it was called
+  for (const [row, { entry }] of near())
+    out.lookalikes.push({ bank: row.description, hand: entry.description });
   return out;
 }
 

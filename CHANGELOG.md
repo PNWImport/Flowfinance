@@ -11,17 +11,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - V3 Quick add, at the top of the Overview: type a sentence such as "I spent $150 at Lowe's", or press Speak and say it.
   The app fills in the amount, the shop, the category, the account and the date, shows what is left in that budget before
-  and after, and waits for Approve, Edit or Deny. An unclear amount, shop or date is asked, not guessed. English only.
+  and after, and waits for Approve, Edit or Deny. An unclear amount, shop or date is asked, not guessed. So is a sentence
+  about a plan, a debt, a shared bill, a count without a price, another currency, or money in and out at once. English only.
 - V3 Speak uses the browser's own speech recognition: on the device where the browser offers that, and otherwise through
   the browser's speech service, after asking once. In an iPhone Home Screen app it points to the keyboard's microphone.
 - V3 import and bank sync: a purchase added by hand is recognised when the bank's row arrives up to 5 days later under a
   longer name ("LOWE'S #1234 SEATTLE WA" for "Lowe's"), and counts once. Before, the row had to have the same date, and
-  in a file the same text as well.
+  in a file the same text as well. Repeat purchases at one shop are paired one to one, and a row that only resembles a
+  purchase is left for you to decide.
+- V3 statement inbox: a file that brings nothing new, because its rows are already in the ledger or were added by hand,
+  can be settled with Mark as imported, and taken back with Undo import.
 
 ### Changed
 
 - V3 `_headers`: `Permissions-Policy` allows the microphone to the app itself, `microphone=(self)`, which Speak needs.
   A host with its own header configuration needs the same change.
+
+### Fixed
+
+- V3 import: CSV files from Wells Fargo, Schwab, Fidelity, Capital One, Ally, SoFi, USAA, Citibank and PNC can be
+  imported from the form. The app recognised them and showed the preview, but the import then stopped with "Invalid source
+  metadata", because the form's list of banks did not include them.
+- V3 import: buys and sells in a Schwab brokerage export are listed but not selected, because they are not spending or
+  income. Before, the one-button import could have counted them as spending.
+- V3 import: a row outside the statement dates you enter no longer stops the import with an error.
 
 ### Documentation
 

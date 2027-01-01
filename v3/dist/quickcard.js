@@ -90,8 +90,14 @@ export function bindQuickAdd(app) {
       },
       onDone: (heard) => {
         quiet();
-        text.value = heard;
-        review();
+        text.value = heard.slice(0, text.maxLength);
+        // What was cut off could be the amount, so no draft is made from it.
+        if (heard.length > text.maxLength)
+          hint(
+            'That was too long to read at once. Shorten it, or say one purchase at a time.',
+            true
+          );
+        else review();
       },
       onError: (code) => {
         quiet();
@@ -341,13 +347,19 @@ export function bindQuickAdd(app) {
         (effect.after < 0
           ? `is ${app.money(-effect.after, currency)} over budget`
           : `has ${app.money(effect.after, currency)} left`);
-      await app.save(
-        entry,
-        effect
-          ? `Transaction saved. ${effect.category} ${left} for ${inWords(entry.date, { month: 'long' })}.`
-          : 'Transaction saved.'
-      );
-      if (draft !== saving) return; // the next one is here already
+      const others = ['quick-edit', 'quick-deny', 'quick-review', 'quick-speak'].map(el);
+      for (const button of others) button.disabled = true; // Deny must not say "Nothing was saved" meanwhile
+      try {
+        await app.save(
+          entry,
+          effect
+            ? `Transaction saved. ${effect.category} ${left} for ${inWords(entry.date, { month: 'long' })}.`
+            : 'Transaction saved.'
+        );
+      } finally {
+        for (const button of others) button.disabled = false;
+      }
+      if (draft !== saving) return; // locked meanwhile
       drop();
       rest();
     }, el('quick-approve'));
@@ -376,7 +388,7 @@ export function bindQuickAdd(app) {
     else
       app.openTransfer({
         ...move,
-        date: entry.date,
+        date: entry.date ?? '', // a day that was not clear is asked there as well
         amount: entry.amountMinor ? decimal(entry.amountMinor, currency) : '',
       });
   });

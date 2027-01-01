@@ -12,7 +12,12 @@ import {
   validate,
 } from '../../v3/dist/domain.js';
 import { commitPreview, previewTable, rollbackImport } from '../../v3/dist/import.js';
-import { commitStatement, planImport, prepareStatement } from '../../v3/dist/intake.js';
+import {
+  commitStatement,
+  planImport,
+  prepareStatement,
+  undoStatement,
+} from '../../v3/dist/intake.js';
 import { applySimplefinPlan, planSimplefinImport } from '../../v3/dist/simplefin.js';
 
 const HEADERS = ['Date', 'Description', 'Amount'];
@@ -80,6 +85,11 @@ test('names: what people write against what banks print', () => {
     ['A', 'AMAZON'],
     ['76', 'STORE 76'],
     ['漢字', 'LOWES'],
+    // names that only start alike
+    ['Dollar Tree', 'DOLLAR GENERAL #123'],
+    ['Apple', "APPLEBEE'S 1234"],
+    ['Car insurance', 'CAR WASH EXPRESS'],
+    ['Burger King', 'BURGER BARN'],
   ])
     assert.ok(!sameName(written, bank), `${written} / ${bank}`);
 });
@@ -93,13 +103,18 @@ test('file import: a hand entry that the bank posts days later is not added agai
     description: "Lowe's",
     date: '2026-12-31',
   });
-  commitPreview(book.w, p, fresh(p));
+  const batchId = commitPreview(book.w, p, fresh(p));
   validate(book.w);
   assert.equal(book.w.entries.length, 2);
   const [kept] = book.w.entries;
   assert.deepEqual(
-    [kept.date, kept.description, kept.category, kept.bankDate],
-    ['2026-12-31', "Lowe's", 'Home', '2027-01-03'],
+    [kept.date, kept.description, kept.category, kept.bankRow],
+    [
+      '2026-12-31',
+      "Lowe's",
+      'Home',
+      { date: '2027-01-03', description: "LOWE'S #1234 SEATTLE WA", batchId },
+    ],
     'the user’s own words stay, and the entry knows its bank row'
   );
 });
@@ -171,7 +186,7 @@ test('file import: ticking the row anyway adds it, and leaves the hand entry alo
   commitPreview(book.w, p, [p.rows[0].line]);
   validate(book.w);
   assert.equal(book.w.entries.length, 2);
-  assert.equal(book.w.entries[0].bankDate, undefined);
+  assert.equal(book.w.entries[0].bankRow, undefined);
   // The row itself is in the ledger now, so it is known as such and no longer compared with the hand entry.
   assert.deepEqual(verdicts(preview(book, [POSTED])), ['fingerprint']);
 });
@@ -213,26 +228,75 @@ test('file import: imported, scheduled and transferred entries are never taken f
   }
 });
 
+test('file import: the same purchase every day for a week is counted once a day', () => {
+  const day = (n) => `2027-01-${String(n).padStart(2, '0')}`;
+  const ride = (n) => [day(n), 'Subway ride', 290];
+  const row = (n) => [day(n), 'SUBWAY RIDE 0001', '-2.90'];
+  for (const late of [0, 1, 2, 5]) {
+    const book = ledger(...[4, 5, 6, 7, 8].map(ride));
+    const p = preview(
+      book,
+      [4, 5, 6, 7, 8].map((n) => row(n + late))
+    );
+    assert.deepEqual(verdicts(p), Array(5).fill('by-hand'), `posted ${late} days later`);
+    assert.equal(new Set(p.rows.map((r) => r.hand.id)).size, 5, 'each has its own');
+  }
+  // Friday's coffee posts on Monday and Monday's on Thursday: Monday's row is not Monday's coffee.
+  const coffee = ledger(['2027-01-01', 'Corner Cafe', 450], ['2027-01-04', 'Corner Cafe', 450]);
+  const posted = ['2027-01-04', '2027-01-07'].map((d) => [d, 'CORNER CAFE 0423', '-4.50']);
+  assert.deepEqual(verdicts(preview(coffee, posted)), ['by-hand', 'by-hand']);
+});
+
+test('file import: another shop with the same amount on the bank date is a purchase of its own', () => {
+  const book = ledger(LOWES);
+  const first = preview(book, [POSTED, OTHER]);
+  commitPreview(book.w, first, fresh(first));
+  const target = ['2027-01-03', 'TARGET T-123', '-150.00'];
+  assert.deepEqual(verdicts(preview(book, [target, POSTED])), ['new', 'by-hand']);
+  assert.deepEqual(
+    verdicts(preview(book, [target])),
+    ['new'],
+    'also without the row it stands for'
+  );
+});
+
+test('file import: after an undo a corrected row may take the place of the first one', () => {
+  const book = ledger(LOWES);
+  const first = preview(book, [POSTED, OTHER]);
+  rollbackImport(book.w, commitPreview(book.w, first, fresh(first)));
+  validate(book.w);
+  assert.equal(book.w.entries[0].bankRow.batchId, undefined);
+  const moved = ['2027-01-04', ...POSTED.slice(1)];
+  assert.deepEqual(verdicts(preview(book, [moved])), ['by-hand']);
+  assert.deepEqual(
+    verdicts(preview(book, [moved, POSTED])),
+    ['new', 'by-hand'],
+    'the first one wins'
+  );
+});
+
 const csv = (...rows) =>
   new TextEncoder().encode(['Date,Description,Amount', ...rows.map((r) => r.join(','))].join('\n'));
 
+/** A ledger with one import done by hand, so the columns are remembered and the next file needs no form. */
+async function openBook(...hand) {
+  const book = ledger(...hand);
+  const bytes = csv(['2026-11-02', 'OLD ROW', '-1.00']);
+  const p = await prepareStatement(
+    book.w,
+    bytes,
+    'Acme4321_Activity.csv',
+    'generic',
+    book.a.id,
+    MAPPING
+  );
+  commitStatement(book.w, p, [2]);
+  book.w.revision++;
+  return book;
+}
+const planned = (book, ...rows) => planImport(book.w, csv(...rows), 'Acme4321_Activity.csv');
+
 test('one-button import: a sure match imports the rest; an unsure one goes to review', async () => {
-  const openBook = async (...hand) => {
-    const book = ledger(...hand);
-    // One import by hand first, so the columns are remembered and the next file needs no form.
-    const bytes = csv(['2026-11-02', 'OLD ROW', '-1.00']);
-    const p = await prepareStatement(
-      book.w,
-      bytes,
-      'Acme4321_Activity.csv',
-      'generic',
-      book.a.id,
-      MAPPING
-    );
-    commitStatement(book.w, p, [2]);
-    book.w.revision++;
-    return book;
-  };
   const sure = await openBook(LOWES);
   const plan = await planImport(sure.w, csv(POSTED, OTHER), 'Acme4321_Activity.csv');
   assert.deepEqual([plan.ready, plan.lines, plan.duplicates], [true, [3], 1]);
@@ -242,7 +306,7 @@ test('one-button import: a sure match imports the rest; an unsure one goes to re
     sure.w.entries.map((e) => e.description),
     ["Lowe's", 'OLD ROW', 'CITY WATER']
   );
-  assert.equal(sure.w.entries[0].bankDate, '2027-01-03');
+  assert.equal(sure.w.entries[0].bankRow.date, '2027-01-03');
 
   const unsure = await openBook(['2026-12-31', 'Groceries', 15000]);
   const ask = await planImport(unsure.w, csv(POSTED, OTHER), 'Acme4321_Activity.csv');
@@ -253,6 +317,60 @@ test('one-button import: a sure match imports the rest; an unsure one goes to re
   const all = await openBook(LOWES);
   const nothing = await planImport(all.w, csv(POSTED), 'Acme4321_Activity.csv');
   assert.deepEqual([nothing.ready, nothing.lines, nothing.duplicates], [true, [], 1]);
+  assert.equal(nothing.matched, 1, 'but it can be marked as imported');
+});
+
+test('a file with nothing but hand entries can be recorded, so the next equal purchase is not hidden', async () => {
+  const book = await openBook(['2027-01-02', 'Corner Cafe', 450]);
+  const row = (date) => [date, 'CORNER CAFE 0423', '-4.50'];
+  const plan = await planned(book, row('2027-01-03'));
+  const batch = commitStatement(book.w, plan.prepared, []);
+  book.w.revision++;
+  validate(book.w);
+  assert.deepEqual([batch.selected, batch.matched, book.w.entries.length], [0, 1, 2]);
+  const next = await planned(book, row('2027-01-03'), row('2027-01-05'));
+  assert.deepEqual([next.ready, next.lines, next.matched], [true, [3], 0]);
+  // Only the later purchase, in a file that starts after the first one.
+  const later = await planned(book, row('2027-01-05'));
+  assert.deepEqual([later.ready, later.lines], [true, [2]]);
+  // Undone, the file is new again and nothing the user typed is gone.
+  undoStatement(book.w, batch.id);
+  book.w.revision++;
+  validate(book.w);
+  assert.equal(book.w.entries.length, 2);
+  assert.equal((await planned(book, row('2027-01-03'))).matched, 1);
+  const again = await planned(book, row('2027-01-03'));
+  assert.throws(
+    () =>
+      commitStatement(
+        book.w,
+        { ...again.prepared, preview: { ...again.prepared.preview, rows: [] } },
+        []
+      ),
+    /Select at least one row/
+  );
+});
+
+test('a hand match outside the statement dates does not stop the import', async () => {
+  const book = ledger(LOWES);
+  const p = await prepareStatement(
+    book.w,
+    csv(['2026-12-31', "LOWE'S", '-150.00'], OTHER),
+    'x.csv',
+    'generic',
+    book.a.id,
+    MAPPING,
+    { from: '2027-01-01', to: '2027-01-31' },
+    true
+  );
+  assert.deepEqual(verdicts(p.preview), ['Transaction outside declared statement period', 'new']);
+  commitStatement(book.w, p, [3]);
+  validate(book.w);
+  assert.deepEqual(
+    book.w.entries.map((e) => e.description),
+    ["Lowe's", 'CITY WATER']
+  );
+  assert.equal(book.w.entries[0].bankRow, undefined);
 });
 
 const sync = (...transactions) => ({
@@ -306,7 +424,60 @@ test('SimpleFIN after a file import: the entry tied to the file’s row is the o
   assert.equal(plan.adopt[0].entryId, book.entries[0].id);
 });
 
-test('a bank date that is not a date is refused, as any damaged file is', () => {
-  const book = ledger([...LOWES, { bankDate: '2027-02-30' }]);
-  assert.throws(() => validate(book.w));
+test('SimpleFIN and files: a purchase added by hand counts once, whichever comes first', () => {
+  const syncFirst = ledger(LOWES);
+  applySimplefinPlan(syncFirst.w, planSimplefinImport(syncFirst.w, sync(txn())));
+  const p = preview(syncFirst, [POSTED, OTHER]);
+  assert.deepEqual(verdicts(p), ['by-hand', 'new']);
+  commitPreview(syncFirst.w, p, fresh(p));
+  validate(syncFirst.w);
+  // The file had the day of the purchase, the sync has the day it was posted.
+  const fileFirst = ledger(LOWES);
+  const f = preview(fileFirst, [['2026-12-31', ...POSTED.slice(1)], OTHER]);
+  commitPreview(fileFirst.w, f, fresh(f));
+  const plan = planSimplefinImport(fileFirst.w, sync(txn()));
+  assert.deepEqual([plan.entries.length, plan.matched], [0, 1]);
+});
+
+test('SimpleFIN: the same lunch five days running, synced every day, is counted five times', () => {
+  const day = (n) => `2027-01-${String(n).padStart(2, '0')}`;
+  const book = ledger();
+  for (let today = 4; today <= 10; today++) {
+    if (today <= 8)
+      record(book.w, {
+        accountId: book.a.id,
+        kind: 'expense',
+        date: day(today),
+        description: 'Corner Cafe',
+        amountMinor: 450,
+        category: 'Food',
+      });
+    const posted = [4, 5, 6, 7, 8]
+      .filter((n) => n + 2 <= today)
+      .map((n) =>
+        txn({ id: `L${n}`, posted: day(n + 2), amount: '-4.50', description: 'CORNER CAFE' })
+      );
+    applySimplefinPlan(book.w, planSimplefinImport(book.w, sync(...posted)));
+  }
+  validate(book.w);
+  assert.equal(book.w.entries.length, 5);
+});
+
+test('SimpleFIN: a row that a file brought in keeps its entry, and the other one is the hand entry', () => {
+  const book = ledger(['2027-01-01', "Lowe's", 15000]);
+  const p = preview(book, [POSTED]);
+  commitPreview(book.w, p, [p.rows[0].line]); // ticked: a second, real purchase
+  const plan = planSimplefinImport(book.w, sync(txn(), txn({ id: 'T2', posted: '2027-01-04' })));
+  assert.deepEqual([plan.entries.length, plan.matched], [0, 2]);
+});
+
+test('a damaged bank row is refused, as any damaged file is', () => {
+  for (const bankRow of [
+    null,
+    'x',
+    { date: '2027-02-30', description: 'X' },
+    { date: '2027-02-03' },
+    { date: '2027-02-03', description: 'X', batchId: '' },
+  ])
+    assert.throws(() => validate(ledger([...LOWES, { bankRow }]).w), JSON.stringify(bankRow));
 });

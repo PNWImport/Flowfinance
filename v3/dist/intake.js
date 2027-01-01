@@ -11,7 +11,14 @@ import {
   TRANSFER_MATCH_DAYS,
 } from './domain.js';
 import { parseStatement } from './statementtext.js';
-import { parseCSV, previewCSV, previewTable, commitPreview, rollbackImport } from './import.js';
+import {
+  parseCSV,
+  previewCSV,
+  previewTable,
+  commitPreview,
+  releaseBankRows,
+  rollbackImport,
+} from './import.js';
 import { isOFX, decodeOFX, parseOFX } from './ofx.js';
 import { isXLSX, readXLSX, toCSV } from './xlsx.js';
 import { robinhoodTrades, recordImportedTrades, removeBatchTrades } from './investments.js';
@@ -108,13 +115,13 @@ export function validateStatements(w) {
     );
     for (const n of [b.rows, b.selected, b.errors])
       assert(Number.isSafeInteger(n) && n >= 0 && n <= 50000, 'Invalid statement counts');
+    for (const n of [b.trades, b.matched])
+      assert(
+        n === undefined || (Number.isSafeInteger(n) && n > 0 && n <= 50000),
+        'Invalid statement counts'
+      );
     assert(
-      b.trades === undefined ||
-        (Number.isSafeInteger(b.trades) && b.trades > 0 && b.trades <= 50000),
-      'Invalid statement counts'
-    );
-    assert(
-      (b.selected > 0 || b.trades > 0) &&
+      (b.selected > 0 || b.trades > 0 || b.matched > 0) &&
         b.selected + b.errors <= b.rows &&
         typeof b.coverageConfirmed === 'boolean' &&
         (b.rolledBack === undefined || typeof b.rolledBack === 'boolean'),
@@ -237,9 +244,9 @@ export function detectMapping(headers, profile) {
 /**
  * Known export layouts, matched by their full header set (case and spacing ignored). A preset is picked
  * only when every listed header is present; the largest matching signature wins. Robinhood's layout is
- * the community-documented account activity report.
+ * the community-documented account activity report. The import form takes its list of presets from here.
  */
-const SIGNATURES = [
+export const SIGNATURES = [
   [
     'chase-checking',
     'Chase checking',
@@ -387,7 +394,16 @@ function robinhoodRows(rows) {
     };
   });
 }
-/** File name with the parts that change between downloads (dates, counters, copy numbers) blanked out. */
+/** Schwab brokerage: a row with a quantity and a price is a buy or a sell. It is listed, and is never spending or income. */
+function schwabRows(rows, raw) {
+  const head = (raw[0] ?? []).map(normalized);
+  const filled = (row, name) => !!raw[row.line - 1]?.[head.indexOf(name)]?.trim();
+  return rows.map((row) =>
+    row.entry && filled(row, 'quantity') && filled(row, 'price')
+      ? { ...row, trade: true, tradeError: 'add it on the Investments page' }
+      : row
+  );
+}
 /**
  * File name with the parts that change between downloads removed: dates, month names, counters and
  * "(2)" copy numbers. Only stand-alone numbers that look like a date part are dropped (1-2 digits, a
@@ -677,14 +693,17 @@ export async function prepareStatement(
         ...preview,
         rows: robinhoodTrades(robinhoodRows(preview.rows), parseCSV(text, delimiter)),
       };
+    if (profile === 'schwab-brokerage')
+      preview = { ...preview, rows: schwabRows(preview.rows, parseCSV(text, delimiter)) };
   }
   if (period)
-    for (const row of preview.rows) {
-      if (row.entry && (row.entry.date < period.from || row.entry.date > period.to)) {
-        row.error = 'Transaction outside declared statement period';
-        delete row.entry;
-      }
-    }
+    for (const [i, row] of preview.rows.entries())
+      if (row.entry && (row.entry.date < period.from || row.entry.date > period.to))
+        preview.rows[i] = {
+          line: row.line,
+          error: 'Transaction outside declared statement period',
+          duplicate: false,
+        };
   const prior = (w.statements ?? []).filter((b) => b.accountId === accountId && !b.rolledBack);
   return {
     preview,
@@ -804,7 +823,15 @@ export async function planImport(w, bytes, fileName) {
       'A row has the date and amount of a transaction you already have; check it is not the same one'
     );
   const lines = rows.filter((r) => r.entry && !r.duplicate).map((r) => r.line);
-  return { ready: true, prepared, accountId, lines, duplicates: rows.length - lines.length };
+  return {
+    ready: true,
+    prepared,
+    accountId,
+    lines,
+    duplicates: rows.length - lines.length,
+    // Purchases added by hand that this file recognises for the first time.
+    matched: rows.filter((r) => r.duplicateReason === 'by-hand' && !r.hand.tied).length,
+  };
 }
 export function commitStatement(w, p, selected, batchId = uid()) {
   assert(!(w.statements ?? []).some((b) => b.id === batchId), 'Statement batch already exists');
@@ -814,13 +841,17 @@ export function commitStatement(w, p, selected, batchId = uid()) {
   const tradeRows = p.preview.rows
     .filter((r) => r.entry && r.trade && typeof r.trade === 'object')
     .map((r) => r.trade);
-  if (selected.length || !tradeRows.length) commitPreview(clone, p.preview, selected, batchId);
+  const selectedSet = new Set(selected);
+  const matched = p.preview.rows.filter(
+    (r) => r.duplicateReason === 'by-hand' && !r.hand.tied && !selectedSet.has(r.line)
+  ).length;
+  if (selected.length || matched || !tradeRows.length)
+    commitPreview(clone, p.preview, selected, batchId);
   else {
     // A file of nothing but trades: no cash rows to import, but the same checks apply.
     assert(clone.revision === p.preview.revision, 'Import preview is stale');
     assert(!account(clone, p.preview.accountId).archived, 'Account archived');
   }
-  const selectedSet = new Set(selected);
   const complete = p.preview.rows.every(
     (r) => selectedSet.has(r.line) || r.duplicateReason === 'by-hand'
   );
@@ -831,6 +862,7 @@ export function commitStatement(w, p, selected, batchId = uid()) {
     selected: selected.length,
     coverageConfirmed: p.meta.coverageConfirmed && complete,
     ...(tradeRows.length ? { trades: tradeRows.length } : {}),
+    ...(matched ? { matched } : {}), // purchases added by hand, which stay as they are
   };
   clone.statements = [...(clone.statements ?? []), batch];
   validate(clone);
@@ -845,6 +877,7 @@ export function undoStatement(w, id) {
   // The batch's cash rows may all have been deleted one by one already; its trades must still be removable.
   const removed =
     clone.entries.some((e) => e.batchId === id) || !batch ? rollbackImport(clone, id) : [];
+  releaseBankRows(clone, id); // also when the file held nothing but purchases added by hand
   if (batch) {
     batch.rolledBack = true;
     batch.coverageConfirmed = false;
@@ -875,7 +908,7 @@ export function coverage(w, accountId, from, to, counts = batchCounts(w)) {
         b.coverageConfirmed &&
         b.from &&
         b.to &&
-        counts.get(b.id) === b.selected
+        (counts.get(b.id) ?? 0) === b.selected
     )
     .map((b) => [b.from, b.to])
     .sort((a, b) => a[0].localeCompare(b[0]));

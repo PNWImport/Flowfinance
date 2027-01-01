@@ -85,7 +85,7 @@ export function joinResults(results) {
     const part = (result[0]?.transcript ?? '').replace(/\s+/g, ' ').trim();
     if (part) text = fold(part).startsWith(fold(text)) ? part : `${text} ${part}`;
   }
-  return text.slice(0, 300);
+  return text;
 }
 
 /** Milliseconds: to answer a permission question, to start without one, of silence, after the last word, in all. */
@@ -145,6 +145,7 @@ export function listen({ lang, local = false, onText, onDone, onError, limits = 
     if (local) rec.processLocally = true;
     let started = false;
     rec.onstart = () => {
+      if (settled) return rec.abort(); // cancelled before the microphone was open
       started = true;
       clearTimeout(timers.ask);
       clearTimeout(timers.start);

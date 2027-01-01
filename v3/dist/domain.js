@@ -84,9 +84,15 @@ export function validateEntry(e, accounts) {
         assert(typeof e.note === 'string' && e.note.length <= 2000, 'Invalid note');
     if (e.cleared !== undefined)
         assert(typeof e.cleared === 'boolean', 'Invalid cleared flag');
-    // The date of the imported bank row that this hand entry stands for, so the row is not added beside it later.
-    if (e.bankDate !== undefined)
-        dateISO(e.bankDate);
+    // The imported bank row that this hand entry stands for, so the row is not added beside it later. `batchId` is the
+    // import it came with, until that import is undone.
+    if (e.bankRow !== undefined) {
+        assert(e.bankRow && typeof e.bankRow === 'object', 'Invalid bank row');
+        dateISO(e.bankRow.date);
+        str(e.bankRow.description);
+        if (e.bankRow.batchId !== undefined)
+            id(e.bankRow.batchId);
+    }
     // Set when the user unlinks an automatic transfer match, so a later sync does not pair the two rows again.
     if (e.notTransfer !== undefined)
         assert(e.notTransfer === true && (e.kind === 'income' || e.kind === 'expense'), 'Invalid not-a-transfer mark');

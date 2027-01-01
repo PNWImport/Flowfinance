@@ -96,9 +96,23 @@ await scenario(
     same((await storedWorkspace(page)).revision, before.revision, 'revision after Deny');
 
     await type(page, 'I spent $150 at Lowe’s');
+    // While it is saved, nothing else can be pressed: Deny would say that nothing was saved.
+    const during = () =>
+      page.$$eval('#quick-edit, #quick-deny, #quick-review', (all) => all.map((b) => b.disabled));
+    same(await during(), [false, false, false], 'before Approve');
+    await page.evaluate(() => {
+      const card = document.getElementById('quick-draft');
+      card.addEventListener(
+        'submit',
+        () => setTimeout(() => (window.__during = document.getElementById('quick-deny').disabled)),
+        { once: true }
+      );
+    });
     await page.focus('#quick-approve');
     await act(page, () => page.keyboard.press('Enter'), /^Transaction saved\.$/);
     assert(!(await shown(page, '#quick-draft')), 'the draft is still there after Approve');
+    same(await page.evaluate(() => window.__during), true, 'Deny during the save');
+    same(await during(), [false, false, false], 'after Approve');
     same(await focused(page), 'quick-text', 'focus after typing');
     const added = (await storedWorkspace(page)).entries.slice(before.entries.length);
     same(added.length, 1, 'new entries');
@@ -287,6 +301,17 @@ await scenario('moving money and changing a budget open the page for it', async 
   await page.click('#quick-go');
   await page.waitForSelector('#budget:not([hidden])');
 
+  // A day that is not clear is asked there as well, and not taken as today.
+  await go(page, 'overview');
+  await type(page, 'transfer 50 from checking to savings last week');
+  await page.click('#quick-go');
+  await page.waitForSelector('#transactions:not([hidden]) #transfer-form');
+  same(
+    await page.$eval('#transfer-form', (f) => [f.elements.amount.value, f.elements.date.value]),
+    ['50.00', ''],
+    'the amount and the day'
+  );
+
   // The user knows better.
   await go(page, 'overview');
   await type(page, 'transfer 200 from checking to savings');
@@ -356,6 +381,16 @@ await scenario(
     await falls(page);
     await page.waitForSelector('#quick-draft:not([hidden])');
     await page.click('#quick-deny');
+    await log(page);
+
+    // What was cut off could be the amount, so there is no draft.
+    await page.click('#quick-speak');
+    await listening(page);
+    await hears(page, `coffee 5 dollars ${'and then we talked '.repeat(20)} 12 dollars`);
+    await falls(page);
+    await hint(page, /^That was too long to read at once\./);
+    assert(!(await shown(page, '#quick-draft')), 'a draft was made from half of the words');
+    same((await page.inputValue('#quick-text')).length, 300, 'the text that is kept');
     await log(page);
 
     await page.reload();
@@ -581,6 +616,44 @@ await scenario(
       [['Lowe’s', '2027-01-15']],
       'the purchase'
     );
+
+    // A file with nothing new is marked as imported, so the next equal purchase is not taken for this one.
+    await go(page, 'overview');
+    await type(page, 'I spent 4.50 at Corner Cafe with my credit card');
+    await act(page, () => page.click('#quick-approve'), /^Transaction saved\./);
+    const cafe = (day) => `${day},CORNER CAFE 0423,-4.50\n`;
+    const files = [
+      ['card two.csv', cafe('2027-01-18')],
+      ['card three.csv', cafe('2027-01-18') + cafe('2027-01-19')],
+    ];
+    for (const [name, rows] of files)
+      await writeFile(join(scratch, name), 'Date,Description,Amount\n' + rows);
+    await go(page, 'imports');
+    await page.setInputFiles('#import-form [name=file]', join(scratch, files[0][0]));
+    await page.selectOption('#import-form [name=accountId]', card);
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /1 row reviewed|1 rows reviewed/);
+    assert(
+      /You added this by hand: Corner Cafe, 2027-01-15/.test(await text(page, '#preview')),
+      'the review does not say that it was added by hand'
+    );
+    const count = (await storedWorkspace(page)).entries.length;
+    await act(
+      page,
+      () => page.click('#commit-import'),
+      /^Nothing new to import\. 1 transaction you added by hand has its bank row now\.$/
+    );
+    same(
+      (await storedWorkspace(page)).entries.length,
+      count,
+      'entries after a file with nothing new'
+    );
+    await page.setInputFiles('#import-form [name=file]', join(scratch, files[1][0]));
+    await page.selectOption('#import-form [name=accountId]', card);
+    await page.click('#import-form button[type=submit]');
+    await expectStatus(page, /2 rows reviewed/);
+    await act(page, () => page.click('#commit-import'), /^1 rows? imported/);
+    same((await storedWorkspace(page)).entries.length, count + 1, 'the later coffee');
   }
 );
 

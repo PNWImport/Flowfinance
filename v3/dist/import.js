@@ -1,4 +1,4 @@
-import { matchByHand } from './handmatch.js';
+import { byHand, matchByHand } from './handmatch.js';
 import { CURRENCIES, account, assert, dateISO, minor, record, removeEntries, uid } from './domain.js';
 /** Strict RFC-style CSV: embedded commas, escaped quotes, CRLF and multiline cells. */
 export function parseCSV(text, delimiter = ',') {
@@ -81,7 +81,7 @@ export function previewTable(w, headers, rows, accountId, mapping, firstLine = 2
     const d = col(mapping.date), desc = col(mapping.description), amt = mapping.amount ? col(mapping.amount) : undefined, debit = mapping.debit ? col(mapping.debit) : undefined, credit = mapping.credit ? col(mapping.credit) : undefined, dir = mapping.direction ? col(mapping.direction) : undefined, cat = mapping.category ? col(mapping.category) : undefined, source = mapping.sourceId ? col(mapping.sourceId) : undefined;
     assert(amt !== undefined || debit !== undefined || credit !== undefined, 'Choose amount or debit/credit columns');
     assert(amt === undefined || debit === undefined && credit === undefined, 'Choose one amount mapping');
-    const seen = new Set(w.entries.map(fingerprint)), sources = new Map(w.entries.filter(e => e.accountId === accountId && e.sourceId).map(e => [e.sourceId, fingerprint(e)]));
+    const inLedger = new Set(w.entries.filter(e => !(e.accountId === accountId && byHand(e))).map(fingerprint)), seen = new Set(inLedger), sources = new Map(w.entries.filter(e => e.accountId === accountId && e.sourceId).map(e => [e.sourceId, fingerprint(e)]));
     const sourceExisting = new Set(sources.keys());
     const parsed = rows.map((r, i) => {
         try {
@@ -137,13 +137,13 @@ export function previewTable(w, headers, rows, accountId, mapping, firstLine = 2
             row.duplicate = true;
             row.duplicateReason = 'source-conflict';
         }
-    // A row that is already in the ledger as it stands has its entry; the rest may be purchases added by hand.
+    // A row that an earlier import added is known as it stands; the rest may be purchases added by hand.
     const open = new Map(parsed.filter(r => r.entry && !r.duplicate).map(r => [r.entry, r]));
-    const claimed = new Set(parsed.filter(r => r.duplicateReason === 'fingerprint').map(r => fingerprint(r.entry)));
+    const claimed = new Set(parsed.filter(r => r.duplicateReason === 'fingerprint').map(r => fingerprint(r.entry)).filter(f => inLedger.has(f)));
     const entries = claimed.size ? w.entries.filter(e => !claimed.has(fingerprint(e))) : w.entries;
     for (const [e, hit] of matchByHand(entries, accountId, open.keys())) {
         const row = open.get(e);
-        row.hand = { id: hit.entry.id, description: hit.entry.description, date: hit.entry.date };
+        row.hand = { id: hit.entry.id, description: hit.entry.description, date: hit.entry.date, ...(hit.entry.bankRow?.batchId ? { tied: true } : {}) };
         if (hit.sure) {
             row.duplicate = true;
             row.duplicateReason = 'by-hand';
@@ -151,7 +151,7 @@ export function previewTable(w, headers, rows, accountId, mapping, firstLine = 2
     }
     return { revision: w.revision, accountId, rows: parsed };
 }
-export function commitPreview(w, p, selected, batchId = uid()) { assert(w.revision === p.revision, 'Import preview is stale'); assert(selected.length > 0, 'Select at least one row'); const set = new Set(selected); assert(set.size === selected.length, 'Duplicate row selection'); const a = account(w, p.accountId); assert(!a.archived, 'Account archived'); const rows = new Map(p.rows.map(r => [r.line, r])); const entries = []; const sources = new Set(w.entries.filter(e => e.accountId === a.id && e.sourceId).map(e => e.sourceId)); for (const line of set) {
+export function commitPreview(w, p, selected, batchId = uid()) { assert(w.revision === p.revision, 'Import preview is stale'); assert(selected.length > 0 || p.rows.some(r => r.duplicateReason === 'by-hand' && !r.hand.tied), 'Select at least one row'); const set = new Set(selected); assert(set.size === selected.length, 'Duplicate row selection'); const a = account(w, p.accountId); assert(!a.archived, 'Account archived'); const rows = new Map(p.rows.map(r => [r.line, r])); const entries = []; const sources = new Set(w.entries.filter(e => e.accountId === a.id && e.sourceId).map(e => e.sourceId)); for (const line of set) {
     const row = rows.get(line);
     assert(row?.entry && !row.error && row.duplicateReason !== 'source-conflict', 'Invalid or conflicting row selection');
     assert(row.entry.accountId === a.id && row.entry.currency === a.currency && ['income', 'expense'].includes(row.entry.kind), 'Invalid preview entry');
@@ -167,8 +167,12 @@ export function commitPreview(w, p, selected, batchId = uid()) { assert(w.revisi
     for (const row of p.rows)
         if (row.duplicateReason === 'by-hand' && !set.has(row.line)) {
             const e = w.entries.find(e => e.id === row.hand.id);
-            if (e)
-                e.bankDate = row.entry.date;
+            if (e && e.bankRow?.batchId === undefined)
+                e.bankRow = { date: row.entry.date, description: row.entry.description, batchId };
         }
     return batchId; }
-export function rollbackImport(w, batchId) { const ids = w.entries.filter(e => e.batchId === batchId).map(e => e.id); assert(ids.length, 'Import batch does not exist'); const pairs = new Set(w.entries.filter(e => e.batchId === batchId && e.pairId).map(e => e.pairId)); assert(!w.entries.some(e => e.pairId && pairs.has(e.pairId) && e.batchId !== batchId), 'Unlink cross-batch matched transfers before rolling back'); return removeEntries(w, ids); }
+/** After an undo the entries this import recognised may be matched again, also with a corrected row. */
+export function releaseBankRows(w, batchId) { for (const e of w.entries)
+    if (e.bankRow?.batchId === batchId)
+        delete e.bankRow.batchId; }
+export function rollbackImport(w, batchId) { const ids = w.entries.filter(e => e.batchId === batchId).map(e => e.id); assert(ids.length, 'Import batch does not exist'); const pairs = new Set(w.entries.filter(e => e.batchId === batchId && e.pairId).map(e => e.pairId)); assert(!w.entries.some(e => e.pairId && pairs.has(e.pairId) && e.batchId !== batchId), 'Unlink cross-batch matched transfers before rolling back'); releaseBankRows(w, batchId); return removeEntries(w, ids); }
