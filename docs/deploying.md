@@ -11,7 +11,8 @@ the `v3/` folder. There is no build step.
 ## Security headers
 
 `v3/_headers` carries the security headers for hosts that support that format (Cloudflare Pages, Netlify). On any other
-host, set the same headers in its own configuration.
+host, set the same headers in its own configuration. Speak, the microphone button, does not work under a
+`Permissions-Policy` that says `microphone=()`.
 
 PDF and screenshot import use engines bundled in `v3/vendor/` (pdf.js and Tesseract OCR; see
 [`v3/vendor/README.md`](../v3/vendor/README.md)), loaded only when such a file is imported. OCR needs

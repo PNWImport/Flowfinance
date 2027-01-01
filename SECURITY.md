@@ -49,6 +49,15 @@ account or server holding user data.
   backup export.
 - The offline service worker refuses any asset whose SHA-256 does not match the release manifest.
 - Multi-tab writes use revision checks; a stale tab's write is refused rather than merged.
+- Quick add turns one sentence into a draft on the device. Nothing is saved before Approve, and Approve saves what the
+  card shows. An unclear amount, shop or date is asked. A category or account that was not said is a guess, and the card
+  says where it comes from.
+- Speak uses the browser's own speech recognition. FlowFinance gets only the words, never the recording, and does not
+  keep the sentence. Recognition on the device is used where the browser offers it. Otherwise the browser sends the
+  recording to a speech service, and Speak asks before the first time. The answer can be taken back under the button,
+  and both ways to delete all data remove it. Listening ends after about 30 seconds at most, and when the user opens
+  another page or tab or the app locks. `v3/_headers` allows the microphone to this site only
+  (`test/v3/voice.test.mjs`, `test/v3/browser-quickadd.mjs`, `test/v3/csp.test.mjs`).
 - The statement inbox asks for read-only folder access, reads only top-level CSV, TSV, OFX and QFX
   files of 5 MB or less and PDFs of 20 MB or less, and never writes, moves or uploads them. The
   folder handle is kept in its own IndexedDB database, outside workspace data and backups, and
@@ -119,6 +128,13 @@ file, never over the input backup or an existing file; no network access or list
   whatever its state, so a row with two possible partners is not matched. Each match is listed under Import,
   in Transfer matches, and can be unlinked; a later sync does not match an unlinked pair again. Rolling back the
   import that holds a match does not remember the unlink, so a later sync can match its two rows again.
+- **Speech recognition belongs to the browser.** Which service gets a recording, and what it does with it, is up to the
+  browser and cannot be seen or checked from the page. That recognition stays on the device, where the browser says so,
+  is the browser's promise too.
+- **Matching a bank row to a purchase added by hand can be wrong.** A row with the same account, amount and shop, dated
+  from 2 days before to 5 days after the purchase, is taken for that purchase and left out. Two equal purchases at one
+  shop in that time, of which only one was added by hand, are two bank rows, and only one of them is left out. The
+  import preview names the purchase each row stands for, and the row can be ticked; a sync says how many it linked.
 - **The production build is obfuscated, not protected.** Obfuscation makes the code harder to read. It
   does not hide the behaviour from anyone who runs the page, and no secrets are placed in the bundle.
 - **Deletion is logical, not secure erasure.** Browsers may retain deleted data on disk.

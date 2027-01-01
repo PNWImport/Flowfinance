@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- V3 Quick add, at the top of the Overview: type a sentence such as "I spent $150 at Lowe's", or press Speak and say it.
+  The app fills in the amount, the shop, the category, the account and the date, shows what is left in that budget before
+  and after, and waits for Approve, Edit or Deny. An unclear amount, shop or date is asked, not guessed. English only.
+- V3 Speak uses the browser's own speech recognition: on the device where the browser offers that, and otherwise through
+  the browser's speech service, after asking once. In an iPhone Home Screen app it points to the keyboard's microphone.
+- V3 import and bank sync: a purchase added by hand is recognised when the bank's row arrives up to 5 days later under a
+  longer name ("LOWE'S #1234 SEATTLE WA" for "Lowe's"), and counts once. Before, the row had to have the same date, and
+  in a file the same text as well.
+
+### Changed
+
+- V3 `_headers`: `Permissions-Policy` allows the microphone to the app itself, `microphone=(self)`, which Speak needs.
+  A host with its own header configuration needs the same change.
+
 ### Documentation
 
 - README rewritten for the current app, with a short guided run through the sample data. Setup, testing and releasing

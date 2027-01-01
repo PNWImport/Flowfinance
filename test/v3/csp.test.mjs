@@ -87,3 +87,20 @@ test('csp: the OCR worker files keep their own strict policy, with no bridge acc
   assert.deepEqual(ocr.get('connect-src'), ["'self'"]);
   assert.deepEqual(ocr.get('default-src'), ["'none'"]);
 });
+
+test('permissions: the microphone is for this app only, and other device features stay off', () => {
+  const headers = readFileSync(root + '_headers', 'utf8').match(/Permissions-Policy:\s*(.+)/g);
+  assert.equal(headers.length, 1, 'one policy for the whole site');
+  const policy = Object.fromEntries(
+    headers[0]
+      .replace(/^Permissions-Policy:\s*/, '')
+      .split(',')
+      .map((part) => part.trim().split('='))
+  );
+  assert.deepEqual(policy, {
+    camera: '()',
+    microphone: '(self)', // Speak on the Overview; an embedded page still gets nothing
+    geolocation: '()',
+    payment: '()',
+  });
+});

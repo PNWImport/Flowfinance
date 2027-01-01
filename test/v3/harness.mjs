@@ -198,3 +198,41 @@ export const storedWorkspace = (page) =>
         r.onerror = () => rej(r.error);
       })
   );
+
+/**
+ * Plays the browser's speech recognition: add it with page.addInitScript(fakeSpeech, options) and load the page again.
+ * window.__voice then has a log of what the app asked for, and the open recognition to answer through.
+ * options.device is what the browser says about doing it on the device; without it, it knows only the service.
+ */
+export function fakeSpeech({ device, install = true } = {}) {
+  const voice = { log: [], device };
+  class SpeechRecognition {
+    start() {
+      voice.open = this;
+      voice.log.push(`${this.processLocally ? 'device' : 'service'} ${this.lang}`);
+      setTimeout(() => this.onstart?.());
+    }
+    stop() {
+      voice.log.push('stop');
+      setTimeout(() => this.onend?.());
+    }
+    abort() {
+      voice.log.push('abort');
+      voice.open = undefined;
+    }
+  }
+  if (device) {
+    Object.defineProperty(SpeechRecognition.prototype, 'processLocally', {
+      value: false,
+      writable: true,
+    });
+    SpeechRecognition.available = async () => voice.device;
+    SpeechRecognition.install = async () => {
+      if (install) voice.device = 'available';
+      return install;
+    };
+  }
+  window.__voice = voice;
+  for (const name of ['SpeechRecognition', 'webkitSpeechRecognition'])
+    Object.defineProperty(window, name, { value: SpeechRecognition, configurable: true });
+}

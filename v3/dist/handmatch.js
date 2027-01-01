@@ -7,23 +7,53 @@ import { dayGap } from './domain.js';
 /** A bank row may be dated this many days after the hand entry, or up to EARLY days before it. */
 const LATE = 5,
   EARLY = 2;
-const FILLER = new Set(['the', 'and', 'a', 'an', 'my', 'of', 'at', 'to', 'from', 'for']);
-const plain = (s) =>
+const FILLER = new Set(['the', 'and', 'my', 'from', 'for', 'with']);
+/** Words that many merchants share, so one of them alone does not name anybody. */
+const COMMON = new Set(
+  'home best first city corner new old big great american national united bank store market shop cafe coffee pizza grill bar food foods gas fuel rent lunch dinner breakfast groceries grocery online payment purchase card credit debit super family general center centre house club'.split(
+    ' '
+  )
+);
+const words = (s) =>
   s
     .normalize('NFKC')
     .toLocaleLowerCase('en-US')
+    // Two big stores that shorten their own name on statements.
+    .replace(/\bamzn\b/g, 'amazon')
+    .replace(/\bwm (?=supercenter)/g, 'walmart ')
     .replace(/['’.]/g, '')
     .replace(/[^\p{L}\p{N}&]+/gu, ' ')
-    .trim();
+    .trim()
+    .split(' ');
 
-/** True when the bank's text names the merchant the user wrote: by its first telling word, or as a whole. */
+/** True when the bank's text contains the whole name, starting at a word ("WAL-MART #12" holds "Walmart"). */
+function holds(bank, name) {
+  for (let i = 0; i < bank.length; i++) {
+    let text = '';
+    for (let j = i; j < bank.length && text.length < name.length; j++) text += bank[j];
+    if (text === name) return true;
+    // A store code may be glued on ("MCDONALDSF123"); a short name must end where a word or a number does.
+    if (text.startsWith(name) && (name.length >= 5 || /^\d/.test(text.slice(name.length))))
+      return true;
+  }
+  return false;
+}
+
+/** True when the bank's text names the merchant the user wrote. */
 export function sameName(written, bank) {
-  const a = plain(written),
-    b = plain(bank);
-  const whole = a.replaceAll(' ', '');
-  if (whole.length >= 3 && b.replaceAll(' ', '').includes(whole)) return true;
-  const first = a.split(' ').find((word) => word.length >= 3 && !FILLER.has(word));
-  return !!first && /\p{L}/u.test(first) && b.split(' ').includes(first);
+  const a = words(written),
+    b = words(bank);
+  if (a.join(' ') === b.join(' ')) return true;
+  // "Coffee" is not the name of a shop, so "COFFEE HOUSE RENTALS" is not taken for it.
+  if (a.length === 1 && COMMON.has(a[0])) return false;
+  const name = a.join('');
+  if (name.length >= 3 && /\p{L}/u.test(name) && holds(b, name)) return true;
+  const telling = a.filter((word) => word.length >= 3 && /\p{L}/u.test(word) && !FILLER.has(word)),
+    shared = telling.filter((word) => b.includes(word));
+  return (
+    shared.length >= 2 ||
+    (shared.length === 1 && shared[0] === telling[0] && !COMMON.has(shared[0]))
+  );
 }
 
 /** Entered by hand and not yet tied to a bank row by a sync, an import or a schedule. */

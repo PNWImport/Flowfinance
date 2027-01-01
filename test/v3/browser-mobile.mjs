@@ -1,7 +1,7 @@
 // Phone layout and readability on every page, in light and dark: no sideways scroll, no
 // zoom-on-focus fields, touch-sized controls, text at least 11px, and WCAG AA text contrast.
 // Run: node test/v3/browser-mobile.mjs [name filter]
-import { createSuite, assert, loadDemo } from './harness.mjs';
+import { createSuite, assert, fakeSpeech, loadDemo } from './harness.mjs';
 
 const { scenario, finish } = await createSuite();
 
@@ -65,6 +65,72 @@ function contrastFailures() {
   return [...new Set(out)];
 }
 
+// Runs in the page: text smaller than 11px.
+function tinyText() {
+  return [...document.querySelectorAll('main *, aside *')]
+    .filter((e) => e.offsetParent && !e.closest('svg'))
+    .filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
+    .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 11)
+    .map((e) => e.textContent.trim().slice(0, 20));
+}
+
+// Runs in the page: what does not suit a phone.
+function layout() {
+  const shown = (e) => e.offsetParent && getComputedStyle(e).visibility !== 'hidden';
+  return {
+    wide: document.documentElement.scrollWidth - innerWidth,
+    zoom: [...document.querySelectorAll('input, select, textarea')]
+      .filter((e) => shown(e) && !['checkbox', 'radio', 'range'].includes(e.type))
+      .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16)
+      .map((e) => e.id || e.name),
+    small: [...document.querySelectorAll('main button, nav button, summary')]
+      .filter(shown)
+      .filter((e) => e.getBoundingClientRect().height < 39.5)
+      .map((e) => `${e.textContent.trim().slice(0, 20)} (${e.getBoundingClientRect().height}px)`),
+  };
+}
+const misfits = (where, { wide, zoom, small }) => [
+  ...(wide > 1 ? [`${where}: scrolls sideways by ${wide}px`] : []),
+  ...(zoom.length ? [`${where}: fields under 16px zoom on iOS: ${zoom}`] : []),
+  ...(small.length ? [`${where}: controls under 40px tall: ${small}`] : []),
+];
+
+/** Opens every state of the Quick add card in turn. */
+async function eachQuickAddState(page, fn) {
+  // Without fading messages, so that what is measured is the finished page.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(fakeSpeech, { device: 'downloadable' });
+  await page.reload();
+  await page.waitForSelector('nav button[data-page] svg');
+  await loadDemo(page);
+  // Some browsers hold the page still while a card above closes. The app must not depend on it.
+  await page.evaluate(() => (document.documentElement.style.overflowAnchor = 'none'));
+  const review = async (sentence) => {
+    await page.fill('#quick-text', sentence);
+    await page.press('#quick-text', 'Enter');
+    await page.waitForSelector('#quick-draft:not([hidden])');
+  };
+  await page.click('#quick-speak');
+  await page.waitForSelector('#quick-consent:not([hidden])');
+  await fn('question', '#quick-consent-title', '#quick-not-now');
+  await page.click('#quick-service');
+  await page.waitForSelector('[data-listening]');
+  await fn('listening', '#quick-speak', '#quick-hint');
+  await page.evaluate(() => window.__voice.open.onerror({ error: 'network' }));
+  await page.waitForSelector('#quick-hint.error');
+  await fn('problem', '#quick-speak', '#quick-hint');
+  await review('spent 900 on groceries at Safeway');
+  await fn('draft', '#quick-draft-title', '#quick-approve', '#quick-deny');
+  await page.click('#quick-edit');
+  await fn('edit', '#quick-draft [name=description]');
+  await review('transfer 200 from checking to savings');
+  await fn('transfer', '#quick-draft-title', '#quick-go', '#quick-deny');
+  await review('spent twelve fifty at Starbucks');
+  await fn('unclear', '#quick-draft-title', '#quick-draft [name=amount]');
+  await page.click('#quick-deny'); // at the end of a card longer than the screen
+  await fn('denied', '#quick-label', '#quick-speak', '#quick-hint');
+}
+
 for (const width of [320, 375]) {
   await scenario(
     `mobile ${width}px: every page fits, fields do not zoom, controls are touch-sized`,
@@ -72,26 +138,7 @@ for (const width of [320, 375]) {
       await loadDemo(page);
       const problems = [];
       await eachPage(page, async (p) => {
-        const r = await page.evaluate(() => {
-          const shown = (e) => e.offsetParent && getComputedStyle(e).visibility !== 'hidden';
-          return {
-            wide: document.documentElement.scrollWidth - innerWidth,
-            zoom: [...document.querySelectorAll('input, select, textarea')]
-              .filter((e) => shown(e) && !['checkbox', 'radio', 'range'].includes(e.type))
-              .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16)
-              .map((e) => e.id || e.name),
-            small: [...document.querySelectorAll('main button, nav button, summary')]
-              .filter(shown)
-              .filter((e) => e.getBoundingClientRect().height < 39.5)
-              .map(
-                (e) =>
-                  `${e.textContent.trim().slice(0, 20)} (${e.getBoundingClientRect().height}px)`
-              ),
-          };
-        });
-        if (r.wide > 1) problems.push(`${p}: scrolls sideways by ${r.wide}px`);
-        if (r.zoom.length) problems.push(`${p}: fields under 16px zoom on iOS: ${r.zoom}`);
-        if (r.small.length) problems.push(`${p}: controls under 40px tall: ${r.small}`);
+        problems.push(...misfits(p, await page.evaluate(layout)));
       });
       assert(!problems.length, problems.join('; '));
     },
@@ -110,13 +157,7 @@ for (const scheme of ['light', 'dark']) {
       await eachPage(page, async (p) => {
         const low = await page.evaluate(contrastFailures);
         if (low.length) problems.push(`${p}: ${low.join(', ')}`);
-        const tiny = await page.evaluate(() =>
-          [...document.querySelectorAll('main *, aside *')]
-            .filter((e) => e.offsetParent && !e.closest('svg'))
-            .filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
-            .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 11)
-            .map((e) => e.textContent.trim().slice(0, 20))
-        );
+        const tiny = await page.evaluate(tinyText);
         if (tiny.length) problems.push(`${p}: text under 11px: ${tiny.join(', ')}`);
       });
       assert(!problems.length, problems.join('; '));
@@ -168,5 +209,46 @@ await scenario(
   },
   { viewport: { width: 375, height: 760 } }
 );
+
+for (const width of [320, 375]) {
+  await scenario(
+    `mobile ${width}px: quick add fits in every state, and what matters is on the screen`,
+    async (page) => {
+      const problems = [];
+      await eachQuickAddState(page, async (state, ...parts) => {
+        problems.push(...misfits(state, await page.evaluate(layout)));
+        for (const part of parts) {
+          // Seen at its middle: not scrolled off, and not under the header or a message.
+          const seen = await page.$eval(part, (e) => {
+            const b = e.getBoundingClientRect();
+            return e.contains(
+              document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
+            );
+          });
+          if (!seen) problems.push(`${state}: ${part} is off the screen or covered`);
+        }
+      });
+      assert(!problems.length, problems.join('; '));
+    },
+    { viewport: { width, height: 760 } }
+  );
+}
+for (const scheme of ['light', 'dark']) {
+  await scenario(
+    `readability (${scheme}): quick add meets WCAG AA contrast and the text floor in every state`,
+    async (page) => {
+      const problems = [];
+      await eachQuickAddState(page, async (state) => {
+        for (const found of [
+          ...(await page.evaluate(contrastFailures)),
+          ...(await page.evaluate(tinyText)),
+        ])
+          problems.push(`${state}: ${found}`);
+      });
+      assert(!problems.length, problems.join('; '));
+    },
+    { colorScheme: scheme, viewport: { width: 375, height: 760 } }
+  );
+}
 
 await finish();

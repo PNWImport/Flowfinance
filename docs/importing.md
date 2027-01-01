@@ -56,21 +56,34 @@ When all of that is known and every row reads cleanly, the inbox and the Overvie
 **Import N transactions**. One click imports the new rows, leaves out the ones already in your
 ledger and tells you how many. **Undo import** sits next to the file.
 
+## Purchases you already added yourself
+
+A purchase you added with Quick add, or in the form, counts once. When the bank's row for it arrives, from a file or
+from bank sync, FlowFinance looks for the same account, the same amount, a date from 2 days before yours to 5 days after
+it, and the same shop under the bank's longer name ("LOWE'S #1234 SEATTLE WA" for "Lowe's").
+
+- **All of it fits:** the row is left out, and your own entry stays as you wrote it. The preview says which entry the
+  row stands for. Tick the row if it was a second purchase.
+- **Only the name is different:** nothing is decided for you. In a file, one-button import stops, and the preview points
+  to the entry and leaves the row unticked. With bank sync, both are kept and the report names them, so you can delete
+  one.
+
 ## When it asks you to review instead
 
 One-button import is never offered when something would have to be guessed. The inbox says which:
 
-| Message                                                         | What to do                                               |
-| --------------------------------------------------------------- | -------------------------------------------------------- |
-| Choose the destination account once                             | Review the file and pick the account                     |
-| Check the columns once                                          | Review the file and confirm the columns                  |
-| Dates could be month-first or day-first                         | Review and set the date format                           |
-| N rows need a look                                              | Review; the preview shows what is wrong with each row    |
-| Contains buys or sells                                          | Review; trades are listed but are not spending or income |
-| A transaction the bank already sent has changed                 | Review; compare with the earlier import                  |
-| Two rows in this file look identical                            | Review; tick both if they are two real purchases         |
-| A row has the date and amount of a transaction you already have | Review; untick it if it is the same transaction, renamed |
-| PDFs are always reviewed row by row                             | Review; check amounts and money-in/money-out on each row |
+| Message                                                                                               | What to do                                               |
+| ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Choose the destination account once                                                                   | Review the file and pick the account                     |
+| Check the columns once                                                                                | Review the file and confirm the columns                  |
+| Dates could be month-first or day-first                                                               | Review and set the date format                           |
+| N rows need a look                                                                                    | Review; the preview shows what is wrong with each row    |
+| Contains buys or sells                                                                                | Review; trades are listed but are not spending or income |
+| A transaction the bank already sent has changed                                                       | Review; compare with the earlier import                  |
+| Two rows in this file look identical                                                                  | Review; tick both if they are two real purchases         |
+| A row has the date and amount of a transaction you already have                                       | Review; untick it if it is the same transaction, renamed |
+| A row has the amount of a transaction you added by hand around that day; check it is not the same one | Review; tick it if it is another purchase                |
+| PDFs are always reviewed row by row                                                                   | Review; check amounts and money-in/money-out on each row |
 
 ## Brokerage exports
 

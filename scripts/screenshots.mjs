@@ -147,6 +147,16 @@ async function fillInbox(page) {
   await ctx.close();
 }
 
+{
+  // One sentence, spoken or typed, waiting for Approve, Edit or Deny.
+  const { ctx, page } = await v3Page(mobile);
+  await page.fill('#quick-text', 'I spent $45 on groceries at Safeway');
+  await page.press('#quick-text', 'Enter');
+  await page.waitForSelector('#quick-draft:not([hidden])');
+  await shot(page, 'v3-mobile-quick-add');
+  await ctx.close();
+}
+
 // ── V2: seeded with three months of made-up transactions ──
 async function v2Page(opts) {
   const ctx = await context(opts);

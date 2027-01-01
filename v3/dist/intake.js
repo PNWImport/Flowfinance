@@ -786,17 +786,18 @@ export async function planImport(w, bytes, fileName) {
     )
   )
     return review('Two rows in this file look identical; check whether both are real');
+  if (rows.some((r) => r.entry && !r.duplicate && r.hand))
+    return review(
+      'A row has the amount of a transaction you added by hand around that day; check it is not the same one'
+    );
   // A new row with the date and amount of something already in this account may be a transaction
-  // that was renamed after an earlier import, or added by hand under another name. Importing it would double it.
+  // that was renamed after an earlier import. Importing it again would double it.
   const existing = new Set(
     w.entries.filter((e) => e.accountId === accountId).map((e) => `${e.date}\u001f${e.deltaMinor}`)
   );
   if (
     rows.some(
-      (r) =>
-        r.entry &&
-        !r.duplicate &&
-        (r.hand || existing.has(`${r.entry.date}\u001f${r.entry.deltaMinor}`))
+      (r) => r.entry && !r.duplicate && existing.has(`${r.entry.date}\u001f${r.entry.deltaMinor}`)
     )
   )
     return review(

@@ -14,6 +14,7 @@ for (const suite of [
   'browser-settings.mjs',
   'browser-annual.mjs',
   'browser-mobile.mjs',
+  'browser-quickadd.mjs',
 ]) {
   const r = spawnSync(process.execPath, [join(here, suite), ...process.argv.slice(2)], {
     stdio: 'inherit',

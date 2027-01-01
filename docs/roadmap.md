@@ -14,6 +14,8 @@ Where FlowFinance stands and what is likely next. Nothing here is a promise or a
   they get wrong.
 - Try V3 on a real iPhone and Android phone. The phone layout and contrast are checked automatically
   at 320 and 375px wide in Chromium, Firefox and WebKit, but not on a device.
+- Try Speak with a real microphone in Chrome, Edge, Firefox and Safari. The tests play the browser's side of speech
+  recognition, so they cannot show how well a browser hears.
 - Put the V3 source in the repository. Today `v3/dist/` is edited directly.
 - Connect SimpleFIN once with a real setup token. The policy allows the bridge, but whether the bridge
   accepts requests from a browser (CORS) is not verified. If it does not, sync needs a server-side relay,

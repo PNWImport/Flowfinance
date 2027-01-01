@@ -30,21 +30,24 @@ Open <http://127.0.0.1:8768/> and hit **Load sample workspace**. No build step, 
 
 > **Beta.** Play with sample data until 3.0.0. [What's left before then](docs/roadmap.md).
 
-## The five-level run
+## The six-level run
 
 Play it on the sample data. Nothing you do there is real.
 
-|          | Your move                                                                 | What you unlock                                                          |
-| -------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| **1**    | Load the sample workspace                                                 | Net worth, spending and cash flow on one screen                          |
-| **2**    | Flow Intelligence → **Income interruption**                               | What happens to your cash if the paychecks stop, before it happens       |
-| **3**    | Hit **Hide amounts**                                                      | Check your money on the bus                                              |
-| **4**    | Import → drop in a statement (a made-up CSV will do)                      | It learns the layout once. After that, routine files take **one button** |
-| **5**    | Backup & data → **Enable vault lock**, then **Download encrypted backup** | A lock on the app, and a backup only your passphrase can open            |
-| **Boss** | Year in Review                                                            | Where the whole year went, merchant by merchant                          |
+|          | Your move                                                                 | What you unlock                                                                                      |
+| -------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **1**    | Load the sample workspace                                                 | Net worth, spending and cash flow on one screen                                                      |
+| **2**    | Say or type **spent 45 on groceries at Safeway**                          | No form. It files the purchase, shows what's left in the food budget, and waits for your **Approve** |
+| **3**    | Flow Intelligence → **Income interruption**                               | What happens to your cash if the paychecks stop, before it happens                                   |
+| **4**    | Hit **Hide amounts**                                                      | Check your money on the bus                                                                          |
+| **5**    | Import → drop in a statement (a made-up CSV will do)                      | It learns the layout once. After that, routine files take **one button**                             |
+| **6**    | Backup & data → **Enable vault lock**, then **Download encrypted backup** | A lock on the app, and a backup only your passphrase can open                                        |
+| **Boss** | Year in Review                                                            | Where the whole year went, merchant by merchant                                                      |
 
 ## Your loadout
 
+- **Skip the form.** Say "I spent $150 at Lowe's" and it picks the category and the account, and shows what that does to
+  your budget. Then it's **Approve**, **Edit** or **Deny**. Typing works too. English only for now.
 - **Feed it anything.** CSV, Excel, OFX/QFX, PDF statements, even a photo of one. All of it is read on your device.
   [How importing works](docs/importing.md)
 - **See what's coming.** Budgets with alerts, bills, goals, a cash forecast and what-if stress tests.
@@ -55,6 +58,7 @@ Play it on the sample data. Nothing you do there is real.
 - **Bring your own AI.** Let a model on _your_ computer answer questions about your money. [Set it up](mcp/README.md)
 
 <p align="center">
+  <img src="docs/screenshots/v3-mobile-quick-add.png" alt="Quick add on a phone: a spoken purchase with Approve, Edit and Deny" width="32%">
   <img src="docs/screenshots/v3-mobile-overview.png" alt="FlowFinance overview on a phone" width="32%">
   <img src="docs/screenshots/v3-mobile-transactions.png" alt="FlowFinance transactions on a phone" width="32%">
 </p>
@@ -65,6 +69,9 @@ Play it on the sample data. Nothing you do there is real.
 - **Nobody can recover it for you, us included.** Clear your browser data and it's gone. Keep a backup.
 - **It talks to nobody** unless you connect bank sync (SimpleFIN), and then only to SimpleFIN. Our tests fail if it
   contacts anyone else.
+- **It asks before your voice goes anywhere.** Some browsers turn speech into text on your device. Others
+  [send the recording to a speech service](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API),
+  so you get to say no first. Typing never leaves the device.
 - **On iPhone or iPad,** add it to your Home Screen first. Safari can delete a site's data after
   [7 days of use without a visit](https://webkit.org/tracking-prevention/).
 

@@ -151,6 +151,8 @@ import {
 } from './domain.js';
 import { WorkspaceStore, WORKSPACE_DB, deleteDatabase } from './store.js';
 import { showStorageNotice } from './storagenotice.js';
+import { bindQuickAdd } from './quickcard.js';
+import { allowService } from './voice.js';
 import { encryptBackup, decryptBackup } from './backup.js';
 import { migrateLegacy } from './migration.js';
 import {
@@ -507,7 +509,9 @@ const reportMonth = () => el('report-month').value || localDay().slice(0, 7);
 /** Only the visible page is rendered. Each [page, renderer] pair is marked dirty by render() and
  * flushed when its page is, or becomes, visible. Hidden pages cost nothing until opened. */
 let currentPage = 'overview';
+let quickAdd; // the Quick add card, once the page is set up
 const sections = [
+  ['overview', () => quickAdd?.render()],
   ['overview', renderOverviewTotals],
   ['overview', renderBalances],
   ['overview', renderPlanning],
@@ -1451,6 +1455,7 @@ async function lockApp() {
   vaultKey = null;
   document.body.dataset.unlock = 'locked';
   lockCredit();
+  quickAdd?.reset();
   if (idleLock) idleLock.stop();
   el('lock-screen').hidden = false;
   document.querySelector('.shell').hidden = true;
@@ -2099,6 +2104,23 @@ async function init() {
   bindCredit();
   bindCreditArchive();
   bindOpportunities();
+  quickAdd = bindQuickAdd({
+    workspace: () => w,
+    masked: () => masked,
+    today: localDay,
+    money,
+    category,
+    status,
+    run,
+    save: (entry, message) => mutate((x) => record(x, entry), message),
+    openBudget: () => navigate('budget'),
+    openTransfer(move) {
+      navigate('transactions');
+      const form = el('transfer-form').elements;
+      for (const [name, v] of Object.entries(move)) if (v) form.namedItem(name).value = v;
+      openEditor('transfer-editor');
+    },
+  });
   el('theme').addEventListener('click', () => {
     const root = document.documentElement;
     root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -2742,6 +2764,7 @@ async function init() {
     // unlock would restore the deleted workspace from the lock copy.
     vaultClearSnapshot();
     simplefinClear();
+    allowService(false); // whoever uses this browser next is asked before their voice goes anywhere
     // Discard in-memory drafts and caches; no V2 database or downloaded file is touched.
     location.reload();
   });
@@ -2784,6 +2807,7 @@ const shiftDay = (d, n) =>
   new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 function navigate(page) {
   if (page !== 'credit') lockCredit();
+  if (page !== 'overview') quickAdd?.leave();
   for (const b of document.querySelectorAll('nav button')) {
     if (b.dataset.page === page) {
       b.setAttribute('aria-current', 'page');

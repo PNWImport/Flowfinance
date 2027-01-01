@@ -1373,6 +1373,140 @@ main {
   flex: none;
   gap: 8px;
 }
+/* Quick add: one sentence in, then a draft to approve, edit or deny. */
+.quick-add {
+  border-left: 3px solid var(--accent);
+}
+.quick-add h2 {
+  margin: 4px 0 10px;
+}
+.quick-add h2 label {
+  display: inline;
+  font: inherit;
+  color: inherit;
+}
+.quick-row,
+.quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.quick-row input {
+  flex: 1 1 260px;
+  width: auto;
+}
+.quick-speak {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 104px;
+}
+.quick-speak[data-listening] {
+  background: var(--red);
+  color: var(--panel);
+}
+.quick-speak[data-listening] svg {
+  animation: quick-listening 1.2s ease-in-out infinite;
+}
+@keyframes quick-listening {
+  50% {
+    opacity: 0.35;
+  }
+}
+.quick-hint {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+.quick-hint:empty {
+  display: none;
+}
+.quick-hint.error {
+  color: var(--red);
+}
+.quick-consent,
+.quick-draft {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: 12px;
+  background: var(--soft);
+}
+.quick-consent h3,
+.quick-draft h3 {
+  margin: 2px 0 10px;
+  font-size: 20px;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.quick-consent h3 {
+  font-size: 16px;
+}
+/* These take focus so that a screen reader goes on from there. They are not controls, so no ring. */
+.quick-consent h3:focus-visible,
+.quick-draft h3:focus-visible {
+  outline: none;
+}
+.quick-consent p {
+  margin: 0 0 12px;
+  max-width: 68ch;
+}
+.quick-problems {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  font-weight: 600;
+  color: var(--amber);
+}
+#quick-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0 0 16px;
+}
+#quick-facts dt {
+  color: var(--muted);
+}
+#quick-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#quick-facts small {
+  color: var(--muted);
+}
+#quick-facts .over {
+  color: var(--red);
+  font-weight: 600;
+}
+#quick-fields {
+  border: 0;
+  margin: 0 0 6px;
+  padding: 0;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  /* Below the page header, which stays at the top of a phone's screen. */
+  .quick-add :is(form, h2, h3, .quick-consent) {
+    scroll-margin-top: 130px;
+  }
+  #quick-fields :is(input, select) {
+    scroll-margin-top: 260px;
+  }
+}
+@media (max-width: 640px) {
+  .quick-row input {
+    flex-basis: 100%;
+  }
+  .quick-row button,
+  .quick-actions button {
+    flex: 1 1 auto;
+    min-height: 46px;
+    white-space: nowrap;
+  }
+  .quick-consent .quick-actions button {
+    flex-basis: 100%;
+  }
+}
 .budget-alerts {
   border-left: 3px solid #b86e00;
   margin: 0 0 16px;
