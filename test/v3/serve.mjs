@@ -7,7 +7,6 @@ import { createRequire } from 'node:module';
 const types = {
   '.html': 'text/html',
   '.js': 'text/javascript',
-  '.mjs': 'text/javascript',
   '.wasm': 'application/wasm',
   '.pdf': 'application/pdf',
   '.png': 'image/png',

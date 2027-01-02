@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- V3 import: PDF statements can be read when the app is hosted on a stock nginx server. The PDF reader's files ended in
+  `.mjs`, which nginx sends with a type that browsers refuse, so the import stopped with an error. They now end in `.js`.
 - V3 import: CSV files from Wells Fargo, Schwab, Fidelity, Capital One, Ally, SoFi, USAA, Citibank and PNC can be
   imported from the form. The app recognised them and showed the preview, but the import then stopped with "Invalid source
   metadata", because the form's list of banks did not include them.

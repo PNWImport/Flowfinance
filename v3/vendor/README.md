@@ -5,12 +5,15 @@ npm packages below. They load only when a PDF or image is imported and are not i
 precache. To update: `npm pack <package>@<version>`, copy the same files, update this table, and
 run `node scripts/v3-release.mjs`.
 
-| File | From | License |
-| --- | --- | --- |
-| `pdfjs/pdf.min.mjs`, `pdfjs/pdf.worker.min.mjs` | `pdfjs-dist@6.5.438` `build/` | Apache-2.0 (`pdfjs/LICENSE`) |
-| `tesseract/tesseract.esm.min.js`, `tesseract/worker.min.js` | `tesseract.js@7.0.0` `dist/` | Apache-2.0 (`tesseract/LICENSE-tesseract.js.md`) |
-| `tesseract/tesseract-core-simd-lstm.wasm.js` | `tesseract.js-core@7.0.0` | Apache-2.0 (`tesseract/LICENSE-tesseract.js-core`) |
-| `tesseract/eng.traineddata.gz` | `@tesseract.js-data/eng@1.0.0` `4.0.0_best_int/` | MIT package; model from tesseract-ocr/tessdata (Apache-2.0) |
+| File                                                        | From                                             | License                                                     |
+| ----------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------- |
+| `pdfjs/pdf.min.js`, `pdfjs/pdf.worker.min.js`               | `pdfjs-dist@6.5.438` `build/`                    | Apache-2.0 (`pdfjs/LICENSE`)                                |
+| `tesseract/tesseract.esm.min.js`, `tesseract/worker.min.js` | `tesseract.js@7.0.0` `dist/`                     | Apache-2.0 (`tesseract/LICENSE-tesseract.js.md`)            |
+| `tesseract/tesseract-core-simd-lstm.wasm.js`                | `tesseract.js-core@7.0.0`                        | Apache-2.0 (`tesseract/LICENSE-tesseract.js-core`)          |
+| `tesseract/eng.traineddata.gz`                              | `@tesseract.js-data/eng@1.0.0` `4.0.0_best_int/` | MIT package; model from tesseract-ocr/tessdata (Apache-2.0) |
+
+The two pdf.js files are `.mjs` in the package and are renamed to `.js` here, unchanged inside: common servers, stock nginx
+included, send `.mjs` with a type that browsers refuse for scripts.
 
 ## Data
 
@@ -28,8 +31,8 @@ The OCR worker needs `'wasm-unsafe-eval'`; `v3/_headers` grants it to `/vendor/t
 ```
 dbe5a83dc796d22a025b0a8c230046092e5bf75ed5093076ec566b51882ac51b  ./name-suggestion-index/LICENSE.md
 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594  ./pdfjs/LICENSE
-3a88402882cfa3e7e72c2c9b5149f52f0f88baf1c5b62aa11a41abdbc2072440  ./pdfjs/pdf.min.mjs
-1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa  ./pdfjs/pdf.worker.min.mjs
+3a88402882cfa3e7e72c2c9b5149f52f0f88baf1c5b62aa11a41abdbc2072440  ./pdfjs/pdf.min.js
+1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa  ./pdfjs/pdf.worker.min.js
 c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08  ./tesseract/LICENSE-tesseract.js-core
 b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1  ./tesseract/LICENSE-tesseract.js.md
 45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91  ./tesseract/eng.traineddata.gz

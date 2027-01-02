@@ -10,8 +10,8 @@ const MIN_TEXT_TOKENS = 8;
 let pdfjs, ocrWorker;
 async function loadPdfjs() {
     if (!pdfjs) {
-        pdfjs = await import(vendor('pdfjs/pdf.min.mjs'));
-        pdfjs.GlobalWorkerOptions.workerSrc = vendor('pdfjs/pdf.worker.min.mjs');
+        pdfjs = await import(vendor('pdfjs/pdf.min.js'));
+        pdfjs.GlobalWorkerOptions.workerSrc = vendor('pdfjs/pdf.worker.min.js');
     }
     return pdfjs;
 }
