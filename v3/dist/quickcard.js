@@ -1,4 +1,5 @@
 import { alreadyThere, budgetEffect, draftEntry } from './quickadd.js';
+import { answerQuestion } from './quickask.js';
 import { decimal, minor } from './domain.js';
 import {
   allowService,
@@ -14,7 +15,8 @@ import {
 
 /**
  * The Quick add card on the Overview: one spoken or typed sentence becomes a draft, and the draft waits for Approve,
- * Edit or Deny. Nothing reaches the ledger before Approve, and Approve saves exactly what the card shows.
+ * Edit or Deny. Nothing reaches the ledger before Approve, and Approve saves exactly what the card shows. A question
+ * gets an answer from the ledger instead.
  */
 const el = (id) => document.getElementById(id);
 const make = (tag, text = '', cls = '') => {
@@ -45,7 +47,8 @@ export function bindQuickAdd(app) {
     card = el('quick-draft'),
     fields = el('quick-fields'),
     field = (name) => card.elements.namedItem(name);
-  let draft, // what draftEntry returned, while it waits for the user
+  let question, // the question whose answer is shown
+    draft, // what draftEntry returned, while it waits for the user
     session, // the open microphone
     spoken = false, // how the last sentence came in
     turn = 0; // goes up when whatever was being waited for no longer matters
@@ -80,7 +83,9 @@ export function bindQuickAdd(app) {
   function begin(lang, local) {
     speak.dataset.listening = '';
     speak.querySelector('span').textContent = 'Stop';
-    hint(`Listening${local ? ' on this device' : ''}… Say what you spent and where.`);
+    hint(
+      `Listening${local ? ' on this device' : ''}… Say what you spent, or ask about your money.`
+    );
     rest();
     session = listen({
       lang,
@@ -311,8 +316,25 @@ export function bindQuickAdd(app) {
     if (first) field(first === 'account' ? 'accountId' : first).focus();
     else el('quick-draft-title').focus({ preventScroll: true });
   }
-  /** Leaves nothing of the draft behind, on screen or in memory. */
+  /** Worked out again after every change, so that an answer never stays on screen when it is no longer true. */
+  function showAnswer() {
+    const {
+      title,
+      facts,
+      note = '',
+    } = answerQuestion(app.workspace(), question, app.today(), app.money);
+    el('quick-answer-title').textContent = title;
+    el('quick-answer-facts').replaceChildren(
+      ...facts.flatMap(([name, value]) => [make('dt', name), make('dd', value)])
+    );
+    el('quick-answer-note').textContent = note;
+  }
+  /** Leaves nothing of the draft or the answer behind, on screen or in memory. */
   function drop() {
+    question = undefined;
+    el('quick-answer').hidden = true;
+    for (const id of ['quick-answer-title', 'quick-answer-facts', 'quick-answer-note'])
+      el(id).replaceChildren();
     draft = undefined;
     card.hidden = true;
     card.reset();
@@ -322,10 +344,20 @@ export function bindQuickAdd(app) {
   }
   function review() {
     if (!text.value.trim()) return;
-    draft = draftEntry(app.workspace(), text.value, app.today());
+    const sentence = text.value;
+    drop();
     text.value = '';
     hint('');
     app.status(''); // "Transaction saved" is about the last one, and this one is not saved
+    if (answerQuestion(app.workspace(), sentence, app.today(), app.money)) {
+      question = sentence;
+      showAnswer();
+      el('quick-answer').hidden = false;
+      reveal(el('quick-answer'));
+      el('quick-answer-title').focus({ preventScroll: true });
+      return;
+    }
+    draft = draftEntry(app.workspace(), sentence, app.today());
     show();
   }
   el('quick-form').addEventListener('submit', (e) => {
@@ -381,6 +413,10 @@ export function bindQuickAdd(app) {
     hint('Denied. Nothing was saved.');
     rest();
   });
+  el('quick-answer-done').addEventListener('click', () => {
+    drop();
+    rest();
+  });
   el('quick-go').addEventListener('click', () => {
     const { go, move, entry, currency } = draft;
     drop();
@@ -396,7 +432,7 @@ export function bindQuickAdd(app) {
   if (voiceMode() === 'none') {
     speak.hidden = true;
     el('quick-review').classList.add('primary');
-    el('quick-label').textContent = 'Type what you spent';
+    el('quick-label').textContent = 'Type what you spent, or ask';
   }
   return {
     /** Runs after every change of the ledger and of privacy mode. */
@@ -404,6 +440,7 @@ export function bindQuickAdd(app) {
       el('quick-add').hidden = !accounts().length;
       renderService();
       if (el('quick-add').hidden) this.reset();
+      if (question) showAnswer();
       if (!draft) return;
       fillAccounts();
       if (draft.entry.accountId && !accounts().some((a) => a.id === draft.entry.accountId)) {

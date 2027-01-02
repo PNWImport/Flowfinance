@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - V3 Quick add knows almost 2,000 shops and services and about 1,000 everyday things by name, in 25 types. So Lowe's is
   filed under Home improvement and Netflix under Subscriptions the first time, and "spent 40 on dog food at Target" under
   Pets. It uses the category you already have for that type, and how you filed a shop before always comes first.
+- V3 Quick add answers questions, typed or spoken: "How much did I spend on food last month?", "How much is left in my
+  grocery budget?", "How much is in checking?". The answer comes from the ledger on the device, without an AI service, and
+  shows the days and the transactions it counted. A question it does not understand gets no number. English only.
 - V3 Speak uses the browser's own speech recognition: on the device where the browser offers that, and otherwise through
   the browser's speech service, after asking once. In an iPhone Home Screen app it points to the keyboard's microphone.
 - V3 import and bank sync: a purchase added by hand is recognised when the bank's row arrives up to 5 days later under a
@@ -32,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- V3 Quick add: money that came in is no longer taken for spending in "I got a $50 gift from mom", "got $60 for
+  babysitting", "got venmoed 20 by John", "social security 1800", "client paid invoice 800" and sentences like them. What
+  can go either way, such as "child support 350", is asked.
+- V3 Quick add: income goes to the account where income went before, or else to checking, and no longer to the credit card
+  used last. A refund goes to the account that paid for the purchase.
 - V3 import: PDF statements can be read when the app is hosted on a stock nginx server. The PDF reader's files ended in
   `.mjs`, which nginx sends with a type that browsers refuse, so the import stopped with an error. They now end in `.js`.
 - V3 import: CSV files from Wells Fargo, Schwab, Fidelity, Capital One, Ally, SoFi, USAA, Citibank and PNC can be

@@ -1458,23 +1458,34 @@ main {
   font-weight: 600;
   color: var(--amber);
 }
-#quick-facts {
+.quick-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 6px 16px;
   margin: 0 0 16px;
 }
-#quick-facts dt {
+.quick-facts dt {
   color: var(--muted);
 }
-#quick-facts dd {
+.quick-facts dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
-#quick-facts small {
+.quick-facts small {
   color: var(--muted);
 }
-#quick-facts .over {
+.quick-facts dd {
+  white-space: pre-line;
+}
+.quick-note {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.quick-note:empty {
+  display: none;
+}
+.quick-facts .over {
   color: var(--red);
   font-weight: 600;
 }

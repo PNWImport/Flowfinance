@@ -1,4 +1,4 @@
-import { CURRENCIES, budgetRows, dayGap, dayShift, minor } from './domain.js';
+import { CURRENCIES, budgetRows, dayGap, dayShift, liability, minor } from './domain.js';
 import { sameName } from './handmatch.js';
 import { GROUPS, listed, notCounted, starterGroup } from './starter.js';
 
@@ -63,12 +63,6 @@ const MONEY_WORDS = [
 ];
 const NUMBER = String.raw`(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?|\.\d+`;
 
-const plain = (s) =>
-  s
-    .toLocaleLowerCase('en-US')
-    .replace(/['’.]/g, '')
-    .replace(/[^\p{L}\p{N}&]+/gu, ' ')
-    .trim();
 const key = (s) => s.trim().toLocaleLowerCase('en-US');
 const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]?");
 const cut = (text, m) => `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`;
@@ -848,10 +842,15 @@ const says = (...patterns) => {
 const repaid = says(
   `^(?:(?:and|so|then|ok|okay|hey|well|no),? )*(?!(?:i|we|i['’]ve|we['’]ve|just|finally|and|so|then|got|was|were|been)\\b)[a-z'’]+(?: (?!got|was|were|been)[a-z'’]+)? paid (?:${AMOUNT} )?back\\b`
 );
+/** "My tenant paid 900", not "I paid my tenant 900". */
+const payerPaid = says(
+  '^(?:(?:and|so|then|ok|okay|hey|well),? )*(?:my |the |our |an? )?(?:tenants?|lodgers?|renters?|clients?|customers?|buyers?|employer|boss) (?:just |finally |already )?paid\\b'
+);
 const moneyOut = (text) =>
   /\b(?:spent|spend|bought|buy|costs?|ordered|purchased)\b/i.test(text) ||
   (/\bpaid\b/i.test(text) &&
-    !/\b(?:got|get|getting|was|were|been) paid\b|\bpaid (?:me|us)\b/i.test(text) &&
+    !/\b(?:got|get|getting|was|were|been) paid\b|\bpaid (?:me|us)\b|\binvoice paid\b/i.test(text) &&
+    !payerPaid(text) &&
     !repaid(text));
 const debtBack = says(
   `\\b${GIVEN} (?:me|us) (?:${AMOUNT} )?back\\b`,
@@ -868,8 +867,48 @@ const moneyBack = (text) =>
     "\\bgot (?:my|the|our|some|a) (?:[a-z'’]+ )?(?:deposit|money|cash|payment|fee|bond) back\\b"
   )(text);
 const PAY = '\\b(?:got paid|paycheck|payday|salary|wages|bonus)\\b';
+/** People who give money, where a shop sells things: "a $50 gift from mom" came in, "a $50 gift from Target" did not. */
+const PEOPLE =
+  "(?:(?:great|step)[ -]?)*(?:grand(?:ma|pa|mother|father|parents?)|mom|mommy|mum|mother|dad|daddy|father|granny|gran|nana|papa|parents?|aunt|auntie|aunty|uncle|brother|sister|cousin|son|daughter|wife|husband|partner|boyfriend|girlfriend|friends?|boss|coworkers?|co-workers?|neighbou?rs?|family|godmother|godfather|(?:mother|father|brother|sister)-in-law|in-laws)(?![\\w'’-])";
+/** People who pay the user for something. */
+const PAYERS = '(?:tenants?|lodgers?|renters?|clients?|customers?|buyers?|employer|boss)';
+const FEAST =
+  "(?:birthday|christmas|xmas|hanukkah|easter|graduation|wedding|anniversary|baby shower|retirement|valentine[’']?s(?: day)?)";
+/** Work that is paid for; "parking" and "clothing" end the same way, and are bought. */
+const WORK =
+  '(?:baby ?sitting|(?:dog|house|pet) ?-?sitting|dog walking|mowing|cleaning|tutoring|driving|walking|painting|raking|shovell?ing|helping|working|selling|delivering|moving|fixing|teaching|coding|designing|editing|writing|modell?ing|participating|watching|doing|washing|plowing|consulting|landscaping|performing|playing|singing|catering)';
+/** What only ever comes in, unless the sentence says that it was paid. */
+const BENEFIT =
+  '(?:unemployment|social security|pension(?! (?:fund|plan|contributions?)\\b)|stimulus|inheritance|severance|royalties|payout|winnings|disability (?:check|payment|benefits?)|ssi|rental income)';
+/** What comes in for one person and goes out for the other. */
+const EITHER_WAY =
+  '(?:child support|alimony|spousal support|interest(?! (?:charges?|payments?|fees?)\\b)|freelance|settlement|invoice paid)';
+const GAVE = /\b(?:gave|sent|send|give|donated?|lent|loaned|mailed|used|using|put|owed?|for)\b/i;
+/** "I was given 50 by my uncle" is "I received 50 from my uncle". */
+const HANDED =
+  /\b(?:(?:was|were|been|got|get|getting|have been|i['’]ve been) )(?:given|sent|handed|gifted|tipped|venmoed|venmo[’']d|zelled|cash ?apped|wired)\b/gi;
+const received = (text) =>
+  text.replace(HANDED, 'received').replace(
+    // what arrived, without how: "my check came in for 1500", "my paycheck hit"
+    /\b((?:pay)?checks?|cheques?|money|payment|deposit|refund|bonus|commission|settlement|benefits?|unemployment|pension|social security|stimulus|disability|ssi|alimony|(?:child|spousal) support|rent|pay|dividends?|interest)((?: check| payment| money)?) (?:(?:has|have|just|finally|also) )*(?:came (?:in|through)|come (?:in|through)|hit|arrived|landed|showed up)(?: (?:my|the) (?:account|bank|bank account))?\b(?: for(?= [$€£¥₹]?\d))?/gi,
+    'received $1$2'
+  );
 const moneyIn = says(
   PAY,
+  // from people, for an occasion, or for work and things sold
+  `^(?!.*\\b(?:gave|sent|donated?|used|using)\\b).*\\b(?:gifts?|presents?|money|cash)\\b(?! cards?\\b).*\\bfrom (?:my |the |our )?${PEOPLE}(?=\\s*(?:$|[,.;!?]|(?:for|on|and|at|to|in|with|via|by|today|yesterday|last|this|because|who)\\b))`,
+  `(?:^|\\bgot |\\breceived )(?:my |some |the )?(?:${AMOUNT} )?(?:in |of )?(?:my |some )?(?:${FEAST}|gift|allowance|pocket) money\\b`,
+  `\\bgot ${AMOUNT} for (?:my |our |the |a |an |some )?(?:${FEAST}\\b(?! (?:gift|present|party|cake|card))|old\\b|${WORK}\\b|(?:\\S+ )?(?:job|gig|shift|work|chores)\\b)`,
+  `\\bgot (?:an? |my |the |some )?(?:${AMOUNT} )?(?:venmo|zelle|cash ?app|paypal|payment|wire)(?: payment| transfer)? (?:from|of)\\b`,
+  `\\bgot (?:an? |my |some )?(?:${AMOUNT} )tips?\\b(?! jars?)`,
+  // from someone who pays the user
+  `\\bfrom (?:my |the |our |an? )?${PAYERS}\\b`,
+  `^(?:(?:and|so|then|ok|okay|hey|well),? )*(?:my |the |our |an? )?${PAYERS} paid\\b`,
+  // benefits
+  '\\binherited\\b',
+  `^(?!.*\\b(?:gave|sent|owed?)\\b).*\\b${BENEFIT}\\b`,
+  `\\bgot (?:my |the |our |some )?(?:${AMOUNT} (?:in |of )?)?(?:my |the )?${EITHER_WAY}\\b`,
+  '\\binterest (?:from|on) (?:my |the )?(?:\\S+ ){0,2}(?:savings|checking|cd|account)\\b',
   `\\b${GIVEN} (?:me|us)\\b`,
   "(?:\\b(?:i|we|i['’]ve|we['’]ve) |^)(?:was|were|been|get|getting) paid\\b",
   '\\b(?:earned|earn|deposited|direct deposit|deposit from|sold|income(?! tax)|dividends?|tax (?:refund|return))\\b',
@@ -881,6 +920,19 @@ const moneyIn = says(
   `\\bgot ${AMOUNT} (?:in |of )?tips\\b`,
   `\\bmade ${AMOUNT}`
 );
+/** "got $40 for lunch": money for something that is usually bought. */
+const sureIn = (text) => !/\breceived (?:an? )?(?:\S+ )?gift cards?\b/i.test(text);
+/** Nothing says which way it went: "alimony 500", "a $50 gift from Sarah", "mom's gift of 50", "got $40 for lunch". */
+const maybeIn = (text, name, note) =>
+  (!GAVE.test(text.replace(/\bfor\b/gi, '')) &&
+    (new RegExp(`^(?:my |the )?(?:${AMOUNT} )?(?:my |the )?${EITHER_WAY}\\b`, 'i').test(text) ||
+      new RegExp(`\\b${PEOPLE.replace("(?![\\w'’-])", "['’]s")} (?:gift|present)\\b`, 'i').test(
+        text
+      ) ||
+      (/\b(?:gift|present)\b/i.test(note) &&
+        /\b(?:got|get)\b.*\bfrom\b/i.test(text) &&
+        !starterGroup(putBack(name), { place: true })))) ||
+  new RegExp(`\\bgot ${MONEY} for\\b`, 'i').test(text);
 /** The part of the sentence with the amount decides; "I got paid, so I bought dinner for 40" is a dinner. */
 const partOf = (said) =>
   said
@@ -892,15 +944,17 @@ const isShared = (text) =>
     text
   ) && !/\bmy (?:own )?(?:share|half|part|portion|third|quarter|cut)\b/i.test(text);
 
+/** One line, with the names that look like something else set aside. */
+const oneLine = (sentence) => setAside(sentence.normalize('NFKC').replace(/\s+/g, ' ').trim());
+const withoutFillers = (text) =>
+  text.replace(
+    /\b(?:um+|uh+|erm*|hmm+|you know|i mean|i think|i guess|i believe|of course|basically|actually|literally)\b,?/gi,
+    ' '
+  );
 /** The parts of one sentence. It knows the user's accounts, and nothing else about the ledger. */
 export function readSentence(sentence, today, accounts) {
   const problems = [];
-  let text = setAside(sentence.normalize('NFKC').replace(/\s+/g, ' ').trim())
-    .replace(CORRECTION, ' no ')
-    .replace(
-      /\b(?:um+|uh+|erm*|hmm+|you know|i mean|i think|i guess|i believe|of course|basically|actually|literally)\b,?/gi,
-      ' '
-    )
+  let text = withoutFillers(oneLine(sentence).replace(CORRECTION, ' no '))
     .replace(POLITE, ' ')
     .replace(AFTER_ALL, '');
   const limit = isLimit(text);
@@ -915,6 +969,8 @@ export function readSentence(sentence, today, accounts) {
   if (when) problems.push(when);
   said = said.replace(PLAN, (_, a, b, c) => a ?? b ?? c);
   if (planned) said = said.replace(TALK, ' ');
+  const passive = new RegExp(HANDED.source, 'i').test(said);
+  said = received(said);
   const sum = readAmount(said);
   if (vague) Object.assign(sum, { amount: undefined, problem: 'amount' });
   if (sum.problem) problems.push(sum.problem);
@@ -992,11 +1048,26 @@ export function readSentence(sentence, today, accounts) {
       : whereAndWhat(
           refund ? text.replace(/\bmoney back\b|\bback\b/gi, ' ') : text,
           (has('\\b(?:paid|pay|payment|gave|sent|donated?|returned)\\b') ? '|to' : '') +
-            (back ? '|by' : '')
+            (back || passive ? '|by' : '')
         );
   if (EMPTY_ITEM.test(name) && !(income && /^(?:paycheck|salary)$/i.test(name)))
     [name, note, place] = [note, '']; // "a deposit of 500 on the apartment"
+  if (wages && SOMEWHERE.test(name)) name = ''; // "got paid from work" is a paycheck
   if (!name && refund && /\bcash ?back\b/i.test(said)) name = 'Cash back';
+  if (!name && refund && /\bdeposit\b/i.test(said)) name = 'Deposit';
+  if (!name && refund && note) [name, note] = [note, '']; // "got reimbursed 45 for gas"
+  if (income && /^(?:found|inherited|gift)$/i.test(name))
+    name = { found: 'Found money', inherited: 'Inheritance', gift: 'Gift' }[name.toLowerCase()];
+  // It has the shape of a purchase, but a gift from someone unknown, or interest, may as well have come in.
+  if (
+    !refund &&
+    !spent &&
+    !moving &&
+    !limit &&
+    !borrowed &&
+    (income ? !sureIn(said) : maybeIn(said, name, note))
+  )
+    problems.push('way');
   if (!name && filed.category) name = filed.category;
   const known = /\p{L}/u.test(name);
   if (!known && !income) problems.push('description');
@@ -1067,22 +1138,31 @@ function fromHistory(w, kind, name) {
   const top = [...counts].sort((a, b) => b[1] - a[1])[0];
   return top && { category: top[0], count: top[1] };
 }
-/** @returns {{category: string, why: string}} */
-function pickCategory(w, read) {
-  const used = new Map();
-  for (const row of [...w.budgets, ...w.entries])
-    if (row.category && !used.has(key(row.category))) used.set(key(row.category), row.category);
+/** The user's own categories: `mine` picks theirs for a built-in type, `named` finds the one a word names. */
+function categoriesOf(w) {
+  const used = new Map(),
+    see = (c) => c && !used.has(key(c)) && used.set(key(c), c);
+  for (const b of w.budgets) see(b.category);
+  for (const e of w.entries) {
+    see(e.category);
+    for (const part of e.splits ?? []) see(part.category);
+  }
   const mine = (names) => {
     for (const name of names) if (used.has(key(name))) return used.get(key(name));
     return names[0];
   };
-  if (read.category) {
-    const one = (s) => key(s).replace(/ies$/, 'y').replace(/s$/, ''), // "grocery" is "Groceries"
-      said = one(read.category),
-      exact = used.get(key(read.category)) ?? [...used.values()].find((c) => one(c) === said),
-      group = GROUPS.find(({ names }) => one(names[0]) === said);
-    return { category: exact ?? (group ? mine(group.names) : read.category), why: 'you said so' };
-  }
+  const one = (s) => key(s).replace(/ies$/, 'y').replace(/s$/, ''); // "grocery" is "Groceries"
+  const named = (word) => {
+    const exact = used.get(key(word)) ?? [...used.values()].find((c) => one(c) === one(word)),
+      group = exact ? undefined : GROUPS.find(({ names }) => one(names[0]) === one(word));
+    return exact ?? (group && mine(group.names));
+  };
+  return { mine, named };
+}
+/** @returns {{category: string, why: string}} */
+function pickCategory(w, read) {
+  const { mine, named } = categoriesOf(w);
+  if (read.category) return { category: named(read.category) ?? read.category, why: 'you said so' };
   if (read.kind === 'income') {
     const past = fromHistory(w, 'income', read.description);
     if (past) return { category: past.category, why: 'how you filed it before' };
@@ -1112,14 +1192,32 @@ function pickCategory(w, read) {
 }
 
 // ── Draft ─────────────────────────────────────────────────────────────────────
-/** The account of the latest transaction the user added by hand, else the one money is usually spent from. */
-function usualAccount(w, accounts) {
-  const open = new Map(accounts.map((a) => [a.id, a]));
-  for (let i = w.entries.length - 1; i >= 0; i--) {
-    const e = w.entries[i];
-    if (!e.batchId && e.kind !== 'transfer' && open.has(e.accountId))
-      return { account: open.get(e.accountId), why: 'same as your last one' };
+/**
+ * The account to suggest. Spending: the one of the latest purchase added by hand, else a checking account. A refund goes
+ * back to where the purchase was. Income goes where income went before, and never to a card or a loan on a guess.
+ */
+function usualAccount(w, accounts, { kind, description }) {
+  const open = new Map(accounts.map((a) => [a.id, a])),
+    latest = (fits) =>
+      open.get(w.entries.findLast((e) => open.has(e.accountId) && fits(e))?.accountId);
+  const holds = accounts.filter((a) => !liability(a.kind));
+  if (kind === 'income') {
+    const into = (e) => e.kind === 'income' && !liability(open.get(e.accountId).kind);
+    const same = latest((e) => into(e) && sameName(description, e.description)),
+      last = same ?? latest(into);
+    if (last)
+      return { account: last, why: same ? 'where it went before' : 'where your last income went' };
+    return {
+      account: holds.find((a) => a.kind === 'checking') ?? holds[0] ?? accounts[0],
+      why: 'a guess',
+    };
   }
+  const bought =
+    kind === 'refund' &&
+    latest((e) => e.kind === 'expense' && sameShop(description, e.description));
+  if (bought) return { account: bought, why: 'where you paid' };
+  const last = latest((e) => !e.batchId && ['expense', 'refund'].includes(e.kind));
+  if (last) return { account: last, why: 'same as your last one' };
   return { account: accounts.find((a) => a.kind === 'checking') ?? accounts[0], why: 'a guess' };
 }
 /** What is unclear: the sentence shown, the field left empty for it, and the page that fits better, if any. */
@@ -1131,6 +1229,10 @@ const PROBLEMS = {
   both: { text: 'I heard money out and money in. Add them one at a time.' },
   direction: {
     text: 'Borrowed money comes in, but it is not earned. Check the type and the category.',
+    field: 'kind',
+  },
+  way: {
+    text: 'I could not tell whether this came in or went out. Check the type.',
     field: 'kind',
   },
   share: { text: 'I heard a shared bill. Enter your part.', field: 'amount' },
@@ -1177,7 +1279,7 @@ export function draftEntry(w, sentence, today) {
     const inCurrency = pool.filter(fits),
       among = read.accounts ?? pool,
       choice = among.filter(fits);
-    ({ account, why } = usualAccount(w, choice.length ? choice : among));
+    ({ account, why } = usualAccount(w, choice.length ? choice : among, read));
     if (pool.length === 1) why = 'your only account';
     else if (read.codes && inCurrency.length === 1) why = `your only ${account.currency} account`;
     // "My card" with several cards is the one used last; with none used yet, it is asked.
@@ -1255,3 +1357,24 @@ export function alreadyThere(w, entry) {
       sameName(entry.description, e.description)
   );
 }
+
+/** What quickask.js reads questions with. */
+export {
+  MONEY,
+  MONTH,
+  MONTHS,
+  WEEKDAYS,
+  categoriesOf,
+  cut,
+  digits,
+  key,
+  oneLine,
+  putBack,
+  readAccount,
+  readDate,
+  sameShop,
+  spoken,
+  tidy,
+  titled,
+  withoutFillers,
+};

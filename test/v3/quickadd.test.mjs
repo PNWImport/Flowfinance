@@ -349,6 +349,85 @@ test('direction: money that came in is never logged as spending', () => {
   );
 });
 
+test('direction: gifts, odd jobs, benefits and payments from others came in', () => {
+  each(
+    [
+      ['I got a $50 gift from mom', 'income 50.00 Mom (Gift)'],
+      ['I got a $50 birthday gift from grandma', 'income 50.00 Grandma (Birthday gift)'],
+      ['$100 birthday money from grandma', 'income 100.00 Grandma (Birthday money)'],
+      ['got 100 bucks for Christmas', 'income 100.00 Christmas'],
+      ['I was given 50 dollars by my uncle', 'income 50.00 Uncle'],
+      ['got venmoed 20 by John', 'income 20.00 John'],
+      ['got a Venmo from Sarah for $30', 'income 30.00 Sarah (Venmo)'],
+      ['got $60 for babysitting', 'income 60.00 Babysitting'],
+      ['got 500 for a freelance job', 'income 500.00 Freelance job'],
+      ['got $150 for my old phone', 'income 150.00 Old phone'],
+      ['got a $20 tip', 'income 20.00 Tip'],
+      ['my check came in for 1500', 'income 1500.00 Check'],
+      ['Got paid $3,200 from work today', 'income 3200.00 Paycheck'],
+      ['my paycheck hit, $1,500', 'income 1500.00 Paycheck'],
+      ['social security 1800', 'income 1800.00 Social security'],
+      ['got unemployment 400', 'income 400.00 Unemployment'],
+      ['child support came in 350', 'income 350.00 Child support'],
+      ['rent from tenant 900', 'income 900.00 Tenant (Rent)'],
+      ['client paid invoice 800', 'income 800.00 Client paid invoice'],
+      ['I inherited 5000', 'income 5000.00 Inheritance'],
+      ['got reimbursed 45 for gas', 'refund 45.00 Gas'],
+      // and the same words the other way round
+      ['I got a $50 gift for mom', 'expense 50.00 Gift (Mom)'],
+      ['I gave mom a $50 gift', 'expense 50.00 Mom a gift'],
+      ['got a $50 gift from Target', 'expense 50.00 Target (Gift)'],
+      ["got a $50 gift from Papa Murphy's", "expense 50.00 Papa Murphy's (Gift)"],
+      ['got a $50 gift from 7-Eleven', 'expense 50.00 7-Eleven (Gift)'],
+      ['spent 50 on a birthday gift', 'expense 50.00 Birthday gift'],
+      ['got a $30 book for my birthday party', 'expense 30.00 Book (Birthday party)'],
+      ['paid child support 350', 'expense 350.00 Child support'],
+      ['paid my client back 50', 'expense 50.00 Client back'],
+      ['got a $15 tip jar from Amazon', 'expense 15.00 Amazon (Tip jar)'],
+      ['got gas for 40', 'expense 40.00 Gas'],
+    ],
+    said
+  );
+  each(
+    [
+      'got a $50 gift from Sarah',
+      "grandma's gift of $50",
+      'child support 350',
+      'interest 4.50',
+      'got $40 for lunch',
+    ].map((s) => [s, ['kind']]),
+    asked
+  );
+});
+
+test('accounts: income goes where income went, a refund where you paid, and neither to a guess at a card', () => {
+  const book = ledger(),
+    on = (sentence) => {
+      const d = draft(sentence, book.w);
+      return [Object.keys(book).find((k) => book[k].id === d.entry.accountId), d.why.account];
+    },
+    add = (account, kind, description) =>
+      record(book.w, {
+        accountId: account.id,
+        kind,
+        amountMinor: 1000,
+        description,
+        category: 'Other',
+        date: TODAY,
+      });
+  add(book.checking, 'expense', 'Amazon');
+  add(book.visa, 'expense', 'Cafe');
+  assert.deepEqual(on('Got paid $3,200 from work today'), ['checking', 'a guess']);
+  assert.deepEqual(on('I got a $50 gift from mom'), ['checking', 'a guess']);
+  assert.deepEqual(on('Amazon refunded me $29.99'), ['checking', 'where you paid']);
+  assert.deepEqual(on('Target refunded me $29.99'), ['visa', 'same as your last one']);
+  assert.deepEqual(on('got paid 500 on my Visa Rewards'), ['visa', 'you said so']);
+  add(book.savings, 'income', 'Acme');
+  assert.deepEqual(on('spent 20 at Target'), ['visa', 'same as your last one']);
+  assert.deepEqual(on('got paid 3200 from Acme'), ['savings', 'where it went before']);
+  assert.deepEqual(on('mom gave me 20'), ['savings', 'where your last income went']);
+});
+
 test('direction: money out and money in, or borrowed money, is pointed out', () => {
   for (const sentence of [
     'I bought a shirt for 20 and returned it',

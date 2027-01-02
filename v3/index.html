@@ -169,8 +169,24 @@
                   ><span>Speak</span></button
                 ><button type="submit" id="quick-review">Review</button>
               </div>
+              <p class="quick-hint quick-ask">Or ask: “How much did I spend on food last month?”</p>
               <p id="quick-hint" class="quick-hint" role="status"></p>
             </form>
+            <div
+              id="quick-answer"
+              class="quick-draft"
+              role="group"
+              aria-labelledby="quick-answer-title"
+              hidden
+            >
+              <span class="eyebrow">ANSWER</span>
+              <h3 id="quick-answer-title" tabindex="-1"></h3>
+              <dl id="quick-answer-facts" class="quick-facts"></dl>
+              <p id="quick-answer-note" class="quick-note"></p>
+              <div class="quick-actions">
+                <button type="button" id="quick-answer-done">Done</button>
+              </div>
+            </div>
             <div id="quick-consent" class="quick-consent" hidden>
               <h3 id="quick-consent-title" tabindex="-1">Who turns your voice into text?</h3>
               <p id="quick-consent-device">
@@ -221,7 +237,7 @@
                   ><label class="full">Optional note<input name="note" maxlength="2000" /></label>
                 </div>
               </fieldset>
-              <dl id="quick-facts"></dl>
+              <dl id="quick-facts" class="quick-facts"></dl>
               <div class="quick-actions">
                 <button type="submit" id="quick-approve" class="primary">Approve</button
                 ><button type="button" id="quick-go" class="primary" hidden></button

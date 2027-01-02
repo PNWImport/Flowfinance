@@ -49,6 +49,7 @@ account or server holding user data.
   backup export.
 - The offline service worker refuses any asset whose SHA-256 does not match the release manifest.
 - Multi-tab writes use revision checks; a stale tab's write is refused rather than merged.
+- Questions typed or spoken into Quick add are answered on the device, from its ledger, and change nothing.
 - Quick add turns one sentence into a draft on the device. Nothing is saved before Approve, and Approve saves what the
   card shows. An unclear amount, shop or date is asked, and so is a sentence about a plan, a debt, a shared bill, a count
   without a price, another currency, or money in and out at once. A category or account that was not said is a guess, and

@@ -534,6 +534,9 @@ export function starterGroup(text, { shop = true, place = false } = {}) {
   }
 }
 
+/** True for the name of a shop or a service, and not of a thing: Netflix, not coffee. */
+export const isShop = (text) => SHOPS.has(joined(text));
+
 /** What is never counted: in "got 40 gas" and "got 5 Starbucks" the number is the price, in "got 12 eggs" it is not. */
 const MASS = new Set(
   'gas gasoline fuel petrol diesel groceries food lunch dinner breakfast brunch supper pizza takeout coffee sushi beer wine parking hardware lumber paint furniture rent electricity internet wifi medicine yoga makeup clothes clothing insurance daycare tuition laundry'.split(

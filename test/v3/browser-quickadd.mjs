@@ -550,7 +550,7 @@ await scenario(
         Object.defineProperty(window, name, { value: undefined, configurable: true });
     });
     assert(!(await shown(page, '#quick-speak')), 'Speak is shown');
-    same(await text(page, '#quick-label'), 'Type what you spent', 'the heading');
+    same(await text(page, '#quick-label'), 'Type what you spent, or ask', 'the heading');
     await type(page, 'paid 60 for gas at Shell');
     await act(
       page,
@@ -653,6 +653,74 @@ await scenario(
     await expectStatus(page, /2 rows reviewed/);
     await act(page, () => page.click('#commit-import'), /^1 rows? imported/);
     same((await storedWorkspace(page)).entries.length, count + 1, 'the later coffee');
+  }
+);
+
+await scenario(
+  'a question is answered from the ledger, by voice too, and nothing is saved',
+  async (page) => {
+    await start(page, fakeSpeech, { device: 'available' });
+    const before = await storedWorkspace(page);
+    const ask = async (sentence) => {
+      await page.fill('#quick-text', sentence);
+      await page.press('#quick-text', 'Enter');
+      await page.waitForSelector('#quick-answer:not([hidden])');
+      return text(page, '#quick-answer-title');
+    };
+    await type(page, 'I spent $5 at Lowe’s');
+    const title = await ask('How much have I spent on groceries this month?');
+    assert(!(await shown(page, '#quick-draft')), 'the draft is still there next to the answer');
+    same(await focused(page), 'quick-answer-title', 'focus');
+    const spent = Number(/^You spent USD ([\d,.]+) on Food in January$/.exec(title)?.[1]);
+    assert(spent > 0, 'no total: ' + title);
+    same((await storedWorkspace(page)).revision, before.revision, 'revision after a question');
+
+    // Hidden amounts are hidden here as well, and a change in the ledger changes the answer.
+    await page.click('#privacy');
+    assert(!/\d\.\d\d/.test(await text(page, '#quick-answer')), 'an amount is visible');
+    await page.click('#privacy');
+    same(await text(page, '#quick-answer-title'), title, 'the answer after privacy mode');
+    await page.click('#quick-answer-done');
+    assert(!(await shown(page, '#quick-answer')), 'the answer is still there after Done');
+    same(await focused(page), 'quick-text', 'focus after Done');
+
+    await type(page, 'spent 10 on groceries at Safeway');
+    await act(page, () => page.click('#quick-approve'), /^Transaction saved\./);
+    same(
+      await ask('how much did I spend on food'),
+      `You spent USD ${(spent + 10).toFixed(2)} on Food in January`,
+      'the answer after a purchase'
+    );
+
+    // Spoken, and one it cannot answer: no number, and no draft either.
+    await page.click('#quick-speak');
+    await listening(page);
+    await hears(page, 'how much will I spend next month');
+    await falls(page);
+    await page.waitForFunction(() =>
+      /can’t answer/.test(document.getElementById('quick-answer-title').textContent)
+    );
+    assert(!(await shown(page, '#quick-draft')), 'a question made a draft');
+    same(
+      (await storedWorkspace(page)).entries.length,
+      before.entries.length + 1,
+      'entries after the questions'
+    );
+  }
+);
+
+await scenario(
+  'money that comes in: a gift is income, and a paycheck does not go to the credit card',
+  async (page) => {
+    await start(page);
+    await type(page, 'Got paid $3,200 from work today');
+    same(await text(page, '#quick-draft-title'), 'Received USD 3,200.00 · Paycheck', 'title');
+    assert(/^Sample checking /.test((await facts(page)).Account), 'not the checking account');
+    await type(page, 'I got a $50 gift from mom');
+    same(await text(page, '#quick-draft-title'), 'Received USD 50.00 · Mom', 'title');
+    await type(page, 'got a $50 gift from Sarah');
+    assert(await shown(page, '#quick-fields'), 'a gift that could go either way is not asked');
+    same(await focused(page), 'kind', 'focus');
   }
 );
 

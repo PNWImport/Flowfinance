@@ -59,6 +59,9 @@ does to that budget, and waits for **Approve**, **Edit** or **Deny**.
   File one differently and it follows you from then on.
 - **It asks, it doesn't guess.** An unclear amount, a plan ("I'm going to buy…"), a shared bill or a second price gets a
   question, not a wrong entry.
+- **Ask it, too.** "How much did I spend on food last month?" "How much is left in my grocery budget?" The answer comes
+  from your own ledger, with the days and transactions it counted. If it doesn't understand, it says so instead of making
+  up a number.
 - **Nothing is saved until you approve.** And when your bank's row for the same purchase arrives later, it counts once.
 - **No AI service behind it.** Plain rules on your device. Speak uses your browser's own speech recognition, and asks
   first if the browser would send audio anywhere. English only for now.
@@ -139,7 +142,7 @@ Every screenshot shows the built-in sample data. No real finances.
 - **It talks to no one.** The browser tests fail if the app contacts any site, except SimpleFIN when you connect bank
   sync.
 - **Tamper-checked offline mode.** Every file is verified against the release before it is served.
-- **Tested hard.** Over 600 unit tests and 136 end-to-end scenarios run in Chromium, Firefox and WebKit on every change.
+- **Tested hard.** Over 600 unit tests and 138 end-to-end scenarios run in Chromium, Firefox and WebKit on every change.
 
 The fine print, the known limits, and how to report a problem: [SECURITY.md](SECURITY.md)
 
