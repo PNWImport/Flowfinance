@@ -4,8 +4,8 @@
 
 ### Your money. Your data. Your rules.
 
-If a money app is free, ask what it's selling.
-This one has nothing to sell: no account, no ads, no tracking, and no server that could see a cent of it.
+A personal finance app that runs entirely in your browser. No account, no ads, no tracking.
+Your data stays in your browser.
 
 [![CI](https://github.com/PNWImport/Flowfinance/actions/workflows/ci.yml/badge.svg)](https://github.com/PNWImport/Flowfinance/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-3.0.0--beta.1-yellow.svg)
@@ -30,6 +30,23 @@ Open <http://127.0.0.1:8768/> and hit **Load sample workspace**. No build step, 
 
 > **Beta.** Play with sample data until 3.0.0. [What's left before then](docs/roadmap.md).
 
+## Say it, approve it
+
+Type or say a purchase in plain English. FlowFinance fills in the amount, the shop, the category, the account and the
+date, shows what it does to that budget, and waits for you.
+
+> _"I spent $150 at Lowe's."_
+
+Then **Approve**, **Edit** or **Deny**. Nothing is saved until you press Approve. When it is unsure of an amount, a shop
+or a date, it asks instead of guessing.
+
+<p align="center">
+  <img src="docs/screenshots/v3-mobile-quick-add.png" alt="Quick add on a phone: a spoken purchase with Approve, Edit and Deny" width="300">
+</p>
+
+Speak uses your browser's own speech recognition, where the browser offers it. English only. Speak has been tested with
+simulated speech, not yet with a real microphone. [Roadmap](docs/roadmap.md)
+
 ## The six-level run
 
 Play it on the sample data. Nothing you do there is real.
@@ -46,34 +63,29 @@ Play it on the sample data. Nothing you do there is real.
 
 ## Your loadout
 
-- **Skip the form.** Say "I spent $150 at Lowe's" and it picks the category and the account, and shows what that does to
-  your budget. Then it's **Approve**, **Edit** or **Deny**. Typing works too. English only for now.
-- **It knows your shops.** Almost 2,000 shops and services, from Aldi to Zumiez, get a category the first time you name
-  them. File one differently, and it follows you from then on.
-- **Feed it anything.** CSV, Excel, OFX/QFX, PDF statements, even a photo of one. All of it is read on your device.
-  [How importing works](docs/importing.md)
-- **See what's coming.** Budgets with alerts, bills, goals, a cash forecast and what-if stress tests.
-- **Know why.** Every signal comes with its reason and a place to check it. No black box, no mystery score.
-- **Undo is a feature.** Preview a change before it happens. Roll back a whole import if it went wrong.
-- **Go deeper.** Investments, tax review, credit reports, and savings offers compared with no one paying for placement.
-- **Take it anywhere.** 26 currencies, light and dark, phone and desktop, and it works offline.
-- **Bring your own AI.** Let a model on _your_ computer answer questions about your money. [Set it up](mcp/README.md)
-
-<p align="center">
-  <img src="docs/screenshots/v3-mobile-quick-add.png" alt="Quick add on a phone: a spoken purchase with Approve, Edit and Deny" width="32%">
-  <img src="docs/screenshots/v3-mobile-overview.png" alt="FlowFinance overview on a phone" width="32%">
-  <img src="docs/screenshots/v3-mobile-transactions.png" alt="FlowFinance transactions on a phone" width="32%">
-</p>
+- **Any statement, read on your device.** CSV, Excel, OFX/QFX, PDFs, and photos of statements. Built-in layouts for 13
+  banks and apps. [How importing works](docs/importing.md)
+- **Budgets that warn you.** Category budgets with alerts, bills, goals, a cash forecast and what-if stress tests.
+- **Signals come with evidence.** Flow Intelligence shows what each one is based on, and where to check it.
+- **Undo is built in.** Preview a change before you save it, and roll back a whole import.
+- **Investments, tax and credit.** Track holdings, review taxes, and keep credit reports in an encrypted vault on your
+  device.
+- **Savings offers, no commissions.** They are compared without commissions and without automatic applications.
+- **Anywhere.** 26 currencies, light and dark themes, phones from 320 px wide, and it works offline.
+- **Your own AI.** Connect a model on your own computer, and it can answer questions about your money.
+  [Set it up](mcp/README.md)
 
 ## The rules of the house
 
-- **Your data lives in your browser, on your device.** Five people can use the same site and none of them sees another's.
-- **Nobody can recover it for you, us included.** Clear your browser data and it's gone. Keep a backup.
-- **It talks to nobody** unless you connect bank sync (SimpleFIN), and then only to SimpleFIN. Our tests fail if it
-  contacts anyone else.
-- **It asks before your voice goes anywhere.** Some browsers turn speech into text on your device. Others
-  [send the recording to a speech service](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API),
-  so you get to say no first. Typing never leaves the device.
+- **Your data lives in your browser, on your device.** Each browser keeps its own copy. Five people can use the same
+  site, and none of them sees another's.
+- **Nobody can recover it for you, us included.** Clear your browser's site data and it is gone. Keep an encrypted
+  backup.
+- **It talks to no one,** except SimpleFIN, and only if you connect bank sync. The browser tests fail if the app
+  contacts any other site.
+- **Voice goes where your browser sends it.** Some browsers turn speech into text on the device. Others send the
+  recording to a [speech service](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API),
+  so Speak asks first. Typing never leaves the device.
 - **On iPhone or iPad,** add it to your Home Screen first. Safari can delete a site's data after
   [7 days of use without a visit](https://webkit.org/tracking-prevention/).
 
@@ -86,7 +98,7 @@ It's a folder of files. Drop `v3/` on Cloudflare Pages or any HTTPS host and you
 
 ## Join in
 
-No ads and no referral fees means this runs on people who like it. [Sponsor it](https://github.com/sponsors/PNWImport),
+FlowFinance has no ads and no referral fees. If it is useful to you, [sponsor it](https://github.com/sponsors/PNWImport),
 [open an issue](https://github.com/PNWImport/Flowfinance/issues), or [build something](CONTRIBUTING.md).
 
 [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
