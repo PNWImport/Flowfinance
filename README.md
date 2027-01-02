@@ -1,11 +1,6 @@
 <div align="center">
 
-# FlowFinance
-
-### Your money. Your data. Your rules.
-
-The whole money app, in your browser: budgets, bank statements, forecasts, investments, taxes.
-No account. No ads. No tracking. Nothing to sell.
+<img src="docs/banner.svg" alt="FlowFinance. Your money. Your data. Your rules. Say “I spent $150 at Lowe’s” and it is filed for you to approve." width="100%">
 
 [![CI](https://github.com/PNWImport/Flowfinance/actions/workflows/ci.yml/badge.svg)](https://github.com/PNWImport/Flowfinance/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-3.0.0--beta.1-yellow.svg)
