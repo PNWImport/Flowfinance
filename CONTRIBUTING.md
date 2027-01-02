@@ -29,7 +29,7 @@ npm run fmt:check
 | `npm run serve`               | Serve the repository root (V2) at <http://127.0.0.1:8767/>       |
 | `npm run v3:release`          | Regenerate `v3/sw.js` digests and `v3/SHA256SUMS`                |
 | `npm run test:v3`             | Manifest check and V3 unit tests (`test/v3/*.test.mjs`)          |
-| `npm run test:v3:browser`     | 136 V3 end-to-end scenarios in 9 suites (`test/v3/browser*.mjs`) |
+| `npm run test:v3:browser`     | 138 V3 end-to-end scenarios in 9 suites (`test/v3/browser*.mjs`) |
 | `npm run coverage:v3`         | Browser-suite line coverage per file; lists unrun code in app.js |
 | `npm run test:v2`             | V2 quality, parser stress and security suites (`test/v2/*.py`)   |
 | `npm run test:worker`         | Cloudflare Worker tests                                          |
